@@ -1,6 +1,6 @@
 # Drive MVP preview
 
-The app is a SvelteKit Worker in `web/`. The Rust API scaffold still serves its health endpoint. The web Worker reads the product name from `APP_NAME`.
+The app is a SvelteKit Worker in `web/`. The Rust Worker serves its health endpoint and has a private storage service for the transfer test site. The web Worker reads the product name from `APP_NAME`.
 
 ## Local smoke
 
@@ -23,7 +23,7 @@ A preview key is accepted only with the preview binding, secret and exact test h
 
 ## D1 library preview
 
-The `library` Worker environment uses D1 for metadata and a Durable Object for short-lived synthetic sign-in sessions. The two preview keys map to distinct opaque account IDs. Signing out clears the session. Metadata remains available to the same account on its next sign-in. The library stores names, folder relationships, file sizes and timestamps. Transfer endpoints belong to the separate MVP preview until the Kofra-backed transfer adapter is wired.
+The `library` Worker environment uses D1 for metadata and a Durable Object for short-lived synthetic sign-in sessions. The two preview keys map to distinct opaque account IDs. Signing out clears the session. Metadata remains available to the same account on its next sign-in. The library stores names, folder relationships, file sizes and timestamps. The library environment has no storage binding. The transfers environment adds the Kofra-backed adapter to the same library and sign-in flow.
 
 For local verification, build the web app, then run these commands from `web/` with a fresh local D1 database.
 
@@ -37,4 +37,23 @@ Set distinct random `PREVIEW_KEY` and `PREVIEW_SECOND_KEY` values between 16 and
 
 For a Cloudflare test site, create the lane's D1 database and put its assigned ID in an untracked copy of the Wrangler config. Keep `workers_dev = true` and `routes = []`. Apply the migration and synthetic fixture using the same config and `--remote`. Set both preview keys as Worker secrets and set the exact workers.dev hostname, analytics beacon token and commit SHA as for the MVP preview. Run the library smoke with `DRIVE_PREVIEW_SHA` set. After recording proof, delete the lane Worker, D1 database and analytics site, then confirm removal.
 
-The identity seam is `CoreClient.session`, which returns a trusted opaque `Member.accountId`. Wire the tagged issuer there and construct the library using that ID. The transfer adapter can call `Library.recordFile` with a stable entry ID after confirming object storage. Rename and move preserve entry IDs and listing order. D1 updates account storage totals in the same statement as a file entry change. The schema and bindings require Privacy & Legal review before the app uses member data live.
+The identity seam is `CoreClient.session`, which returns a trusted opaque `Member.accountId`. Wire the tagged issuer there and construct the library using that ID. Transfers reserve a hidden library entry before contacting storage and publish it after storage confirms completion. Rename and move preserve entry IDs and listing order. D1 updates account storage totals in the same statement as a file entry change. The schema and bindings require Privacy & Legal review before the app uses member data live.
+
+
+## Library transfers
+
+The `transfers` environment uses the versioned `kofra-s3-v0.1.0` client through a private Rust service binding. The web Worker resolves the account from the session and coordinates each upload in a Durable Object keyed by account and entry ID. Pending data consists of metadata, digests and S3 part ETags. Completed object bytes live in S3. Only completed, stored entries can be downloaded through this adapter. The web Worker authorizes the entry before using a 60-second presigned GET to stream an attachment.
+
+S3 parts use 5 MiB chunks and files can be up to 256 MiB in this preview. A retry in the same page starts at the last acknowledged byte. To resume from another session, select **Resume upload** in the original folder and choose the original file. The Worker verifies the bytes of previously accepted parts and sends only missing parts to S3. A pending upload expires after 24 hours. An initiation whose response is lost before the upload ID can be saved requires a bucket lifecycle rule to reclaim incomplete multipart data because the pinned client has no operation to list multipart sessions.
+
+To run the integration smoke locally, run `worker-build --release -- --locked` in `workers/api/`. From `web/`, run:
+
+```sh
+npm run build
+npx --no-install wrangler deploy --env transfers --dry-run --outdir .svelte-kit/transfer-worker
+node tests/transfers_local.mjs
+```
+
+This runs both Worker bundles, D1 and the synthetic S3 double in local workerd. GitHub CI fetches the locked private dependency with the `CORE_S3_READ_TOKEN` Actions secret. Its GitHub credential needs only contents read on the core repository.
+
+For a workers.dev smoke, create the lane's D1 database, deploy the fixture S3 Worker in `tests/mock-s3/`, and deploy both Workers with their `transfers` environment. Apply both D1 migrations. Use `drive-fixtures` as `KOFRA_S3_BUCKET`, the mock HTTPS origin as `KOFRA_S3_ENDPOINT` and `test` as `KOFRA_S3_REGION`. Give the fixture Worker a random `MOCK_ACCESS_ID` secret and set the same value as `KOFRA_S3_ACCESS_KEY_ID` in the private Rust Worker's secrets. Use a throwaway `KOFRA_S3_SECRET_ACCESS_KEY`. Configure preview keys, build revision and Web Analytics as for the library site above. Run `python3 tests/transfers_smoke.py` with `TRANSFER_TEST_URL`, `PREVIEW_KEY` and `PREVIEW_SECOND_KEY` in the environment. Delete all three Workers, the lane database and its Web Analytics registration after proof.

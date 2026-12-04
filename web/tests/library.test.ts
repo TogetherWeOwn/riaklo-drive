@@ -6,7 +6,9 @@ import { Library, parseLibraryPage } from '../src/lib/server/library.ts';
 import { type Result } from '../src/lib/drive.ts';
 
 const fixture = readFileSync(new URL('./fixtures/library.sql', import.meta.url), 'utf8');
-const schema = readFileSync(new URL('../migrations/0001_library.sql', import.meta.url), 'utf8');
+const schema = ['0001_library', '0002_transfers'].map((migration) =>
+  readFileSync(new URL(`../migrations/${migration}.sql`, import.meta.url), 'utf8')
+).join('\n');
 const memberA = '4fb28b99-fb58-4396-8ca6-cc8450dee650';
 const memberB = 'cf4ecb1b-6812-4244-a299-fcb65f6762db';
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -23,7 +25,8 @@ function setup(t: TestContext) {
         bind(...args: Parameters<ReturnType<DatabaseSync['prepare']>['all']>) {
           return {
             async first() { return sqlite.prepare(sql).get(...args) ?? null; },
-            all() { return { results: sqlite.prepare(sql).all(...args) }; }
+            all() { return { results: sqlite.prepare(sql).all(...args) }; },
+            run() { return sqlite.prepare(sql).run(...args); }
           };
         }
       };
@@ -120,4 +123,29 @@ test('file recording and storage totals remain consistent across retries and rej
   assert.equal(value(await a.list(null)).used, 500643);
   sqlite.prepare('DELETE FROM drive_entries WHERE account_id = ? AND id = ?').run(memberA, id(7));
   assert.equal(value(await a.list(null)).used, 500623);
+});
+
+test('pending uploads reserve an owner-scoped entry and publish its size exactly once', async (t) => {
+  const { a, b } = setup(t);
+  const input = { id: id(7), parent: id(3), name: 'Pending file.txt', size: 20 };
+  const key = crypto.randomUUID();
+  value(await a.reserve(input, key));
+  assert.equal((await a.transfer(input.id))?.objectKey, key);
+  assert.equal(await b.transfer(input.id), null);
+  assert.deepEqual((await a.pending(id(3))).map((row) => ({ ...row })), [{ id: input.id, name: input.name, size: input.size }]);
+  assert.deepEqual(await b.pending(id(3)), []);
+  assert.deepEqual(await a.find(input.id), { ok: false, problem: 'missing' });
+  assert.deepEqual(await a.move(input.id, null), { ok: false, problem: 'missing' });
+  assert.deepEqual(await a.rename(input.id, 'Other name'), { ok: false, problem: 'missing' });
+  assert.ok(!value(await a.list(id(3))).entries.some((entry) => entry.id === input.id));
+  assert.equal(value(await a.list(null)).used, 500623);
+  assert.deepEqual(await b.publish(input.id), { ok: false, problem: 'missing' });
+
+  const published = value(await a.publish(input.id));
+  assert.deepEqual(value(await a.publish(input.id)), published);
+  assert.equal((await a.transfer(input.id))?.pendingSize, null);
+  assert.equal(value(await a.list(null)).used, 500643);
+  assert.deepEqual(await a.pending(id(3)), []);
+  await a.discard(input.id);
+  assert.deepEqual(value(await a.find(input.id)), published);
 });

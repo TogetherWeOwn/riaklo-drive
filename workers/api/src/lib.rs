@@ -2,6 +2,9 @@ use drive_core::tenant::TenantConfig;
 use uuid::Uuid;
 use worker::*;
 
+#[cfg(target_arch = "wasm32")]
+mod storage;
+
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     // Worker bindings are available when the first request arrives.
@@ -33,6 +36,8 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             r.headers_mut().set("content-type", "application/json")?;
             Ok(r)
         }
+        #[cfg(target_arch = "wasm32")]
+        path if path.starts_with("/objects/") => storage::fetch(req, &env).await,
         _ => Response::error("not found", 404),
     }
 }

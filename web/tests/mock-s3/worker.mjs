@@ -1,0 +1,107 @@
+// Test double for one fixture. It records part metadata and generates the bytes
+// on GET, so the mock can never retain user-uploaded file data.
+import { DurableObject } from 'cloudflare:workers';
+
+const FIRST_PART_BYTES = 5 * 1024 * 1024;
+const PARTS = [
+  { size: FIRST_PART_BYTES, byte: 97, etag: 'part-a' },
+  { size: 31, byte: 98, etag: 'part-b' }
+];
+
+function xml(status, body) {
+  return new Response(body, { status, headers: { 'content-type': 'application/xml' } });
+}
+
+function s3error(status, code) {
+  return xml(status, `<Error><Code>${code}</Code><Message>Fixture response</Message></Error>`);
+}
+
+export class Fixture extends DurableObject {
+  async fetch(request) {
+    const query = new URL(request.url).searchParams;
+    if (request.method === 'POST' && query.has('uploads')) {
+      const upload = { id: crypto.randomUUID(), parts: [] };
+      await this.ctx.storage.put('upload', upload);
+      return xml(200, `<InitiateMultipartUploadResult><UploadId>${upload.id}</UploadId></InitiateMultipartUploadResult>`);
+    }
+    const id = query.get('uploadId');
+    if (id !== null) {
+      const upload = await this.ctx.storage.get('upload');
+      if (!upload || id !== upload.id) return s3error(404, 'NoSuchUpload');
+      if (request.method === 'PUT') {
+        const part = Number(query.get('partNumber'));
+        const fixture = PARTS[part - 1];
+        if (!fixture || request.headers.get('content-length') !== String(fixture.size)) {
+          return s3error(400, 'InvalidPart');
+        }
+        const bytes = new Uint8Array(await request.arrayBuffer());
+        if (!bytes.every((byte) => byte === fixture.byte)) return s3error(400, 'InvalidPart');
+        const { parts } = upload;
+        parts[part - 1] = fixture.etag;
+        await this.ctx.storage.put('upload', upload);
+        return new Response(null, { headers: { etag: fixture.etag } });
+      }
+      if (request.method === 'DELETE') {
+        await this.ctx.storage.delete('upload');
+        return new Response(null, { status: 204 });
+      }
+      const manifest = await request.text();
+      const expected = '<CompleteMultipartUpload>' + PARTS.map(({ etag }, index) =>
+        `<Part><PartNumber>${index + 1}</PartNumber><ETag>${etag}</ETag></Part>`
+      ).join('') + '</CompleteMultipartUpload>';
+      if (request.method !== 'POST' || manifest !== expected || !PARTS.every(({ etag }, i) => etag === upload.parts[i])) {
+        return s3error(400, 'InvalidPart');
+      }
+      await this.ctx.storage.put('object', 'fixture');
+      await this.ctx.storage.delete('upload');
+      // Commit on S3 and then simulate the loss of its success response.
+      return s3error(503, 'ServiceUnavailable');
+    }
+    if (request.method === 'PUT' && request.headers.get('x-amz-content-sha256') ===
+      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855') {
+      await this.ctx.storage.put('object', 'empty');
+      return new Response(null);
+    }
+    if (request.method === 'DELETE') {
+      await this.ctx.storage.delete('object');
+      return new Response(null, { status: 204 });
+    }
+    const object = await this.ctx.storage.get('object');
+    if (!object) return s3error(404, 'NoSuchKey');
+    const parts = object === 'fixture' ? PARTS : [];
+    const size = parts.reduce((total, part) => total + part.size, 0);
+    const headers = { 'content-type': 'application/octet-stream', 'content-length': String(size) };
+    if (request.method === 'HEAD') return new Response(null, { headers });
+    if (request.method === 'GET') {
+      // FixedLengthStream supplies the same content-length behavior as S3.
+      const { readable, writable } = new FixedLengthStream(size);
+      const writer = writable.getWriter();
+      this.ctx.waitUntil((async () => {
+        for (const { size, byte } of parts) await writer.write(new Uint8Array(size).fill(byte));
+        await writer.close();
+      })());
+      return new Response(readable, { headers });
+    }
+    return s3error(405, 'MethodNotAllowed');
+  }
+}
+
+export default {
+  fetch(request, env) {
+    const { pathname, searchParams } = new URL(request.url);
+    const match = /^\/drive-fixtures\/lanes\/drivetransfers\/([a-f0-9-]{36})$/.exec(pathname);
+    if (!match) return s3error(404, 'NoSuchKey');
+    const credential = request.method === 'GET'
+      ? searchParams.get('X-Amz-Credential')?.split('/')[0]
+      : /(?:^| )Credential=([^/]+)\//.exec(request.headers.get('authorization') ?? '')?.[1];
+    if (!env.MOCK_ACCESS_ID || credential !== env.MOCK_ACCESS_ID) return s3error(403, 'AccessDenied');
+    // Core's own tests verify the signer. Here a GET must exercise query
+    // authentication and carry a short expiry, never header authentication.
+    if (request.method === 'GET' && (
+      searchParams.get('X-Amz-Algorithm') !== 'AWS4-HMAC-SHA256' ||
+      searchParams.get('X-Amz-Expires') !== '60' ||
+      !/^[a-f0-9]{64}$/.test(searchParams.get('X-Amz-Signature') ?? '')
+    )) return s3error(403, 'AccessDenied');
+    return env.FIXTURES.getByName(match[1]).fetch(request);
+  }
+};

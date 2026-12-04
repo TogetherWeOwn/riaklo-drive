@@ -1,0 +1,17 @@
+const serviceUrl = 'https://storage.internal/objects/';
+
+export class Storage {
+  constructor(private readonly service: Fetcher) {}
+
+  async request<T>(
+    object: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    options: { uploadId?: string; part?: number; body?: BodyInit } = {}
+  ): Promise<T> {
+    const url = new URL(object, serviceUrl);
+    if (options.uploadId !== undefined) url.searchParams.set('uploadId', options.uploadId);
+    if (options.part !== undefined) url.searchParams.set('part', String(options.part));
+    const response = await this.service.fetch(url, { method, body: options.body });
+    if (!response.ok) throw new Error('Storage request failed');
+    return response.json<T>();
+  }
+}

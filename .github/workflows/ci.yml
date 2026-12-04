@@ -22,6 +22,18 @@ jobs:
           persist-credentials: false
       - name: Set up Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+      - name: Fetch locked dependencies
+        env:
+          CORE_S3_READ_TOKEN: ${{ secrets.CORE_S3_READ_TOKEN }}
+        run: |
+          test -n "$CORE_S3_READ_TOKEN"
+          authorization="$(printf 'x-access-token:%s' "$CORE_S3_READ_TOKEN" | base64 -w0)"
+          printf '::add-mask::%s\n' "$authorization"
+          unset CORE_S3_READ_TOKEN
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=http.https://github.com/TogetherWeOwn/riaklo.git.extraHeader \
+            GIT_CONFIG_VALUE_0="Authorization: Basic $authorization" \
+            CARGO_NET_GIT_FETCH_WITH_CLI=true cargo +stable fetch --locked
       - name: Format
         run: cargo +stable fmt --all --check
       - name: Lint
@@ -29,10 +41,23 @@ jobs:
       - name: Test
         run: cargo +stable test --workspace --locked
       - name: Build Worker
-        run: cargo +stable build -p drive-worker --release --target wasm32-unknown-unknown --locked
+        working-directory: workers/api
+        run: |
+          cargo +stable clippy -p drive-worker --target wasm32-unknown-unknown --locked -- -D warnings
+          cargo +stable install worker-build --version 0.9.0 --locked
+          worker-build --release -- --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: transfer-api-worker
+          path: |
+            workers/api/build/index.js
+            workers/api/build/index_bg.wasm
+          if-no-files-found: error
+          retention-days: 1
 
   web:
     name: Web checks
+    needs: rust
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -52,3 +77,10 @@ jobs:
       - run: npm run build
       - run: npx --no-install wrangler deploy --env test --dry-run
       - run: npx --no-install wrangler deploy --env library --dry-run
+      - run: npx --no-install wrangler deploy --env transfers --dry-run --outdir .svelte-kit/transfer-worker
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: transfer-api-worker
+          path: workers/api/build
+      - name: Transfer smoke on local Workers
+        run: node tests/transfers_local.mjs

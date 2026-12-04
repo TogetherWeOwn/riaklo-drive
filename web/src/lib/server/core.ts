@@ -1,6 +1,8 @@
 import { ok, problem, type CoreClient } from '$lib/drive';
 import { validId } from './entry-input';
 import { Library } from './library';
+import { Transfers } from './transfers';
+import type { TransferUpload } from './transfer-upload';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { PreviewWorkspace } from './preview-workspace';
 
@@ -20,6 +22,8 @@ export interface WorkerEnv {
   PREVIEW_SECOND_KEY?: string;
   PREVIEW_MODE?: string;
   DRIVE_LIBRARY?: D1Database;
+  DRIVE_STORAGE?: Fetcher;
+  DRIVE_UPLOADS?: DurableObjectNamespace<TransferUpload>;
   PREVIEW_WORKSPACES?: DurableObjectNamespace<PreviewWorkspace>;
 }
 
@@ -121,8 +125,13 @@ export async function activeSession(event: RequestEvent) {
   }
   const config = previewConfig(event);
   if (config?.library) {
-    return { mode: 'library' as const, member, files: new Library(config.library.db, member.accountId) };
+    const files = new Library(config.library.db, member.accountId);
+    const env = event.platform?.env;
+    const uploads = env?.DRIVE_UPLOADS && env.DRIVE_STORAGE
+      ? new Transfers(member.accountId, files, env.DRIVE_UPLOADS, env.DRIVE_STORAGE)
+      : undefined;
+    return { mode: 'library' as const, member, files, uploads };
   }
   const files = previewWorkspace(event);
-  return files ? { mode: 'transfers' as const, member, files } : null;
+  return files ? { mode: 'transfers' as const, member, files, uploads: files } : null;
 }

@@ -1,10 +1,11 @@
-import { ok, problem, type Entry, type FolderId, type LibraryListing, type Member, type Result } from '../drive.ts';
+import { ok, problem, type Entry, type FolderId, type LibraryListing, type Member, type Result, type UploadInput } from '../drive.ts';
 import { nameOf, validId } from './entry-input.ts';
 
 const PAGE_SIZE = 50;
-const columns = 'id, parent_id AS parent, name, kind, size, added_at AS addedAt, modified_at AS modifiedAt';
+const columns = 'id, parent_id AS parent, name, kind, size, added_at AS addedAt, modified_at AS modifiedAt, object_key IS NOT NULL AS stored';
 
-type Row = Omit<Entry, 'kind'> & { kind: 'folder' | 'file'; size: number; addedAt: number };
+type Row = Omit<Entry, 'kind' | 'stored'> & { kind: 'folder' | 'file'; size: number; addedAt: number; stored: 0 | 1 };
+type TransferRow = Row & { objectKey: string; pendingSize: number | null };
 type Position = { addedAt: number; id: string };
 export type LibraryPage = Position & { direction: 'after' | 'before' };
 
@@ -22,9 +23,9 @@ function cursor(row: Position) {
   return `${row.addedAt}.${row.id}`;
 }
 
-function entry({ id, name, parent, modifiedAt, kind, size }: Row): Entry {
+function entry({ id, name, parent, modifiedAt, kind, size, stored }: Row): Entry {
   const base = { id, name, parent, modifiedAt };
-  return kind === 'file' ? { ...base, kind, size } : { ...base, kind };
+  return kind === 'file' ? { ...base, kind, size, ...(stored ? { stored: true as const } : {}) } : { ...base, kind };
 }
 
 export class Library {
@@ -37,7 +38,7 @@ export class Library {
   }
 
   async find(id: string): Promise<Result<Entry>> {
-    const row = await this.db.prepare(`SELECT ${columns} FROM drive_entries WHERE account_id = ? AND id = ?`)
+    const row = await this.db.prepare(`SELECT ${columns} FROM drive_entries WHERE account_id = ? AND id = ? AND pending_size IS NULL`)
       .bind(this.accountId, id).first<Row>();
     return row ? ok(entry(row)) : problem('missing');
   }
@@ -48,7 +49,7 @@ export class Library {
     const boundary = page ? `AND (added_at, id) ${backwards ? '>' : '<'} (?, ?)` : '';
     const list = this.db.prepare(`
       SELECT ${columns} FROM drive_entries
-      WHERE account_id = ? AND parent_id IS ? ${foldersOnly ? "AND kind = 'folder'" : ''} ${boundary}
+      WHERE account_id = ? AND parent_id IS ? AND pending_size IS NULL ${foldersOnly ? "AND kind = 'folder'" : ''} ${boundary}
       ORDER BY added_at ${direction}, id ${direction} LIMIT ?
     `).bind(this.accountId, folder, ...(page ? [page.addedAt, page.id] : []), PAGE_SIZE + 1);
     const path = this.db.prepare(`
@@ -107,19 +108,64 @@ export class Library {
     });
   }
 
+  async transfer(id: string) {
+    return this.db.prepare(`
+      SELECT ${columns}, object_key AS objectKey, pending_size AS pendingSize
+      FROM drive_entries WHERE account_id = ? AND id = ? AND object_key IS NOT NULL
+    `).bind(this.accountId, id).first<TransferRow>();
+  }
+
+  async pending(folder: FolderId) {
+    const { results } = await this.db.prepare(`
+      SELECT id, name, pending_size AS size FROM drive_entries
+      WHERE account_id = ? AND parent_id IS ? AND pending_size IS NOT NULL
+    `).bind(this.accountId, folder).all<Pick<UploadInput, 'id' | 'name' | 'size'>>();
+    return results;
+  }
+
+  async reserve(input: UploadInput, objectKey: string) {
+    const now = Date.now();
+    return this.write(this.db.prepare(`
+      INSERT INTO drive_entries (account_id, id, parent_id, name, kind, size, added_at, modified_at, object_key, pending_size)
+      SELECT ?, ?, ?, ?, 'file', 0, ?, ?, ?, ?
+      WHERE NOT EXISTS (SELECT 1 FROM drive_entries WHERE account_id = ? AND id = ?)
+        AND (SELECT count(*) FROM drive_entries WHERE account_id = ? AND pending_size IS NOT NULL) < 16
+      RETURNING ${columns}
+    `).bind(this.accountId, input.id, input.parent, input.name, now, now, objectKey, input.size,
+      this.accountId, input.id, this.accountId), async () => {
+      const prior = await this.find(input.id);
+      return problem(prior.ok ? 'duplicate' : 'workspaceFull');
+    });
+  }
+
+  async publish(id: string) {
+    const updated = await this.write(this.db.prepare(`
+      UPDATE drive_entries SET size = pending_size, pending_size = NULL, modified_at = ?
+      WHERE account_id = ? AND id = ? AND pending_size IS NOT NULL
+      RETURNING ${columns}
+    `).bind(Date.now(), this.accountId, id));
+    return updated.ok ? updated : this.find(id);
+  }
+
+  async discard(id: string) {
+    await this.db.prepare(`
+      DELETE FROM drive_entries WHERE account_id = ? AND id = ? AND pending_size IS NOT NULL
+    `).bind(this.accountId, id).run();
+  }
+
   async rename(id: string, raw: string) {
     const name = nameOf(raw);
     if (!name) return problem('invalid');
     return this.write(this.db.prepare(`
       UPDATE drive_entries SET name = ?, modified_at = CASE WHEN name = ? THEN modified_at ELSE ? END
-      WHERE account_id = ? AND id = ? RETURNING ${columns}
+      WHERE account_id = ? AND id = ? AND pending_size IS NULL RETURNING ${columns}
     `).bind(name, name, Date.now(), this.accountId, id));
   }
 
   async move(id: string, parent: FolderId) {
     return this.write(this.db.prepare(`
       UPDATE drive_entries SET parent_id = ?, modified_at = CASE WHEN parent_id IS ? THEN modified_at ELSE ? END
-      WHERE account_id = ? AND id = ? RETURNING ${columns}
+      WHERE account_id = ? AND id = ? AND pending_size IS NULL RETURNING ${columns}
     `).bind(parent, parent, Date.now(), this.accountId, id));
   }
 

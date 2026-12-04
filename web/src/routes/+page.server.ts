@@ -2,6 +2,7 @@ import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { problem, type Problem } from '$lib/drive';
 import { activeSession, coreClient, isPreview, sessionCookie } from '$lib/server/core';
 import { boundedBody, describe, unwrap } from '$lib/server/http';
+import { MAX_TRANSFER_BYTES } from '$lib/transfer-limits';
 import { validId } from '$lib/server/entry-input';
 import { parseLibraryPage } from '$lib/server/library';
 import { PREVIEW_SESSION_SECONDS } from '$lib/server/preview-files';
@@ -20,12 +21,14 @@ export const load: PageServerLoad = async (event) => {
   const moving = event.url.searchParams.get('move');
   if (moving !== null && !validId(moving)) unwrap(problem('missing'), event);
   const page = unwrap(parseLibraryPage(event.url.searchParams), event);
-  const [listing, source] = await Promise.all([
+  const [listing, source, pendingUploads] = await Promise.all([
     session.files.list(folder, page, moving !== null),
-    moving ? session.files.find(moving) : null
+    moving ? session.files.find(moving) : null,
+    session.uploads && !moving ? session.files.pending(folder) : []
   ]);
   return { preview, workspace: {
-    mode: session.mode, member, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null
+    mode: session.mode, member, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
+    uploads: session.uploads ? { pendingUploads, maxUploadBytes: MAX_TRANSFER_BYTES } : null
   } };
 };
 
@@ -75,8 +78,8 @@ async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'move' | 
     redirect(303, result.value.parent ? `/?folder=${encodeURIComponent(result.value.parent)}` : '/');
   }
   if (action === 'discard') {
-    if (session.mode !== 'transfers') return actionError(event, 'unavailable', action);
-    const result = await session.files.abortUpload(id);
+    if (!session.uploads) return actionError(event, 'unavailable', action);
+    const result = await session.uploads.abortUpload(id);
     return result.ok ? { action, message: 'Upload discarded.' } : actionError(event, result.problem, action);
   }
   if (action === 'delete') {

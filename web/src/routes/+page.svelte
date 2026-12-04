@@ -4,12 +4,13 @@
   import type { SubmitFunction } from '@sveltejs/kit';
   import { tick } from 'svelte';
   import { invalidateAll } from '$app/navigation';
-  import type { Entry } from '$lib/drive';
+  import type { Entry, UploadInput } from '$lib/drive';
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt } from '$lib/upload';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
   let dialog = $state<HTMLDialogElement>();
+  let resume = $state<Pick<UploadInput, 'id' | 'name' | 'size'>>();
   let uploadInput = $state<HTMLInputElement>();
   let heading = $state<HTMLHeadingElement>();
   let operation = $state<'folder' | 'rename' | 'delete'>('folder');
@@ -26,6 +27,7 @@
   const listing = $derived(data.workspace?.listing);
   const transfers = $derived(data.workspace?.mode === 'transfers' ? data.workspace.listing : null);
   const library = $derived(data.workspace?.mode === 'library' ? data.workspace : null);
+  const uploads = $derived(transfers ?? library?.uploads);
   const moving = $derived(library?.moving);
   const folder = $derived(listing?.path.at(-1)?.id ?? null);
   const title = $derived(listing?.path.at(-1)?.name ?? 'My files');
@@ -105,27 +107,42 @@
     } catch (error) {
       const response = error instanceof UploadError ? error : null;
       canRetry = !response || response.status >= 500 || response.problem === 'incomplete';
+      if (response?.problem === 'partMismatch') {
+        attempt = undefined;
+        await invalidateAll();
+      }
       if (response?.status === 401 || (!canRetry && !attempt?.ticket)) attempt = undefined;
       transfer = attempt ? 'failed' : 'idle';
       showUploadError(error);
     }
   }
 
+  function chooseFile(pending?: typeof resume) {
+    resume = pending;
+    uploadInput?.click();
+  }
+
   async function pick(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (!file || attempt || !transfers) return;
-    if (file.size > transfers.maxUploadBytes) {
-      uploadProblem = { message: `The maximum upload size is ${bytes(transfers.maxUploadBytes)}.`, requestId: crypto.randomUUID(), local: true };
+    const pending = resume;
+    resume = undefined;
+    if (!file || attempt || !uploads) return;
+    if (pending && (pending.name !== file.name.trim().normalize('NFC') || pending.size !== file.size)) {
+      uploadProblem = { message: 'Choose the original file to resume this upload.', requestId: crypto.randomUUID(), local: true };
       return;
     }
-    const { used, reserved, limit } = transfers.quota;
-    if (file.size > limit - used - reserved) {
+    if (file.size > uploads.maxUploadBytes) {
+      uploadProblem = { message: `The maximum upload size is ${bytes(uploads.maxUploadBytes)}.`, requestId: crypto.randomUUID(), local: true };
+      return;
+    }
+    const quota = transfers?.quota;
+    if (quota && file.size > quota.limit - quota.used - quota.reserved) {
       uploadProblem = { message: 'There is insufficient space in your storage quota.', requestId: crypto.randomUUID(), local: true };
       return;
     }
-    attempt = { file, parent: folder, id: crypto.randomUUID(), sent: 0 };
+    attempt = { file, parent: folder, id: pending?.id ?? crypto.randomUUID(), sent: 0 };
     sent = 0;
     await sendUpload();
   }
@@ -195,8 +212,8 @@
         {#if !moving}
           <div class="actions">
             <button type="button" class="secondary" onclick={() => show('folder')}>New folder</button>
-            {#if transfers}
-              <button type="button" class="primary" disabled={!!attempt} onclick={() => uploadInput?.click()}>Upload file</button>
+            {#if uploads}
+              <button type="button" class="primary" disabled={!!attempt} onclick={() => chooseFile()}>Upload file</button>
               <input type="file" hidden bind:this={uploadInput} onchange={pick} />
             {/if}
           </div>
@@ -238,11 +255,16 @@
       {:else if form?.requestId && form.requestId !== handledDialogErrorId}
         <p class="notice error" role="alert">{form.message} <small>Request ID <code>{form.requestId}</code></small></p>
       {/if}
-      {#each (transfers?.pendingUploads ?? []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
+      {#each (uploads?.pendingUploads ?? []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
         <form class="transfer pending" method="POST" action={actionUrl('discard')} use:enhance>
           <div><strong>{pending.name}</strong><p>Upload pending · {bytes(pending.size)} reserved</p></div>
           <input type="hidden" name="id" value={pending.id} />
-          <button type="submit" class="secondary" aria-label={'Discard upload ' + pending.name}>Discard upload</button>
+          <div class="actions">
+            {#if library?.uploads}
+              <button type="button" class="primary" disabled={!!attempt} aria-label={'Resume upload ' + pending.name} onclick={() => chooseFile(pending)}>Resume upload</button>
+            {/if}
+            <button type="submit" class="secondary" aria-label={'Discard upload ' + pending.name}>Discard upload</button>
+          </div>
         </form>
       {/each}
 
@@ -264,7 +286,7 @@
                   <td>{entry.kind === 'file' ? bytes(entry.size) : '—'}</td>
                   {#if !moving}<td>
                     <div class="row-actions">
-                      {#if transfers && entry.kind === 'file'}
+                      {#if entry.kind === 'file' && (transfers || (library?.uploads && entry.stored))}
                         <a class="plain" aria-label={'Download ' + entry.name} href={'/api/download/' + entry.id} data-sveltekit-reload>Download</a>
                       {/if}
                       <button type="button" class="plain" aria-label={'Rename ' + entry.name} onclick={() => show('rename', entry)}>Rename</button>
@@ -289,10 +311,10 @@
             {:else if moving}
               No subfolders
             {:else}
-              {transfers?.pendingUploads.length ? 'No completed files' : 'This folder is empty'}
+              {uploads?.pendingUploads.length ? 'No completed files' : 'This folder is empty'}
             {/if}
           </h2>
-          {#if !moving}<p>{transfers ? 'Upload a file or create a folder here.' : 'Create a folder here.'}</p>{/if}
+          {#if !moving}<p>{uploads ? 'Upload a file or create a folder here.' : 'Create a folder here.'}</p>{/if}
         </div>
       {/if}
       {#if library && (library.listing.previous || library.listing.next)}
