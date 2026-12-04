@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { test } from 'node:test';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import type { RequestEvent } from '@sveltejs/kit';
+import { beginCoreSignIn, finishCoreSignIn, type Grant } from '../src/lib/server/core-oidc.ts';
+
+test('Drive binds the OIDC callback to its issuer, browser flow and verified core identity', async (t) => {
+  const issuer = 'https://account.example.test';
+  const origin = 'https://drive.example.test';
+  const client = 'drive';
+  const token = () => randomBytes(32).toString('base64url');
+  const sub = token();
+  const identity = { sub, account_id: 'a'.repeat(64), delete_after: null };
+  const cookie = new Map<string, string>();
+  const grants: Grant[] = [];
+  const event = {
+    url: new URL(origin),
+    platform: { env: {
+      DRIVE_CORE_SSO_ENABLED: 'true', DRIVE_LIFECYCLE_ENABLED: 'true',
+      DRIVE_CORE_ISSUER: issuer, DRIVE_CORE_APP_ORIGIN: origin,
+      DRIVE_CORE_CLIENT_ID: client, DRIVE_CORE_CLOSURE_KEY: token(), DRIVE_LIBRARY: {},
+      DRIVE_CORE_SESSIONS: { getByName: () => ({ open(grant: Grant) { grants.push(grant); } }) }
+    } },
+    cookies: {
+      set(name: string, value: string) { cookie.set(name, value); },
+      get(name: string) { return cookie.get(name); },
+      delete(name: string) { cookie.delete(name); }
+    }
+  } as unknown as RequestEvent;
+  event.platform!.env.DRIVE_PAID_PILOT_ENABLED = 'true';
+  assert.deepEqual(await beginCoreSignIn(event), { ok: false, problem: 'unavailable' });
+  assert.equal(cookie.size, 0);
+  event.platform!.env.DRIVE_PAID_PILOT_ENABLED = 'false';
+  const flow = await beginCoreSignIn(event);
+  assert.ok(flow.ok);
+  const authorization = new URL(flow.value.url);
+  const params = authorization.searchParams;
+  const flowCookie = '__Host-drive_oidc';
+  const saved = cookie.get(flowCookie)!;
+  const [state, nonce, verifier] = saved.split('.');
+  assert.equal(authorization.origin, issuer);
+  assert.equal(params.get('state'), state);
+  assert.equal(params.get('nonce'), nonce);
+  assert.equal(params.get('code_challenge_method'), 'S256');
+  assert.equal(params.get('code_challenge'), createHash('sha256').update(verifier).digest('base64url'));
+
+  const { publicKey, privateKey } = await generateKeyPair('ES256');
+  const jwk = { ...await exportJWK(publicKey), kid: 'fixture' };
+  const sign = (claim: string) => new SignJWT({ nonce: claim }).setProtectedHeader({ alg: 'ES256', kid: 'fixture' })
+    .setIssuer(issuer).setAudience(client).setSubject(sub).setIssuedAt().setExpirationTime('5m').sign(privateKey);
+  let idToken = await sign(nonce);
+  let session: typeof identity | null = identity;
+  const code = token();
+  const callback = new URL('/auth/callback', origin);
+  callback.search = new URLSearchParams({ state, iss: issuer, code }).toString();
+  const bearer = token();
+  const fetch = t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    assert.equal(url.origin, issuer);
+    if (url.pathname === '/token') {
+      assert.equal(init?.redirect, 'manual');
+      assert.deepEqual(Object.fromEntries(init?.body as URLSearchParams), {
+        grant_type: 'authorization_code', client_id: client, redirect_uri: callback.origin + callback.pathname,
+        code, code_verifier: verifier
+      });
+      return Response.json({ id_token: idToken, access_token: bearer, refresh_token: token(),
+        token_type: 'Bearer', expires_in: 300 });
+    }
+    if (url.pathname === '/jwks.json') return Response.json({ keys: [jwk] });
+    assert.equal(url.pathname, '/api/v1/account-session');
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ' + bearer);
+    return session ? Response.json(session) : new Response(null, { status: 401 });
+  });
+  async function finish(change?: (query: URLSearchParams) => void) {
+    event.url = new URL(callback);
+    change?.(event.url.searchParams);
+    cookie.set(flowCookie, saved);
+    const result = await finishCoreSignIn(event);
+    assert.equal(cookie.has(flowCookie), false);
+    return result;
+  }
+
+  const rejected = { ok: false, problem: 'unauthorized' };
+  assert.deepEqual(await finish(query => query.set('state', token())), rejected);
+  assert.deepEqual(await finish(query => query.set('iss', origin)), rejected);
+  assert.deepEqual(await finish(query => query.append('code', code)), rejected);
+  assert.equal(fetch.mock.callCount(), 0);
+
+  idToken = await sign(token());
+  assert.deepEqual(await finish(), rejected);
+  idToken = await sign(nonce);
+  session = null;
+  assert.deepEqual(await finish(), rejected);
+  session = { ...identity, sub: token() };
+  assert.deepEqual(await finish(), rejected);
+  assert.equal(grants.length, 0);
+
+  session = identity;
+  const result = await finish();
+  assert.ok(result.ok);
+  assert.deepEqual(result.value.identity, identity);
+  assert.equal(grants.length, 1);
+  assert.equal(grants[0].sub, sub);
+  assert.equal(grants[0].tokens.access_token, bearer);
+});

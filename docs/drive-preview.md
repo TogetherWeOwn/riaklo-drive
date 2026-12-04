@@ -116,3 +116,38 @@ Privacy & Legal must review the share data, anonymous reports, moderation retent
 Bind two distinct synthetic Core access tokens as `CORE_BILLING_FIRST_TOKEN` and `CORE_BILLING_SECOND_TOKEN`, in the same order as the preview keys. Keep them in Worker secrets. In the isolated Core D1 database, seed the two synthetic accounts and auth sessions, then seed the hashed fixture tokens in `access_tokens` with an expiry that covers the acceptance run. Core checks that both the token and its session are current. Use small upload fixtures so part requests and entitlement reads stay within the billing rate limit configured on the Core lane. Drive obtains the opaque account ID and current access from `GET /billing/v1/entitlements`. It keeps the existing invitation cap, per-file cap, and atomic reservations, using the Core storage allowance in place of the evaluation allowance.
 
 Start with an unpaid fixture to verify that sign-in reaches the plan page and consumes no workspace seat. Use **Upgrade** to start Core's Stripe test checkout. After payment, open the workspace, upload a fixture, and check remaining storage with both retained and reserved bytes. Replay the Stripe event and check that the Core projection, Drive seat count, and available bytes stay the same. Downgrade to a plan without Drive, then cancel. After each change, verify that uploads are refused and the enrolled member can still download and export the original bytes. Delete the Workers, databases, Web Analytics registrations, and Stripe test resources after recording proof.
+
+## Shared sign-in and account closure
+
+Use the row's own workers.dev site for both Workers. Apply the core and
+Drive migrations to their separate databases. Register the Drive web origin
+plus `/auth/callback` as a core OIDC public client with `allow_refresh: true`.
+Set the Drive web Worker's `DRIVE_CORE_ISSUER`, `DRIVE_CORE_APP_ORIGIN`, and
+`DRIVE_CORE_CLIENT_ID` to those exact origins and client ID. Bind
+`DRIVE_CORE_SESSIONS` to the `CoreSession` Durable Object and set
+`DRIVE_CORE_CLOSURE_KEY` to the client-specific consumer key from core's closure
+key secret. Enable `DRIVE_CORE_SSO_ENABLED` and `DRIVE_LIFECYCLE_ENABLED`.
+Keep the synthetic paid-pilot adapter off on this site.
+On the issuer, enable `ACCOUNT_CLOSURE_REQUESTS_ENABLED`. Set both test
+cron schedules to `* * * * *` for the rehearsal.
+
+Use two synthetic accounts and a separate browser context for each. Sign into
+Drive through the issuer. Create a distinguishable workspace in each account
+and verify the other account cannot find its entries. From Trash and export,
+follow **Close your account** and confirm on the issuer. Check that the
+Drive export deadline is 30 days from the request, writes are rejected, and
+the export can still be downloaded. In the isolated core D1 database, move
+the synthetic deadlines to the past and wait for both cron jobs. Check that
+the issuer rejects the closed accounts, expired exports fail, Drive removes
+both accounts' entries, and the delivery queue is empty. Record the request
+IDs and exact deployed commit SHAs, then sweep the Workers and databases and
+verify their absence. The storage API's synthetic S3 fixture can exercise
+deletion until Drive-scoped Kofra staging access is available.
+
+Production sign-in and closure flags are off. Keep the closure consumer and
+cron running for initiated closures if new closure requests are paused.
+Moderation reports, actions and the shares that reports reference follow their
+own retention policy. Account closure preserves those records so open reports
+remain available to moderators. Live handling of member data requires Privacy &
+Legal review, including moderation retention, the closure tombstone and the
+app session's maximum seven-day lifetime.

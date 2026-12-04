@@ -9,9 +9,8 @@ export function driveReadOnly(event: RequestEvent, paid?: Pick<DriveEntitlement,
   return event.platform?.env.DRIVE_READ_ONLY === 'true' || paid?.plan === null;
 }
 
-// Called after the preview adapter authenticates a stable account ID.
-// The live adapter must enforce the same pause at its durable admission step.
-export async function admitPreviewMember(db: D1Database, accountId: string, paused: boolean) {
+// Record admission only after authenticating the account ID and applying enrollment limits.
+export async function admitMember(db: D1Database, accountId: string, paused: boolean) {
   if (paused) {
     return !!await db.prepare('SELECT 1 FROM drive_preview_enrollment WHERE account_id = ?')
       .bind(accountId).first();

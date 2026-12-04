@@ -1,6 +1,6 @@
-import { ok, problem, type FolderId, type Result } from '../drive';
-import { Signals } from './signals';
-import { Storage } from './storage';
+import { ok, problem, type FolderId, type Result } from '../drive.ts';
+import { Signals } from './signals.ts';
+import type { Storage } from './storage';
 import type { TransferUpload } from './transfer-upload';
 
 export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -24,7 +24,15 @@ type ManifestEntry = {
 };
 
 export class Lifecycle {
-  constructor(private readonly db: D1Database, private readonly accountId: string, private readonly signals = new Signals()) {}
+  private readonly db: D1Database;
+  private readonly accountId: string;
+  private readonly signals: Signals;
+
+  constructor(db: D1Database, accountId: string, signals = new Signals()) {
+    this.db = db;
+    this.accountId = accountId;
+    this.signals = signals;
+  }
 
   async state() {
     const { results, meta } = await this.db.prepare('SELECT delete_after AS deleteAfter FROM drive_closures WHERE account_id = ?')
@@ -36,6 +44,15 @@ export class Lifecycle {
   async close() {
     const { meta } = await this.db.prepare('INSERT OR IGNORE INTO drive_closures VALUES (?, ?)')
       .bind(this.accountId, Date.now() + RETENTION_MS).run();
+    this.signals.d1(meta);
+  }
+
+  async recordCoreClosure(deleteAfter: number) {
+    const { meta } = await this.db.prepare(`
+      INSERT INTO drive_closures (account_id, delete_after) VALUES (?, ?)
+      ON CONFLICT(account_id) DO UPDATE SET delete_after = excluded.delete_after
+      WHERE excluded.delete_after < drive_closures.delete_after
+    `).bind(this.accountId, deleteAfter).run();
     this.signals.d1(meta);
   }
 

@@ -103,6 +103,8 @@
         if (result.type === 'error') {
           const requestId = result.error?.requestId;
           signInError = { requestId: requestId ?? crypto.randomUUID(), local: !requestId };
+        } else if (result.type === 'redirect' && new URL(result.location, location.href).origin !== location.origin) {
+          location.assign(result.location);
         } else {
           await update({ reset: false });
           if (result.type === 'failure' && result.data?.problem === 'forbidden') previewKey?.focus();

@@ -1,6 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { problem, type Problem } from '$lib/drive';
-import { activeSession } from '$lib/server/core';
+import { activeSession, isPreview } from '$lib/server/core';
+import { coreCloseUrl } from '$lib/server/core-oidc';
 import { validId } from '$lib/server/entry-input';
 import { boundedBody, describe, unwrap } from '$lib/server/http';
 import { RETENTION_MS, trashCutoff } from '$lib/server/lifecycle';
@@ -23,7 +24,7 @@ export const load: PageServerLoad = async (event) => {
   const expired = !!closure && closure.deleteAfter <= now;
   const trash = expired ? null : await lifecycle.trashed(after, trashCutoff(now, closure?.deleteAfter));
   return {
-    closure, expired, readOnly, canExport,
+    closure, expired, readOnly, canExport, coreCloseUrl: isPreview(event) ? null : coreCloseUrl(event) ?? null,
     trash: trash && {
       next: trash.next,
       entries: trash.entries.map((item) => ({
@@ -52,6 +53,7 @@ export const actions: Actions = {
   close: async (event) => {
     const { lifecycle, readOnly } = await workspace(event);
     if (readOnly) return actionError(event, 'readOnly');
+    if (!isPreview(event) && coreCloseUrl(event)) return actionError(event, 'invalid');
     const body = await boundedBody(event.request, 128);
     const confirm = body && new URLSearchParams(new TextDecoder().decode(body)).get('confirm');
     if (confirm !== 'close') return actionError(event, 'invalid');

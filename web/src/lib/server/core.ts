@@ -6,9 +6,11 @@ import { Library } from './library';
 import { Lifecycle } from './lifecycle';
 import { Transfers } from './transfers';
 import { Signals } from './signals';
+import { admitMember, enrollmentPaused } from './release-controls';
+import { beginCoreSignIn, coreIssuer, coreSessionStore } from './core-oidc';
+import type { CoreSession } from './core-session';
 import { unwrap } from './http';
 import { pilotConfig } from './paid-pilot';
-import { admitPreviewMember, enrollmentPaused } from './release-controls';
 import type { TransferUpload } from './transfer-upload';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { PreviewMember, PreviewWorkspace } from './preview-workspace';
@@ -31,6 +33,12 @@ export interface WorkerEnv {
   PREVIEW_KEY?: string;
   PREVIEW_SECOND_KEY?: string;
   PREVIEW_MODE?: string;
+  DRIVE_CORE_SSO_ENABLED?: string;
+  DRIVE_CORE_ISSUER?: string;
+  DRIVE_CORE_APP_ORIGIN?: string;
+  DRIVE_CORE_CLIENT_ID?: string;
+  DRIVE_CORE_CLOSURE_KEY?: string;
+  DRIVE_CORE_SESSIONS?: DurableObjectNamespace<CoreSession>;
   DRIVE_PAID_PILOT_ENABLED?: string;
   CORE_BILLING?: Fetcher;
   CORE_BILLING_ORIGIN?: string;
@@ -117,11 +125,21 @@ export function previewWorkspace(event: RequestEvent) {
 export function coreClient(event: RequestEvent): Omit<CoreClient, 'session'> & { session(credential: string): Promise<PreviewMember | null> } {
   const config = previewConfig(event);
   if (!config) {
-    // Replace this adapter when the shared issuer and S3-backed file operations are available.
     return {
-      async signIn() { return problem('unavailable'); },
-      async session() { return null; },
-      async signOut() {}
+      async signIn() { return beginCoreSignIn(event); },
+      async session(credential) {
+        const config = libraryConfig(event);
+        const identity = await coreSessionStore(event, credential)?.identity();
+        if (!config || !identity || await isDisabled(config.db, 'account', identity.account_id) ||
+            !await admitMember(config.db, identity.account_id, true)) return null;
+        if (config.beta && !await new Library(config.db, identity.account_id).enrolled()) return null;
+        if (identity.delete_after !== null) {
+          const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
+          await new Lifecycle(config.db, identity.account_id, signals).recordCoreClosure(identity.delete_after * 1000);
+        }
+        return { accountId: identity.account_id, name: 'Your account' };
+      },
+      async signOut(credential) { await coreSessionStore(event, credential)?.close(); }
     };
   }
   const { namespace, library } = config;
@@ -153,7 +171,7 @@ export function coreClient(event: RequestEvent): Omit<CoreClient, 'session'> & {
         }
       } else if (member && library) {
         if (await isDisabled(library.db, 'account', member.accountId)) return problem('forbidden');
-        if (paused && !await admitPreviewMember(library.db, member.accountId, true)) return problem('enrollmentPaused');
+        if (paused && !await admitMember(library.db, member.accountId, true)) return problem('enrollmentPaused');
         if (library.beta) {
           const members = new Library(library.db, member.accountId);
           if (paused) {
@@ -162,7 +180,7 @@ export function coreClient(event: RequestEvent): Omit<CoreClient, 'session'> & {
             return problem('cohortFull');
           }
         }
-        if (!paused) await admitPreviewMember(library.db, member.accountId, false);
+        if (!paused) await admitMember(library.db, member.accountId, false);
       } else if (paused) {
         // The temporary workspace is created anew on each key-based sign-in.
         return problem('enrollmentPaused');
@@ -210,12 +228,12 @@ export async function driveSession(event: RequestEvent) {
     event.locals.signedIn = true;
     event.setHeaders({ 'x-drive-signed-in': 'true' });
   }
-  const config = previewConfig(event);
-  if (config?.library) {
+  const config = libraryConfig(event);
+  if (config) {
     const env = event.platform?.env;
     const signals = new Signals(env?.DRIVE_SIGNALS);
-    const files = new Library(config.library.db, member.accountId, signals);
-    const pilot = config.library.paid;
+    const files = new Library(config.db, member.accountId, signals);
+    const pilot = config.paid;
     const slot = member.pilotSlot;
     let paid = null;
     if (pilot && slot) {
@@ -228,15 +246,15 @@ export async function driveSession(event: RequestEvent) {
         checkout: () => pilot.checkout(slot).catch(() => problem('billingUnavailable'))
       };
       if ((!grant.plan && !grant.canExport) || !await files.enrolled()) {
-        const cap = config.library.beta?.inviteCap;
+        const cap = config.beta?.inviteCap;
         return { mode: 'billing' as const, paid, enroll: () => grant.plan && cap
           ? enrollPaid(event, files, cap) : Promise.resolve(problem('forbidden')) };
       }
     }
     const uploads = env?.DRIVE_UPLOADS && env.DRIVE_STORAGE
-      ? new Transfers(member.accountId, files, env.DRIVE_UPLOADS, env.DRIVE_STORAGE, config.library.beta?.maxFileBytes, paid?.storageBytes)
+      ? new Transfers(member.accountId, files, env.DRIVE_UPLOADS, env.DRIVE_STORAGE, config.beta?.maxFileBytes, paid?.storageBytes)
       : undefined;
-    const lifecycle = env?.DRIVE_LIFECYCLE_ENABLED === 'true' && uploads ? new Lifecycle(config.library.db, member.accountId, signals) : undefined;
+    const lifecycle = env?.DRIVE_LIFECYCLE_ENABLED === 'true' && uploads ? new Lifecycle(config.db, member.accountId, signals) : undefined;
     return { mode: 'library' as const, member, files, uploads, lifecycle, paid };
   }
   const files = previewWorkspace(event);
@@ -252,22 +270,53 @@ function validExportKey(key?: string): key is string {
   return !!key && /^[A-Za-z0-9_-]{43,128}$/.test(key);
 }
 
+function libraryConfig(event: RequestEvent) {
+  const preview = previewConfig(event);
+  if (preview) return preview.library;
+  const env = event.platform?.env;
+  const db = env?.DRIVE_LIBRARY;
+  if (!db || env.DRIVE_CORE_APP_ORIGIN !== event.url.origin || !coreIssuer(env)) return;
+  if (env.BETA_LIMITS_ENABLED !== 'true') return { db, beta: null, paid: undefined };
+  const inviteCap = betaInteger(env.BETA_INVITE_CAP, Number.MAX_SAFE_INTEGER);
+  const maxFileBytes = betaInteger(env.BETA_MAX_FILE_BYTES, MAX_TRANSFER_BYTES);
+  if (!inviteCap || !maxFileBytes || !env.DRIVE_UPLOADS || !env.DRIVE_STORAGE) return;
+  return { db, beta: { inviteCap, maxFileBytes }, paid: undefined };
+}
+
+export async function admitCoreMember(event: RequestEvent, accountId: string, closing: boolean) {
+  const config = libraryConfig(event);
+  if (!config) return problem('unavailable');
+  if (await isDisabled(config.db, 'account', accountId)) return problem('unauthorized');
+  const paused = enrollmentPaused(event) || closing;
+  if (paused && !await admitMember(config.db, accountId, true)) return problem('enrollmentPaused');
+  if (config.beta) {
+    const library = new Library(config.db, accountId);
+    if (paused) {
+      if (!await library.enrolled()) return problem('enrollmentPaused');
+    } else if (!await library.enroll(config.beta.inviteCap)) {
+      return problem('cohortFull');
+    }
+  }
+  if (!paused) await admitMember(config.db, accountId, false);
+  return ok(null);
+}
+
 export function exportKey(event: RequestEvent) {
   const env = event.platform?.env;
   const key = env?.DRIVE_EXPORT_KEY;
-  if (env?.DRIVE_LIFECYCLE_ENABLED === 'true' && previewConfig(event)?.library && validExportKey(key)) return key;
+  if (env?.DRIVE_LIFECYCLE_ENABLED === 'true' && libraryConfig(event) && validExportKey(key)) return key;
 }
 
 export function shareConfig(event: RequestEvent) {
   const env = event.platform?.env;
-  const library = previewConfig(event)?.library;
+  const library = libraryConfig(event);
   if (env?.DRIVE_BETA_SHARES_ENABLED === 'true' && env.DRIVE_ABUSE_ENABLED === 'true' && library && env.DRIVE_STORAGE) {
     return { db: library.db, storage: env.DRIVE_STORAGE };
   }
 }
 export function abuseFor(event: RequestEvent) {
   const env = event.platform?.env;
-  const library = previewConfig(event)?.library;
+  const library = libraryConfig(event);
   if (env?.DRIVE_ABUSE_ENABLED === 'true' && library && env.DRIVE_STORAGE) {
     return new Abuse(library.db);
   }
