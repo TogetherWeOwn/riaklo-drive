@@ -21,13 +21,15 @@ def smoke(base, preview_key, revision=None):
     local = url.scheme == "http" and url.hostname in ("127.0.0.1", "localhost")
     lane = url.scheme == "https" and re.fullmatch(r"ts-[\w-]+\.[\w-]+\.workers\.dev", url.hostname or "")
     assert local or lane, "Only local Workers and workers.dev test sites are accepted"
-    opener = urllib.request.build_opener(
-        NoRedirect(), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
-    )
+    cookies = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPCookieProcessor(cookies))
 
-    def request(path, status=200, *, method="GET", body=None, content="application/json", html=False, origin=base):
+    def request(path, status=200, *, method="GET", body=None, content="application/json", html=False, origin=base, cookie=None):
         assert path.startswith("/") and not path.startswith("//")
-        headers = {"Accept": "text/html" if html else "application/json", "Origin": origin}
+        headers = {"Accept": "text/html" if html else "application/json",
+                   "Origin": origin, "User-Agent": "DrivePreviewSmoke/1.0"}
+        if cookie is not None:
+            headers["Cookie"] = cookie
         if body is not None:
             headers["Content-Type"] = content
         req = urllib.request.Request(base + path, data=body, method=method, headers=headers)
@@ -64,6 +66,13 @@ def smoke(base, preview_key, revision=None):
     error, headers = form("/?/signIn", 403, previewKey="incorrect")
     assert headers["x-request-id"].encode() in error
     form("/?/signIn", 303, previewKey=preview_key)
+    session = next(iter(cookies))
+    if lane:
+        assert session.name.startswith("__Host-") and session.secure
+    forged = session.value.split(".")[0] + "." + str(uuid.uuid4())
+    page, _ = request("/", html=True, cookie=f"{session.name}={forged}")
+    assert b"Open preview" in page and b"Welcome.txt" not in page
+    cookies.set_cookie(session)
 
     page, _ = request("/", html=True)
     assert b"Welcome.txt" in page and b"16 MB" in page
@@ -75,6 +84,14 @@ def smoke(base, preview_key, revision=None):
     page, _ = request("/?folder=" + folder, html=True)
     assert b"This folder is empty" in page
     assert b"Smoke folder" in page
+
+    abandoned = str(uuid.uuid4())
+    upload(operation="start", id=abandoned, parent=folder, name="abandoned.txt", size=1024)
+    page, _ = request("/?folder=" + folder, html=True)
+    assert b"Upload pending" in page and b"Discard upload abandoned.txt" in page
+    form(f"/?/discard&folder={folder}", id=abandoned)
+    page, _ = request("/?folder=" + folder, html=True)
+    assert b"abandoned.txt" not in page
 
     upload_id = str(uuid.uuid4())
     data = b"synthetic upload\n" * 70000
@@ -99,7 +116,7 @@ def smoke(base, preview_key, revision=None):
     downloaded, headers = request(signed)
     assert downloaded == data
     assert "Renamed.txt" in headers["content-disposition"]
-    request("/api/upload", 401, method="POST", body=b"{}", origin="https://invalid.example")
+    request("/api/upload", 403, method="POST", body=b"{}", origin="https://invalid.example")
     form("/?/delete", id=folder, status=409)
     form(f"/?/delete&folder={folder}", id=upload_id)
     request(signed, 404, html=True)

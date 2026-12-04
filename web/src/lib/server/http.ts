@@ -15,7 +15,7 @@ export function unwrap<T>(result: Result<T>, event: RequestEvent): T {
 export function reply<T>(result: Result<T>, event: RequestEvent) {
   if (result.ok) return json(result.value);
   const { status, ...body } = describe(result.problem, event.locals.requestId);
-  return json(body, { status });
+  return json({ ...body, problem: result.problem }, { status });
 }
 
 export async function boundedBody(request: Request, limit: number) {

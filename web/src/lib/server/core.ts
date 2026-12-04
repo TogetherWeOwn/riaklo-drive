@@ -1,4 +1,5 @@
 import { ok, problem, type CoreClient } from '$lib/drive';
+import { validId } from './preview-files';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { PreviewWorkspace } from './preview-workspace';
 
@@ -12,11 +13,20 @@ export interface WorkerEnv {
   PREVIEW_WORKSPACES?: DurableObjectNamespace<PreviewWorkspace>;
 }
 
-export const sessionCookie = 'drive_session';
+export function sessionCookie(url: URL) {
+  return url.protocol === 'https:' ? '__Host-drive_session' : 'drive_session';
+}
 
-function stub(namespace: DurableObjectNamespace<PreviewWorkspace>, credential: string) {
-  if (!/^[\da-f]{64}$/.test(credential)) return;
-  return namespace.get(namespace.idFromString(credential));
+function workspaceCredential(namespace: DurableObjectNamespace<PreviewWorkspace>, credential: string) {
+  const match = /^([\da-f]{64})\.([\da-f-]{36})$/.exec(credential);
+  if (!match || !validId(match[2])) return;
+  let id: DurableObjectId;
+  try {
+    id = namespace.idFromString(match[1]);
+  } catch {
+    return;
+  }
+  return { workspace: namespace.get(id), secret: match[2] };
 }
 
 function previewNamespace(event: RequestEvent) {
@@ -31,8 +41,8 @@ function previewNamespace(event: RequestEvent) {
 
 export function previewWorkspace(event: RequestEvent) {
   const namespace = previewNamespace(event);
-  const credential = event.cookies.get(sessionCookie);
-  return namespace && credential ? stub(namespace, credential) : undefined;
+  const credential = event.cookies.get(sessionCookie(event.url));
+  return namespace && credential ? workspaceCredential(namespace, credential)?.workspace : undefined;
 }
 
 export function coreClient(event: RequestEvent): CoreClient {
@@ -57,16 +67,19 @@ export function coreClient(event: RequestEvent): CoreClient {
       const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual(a: ArrayBuffer, b: ArrayBuffer): boolean };
       if (!subtle.timingSafeEqual(provided, expected)) return problem('forbidden');
       const id = namespace.newUniqueId();
-      await namespace.get(id).open();
-      return ok({ kind: 'session' as const, credential: id.toString() });
+      const secret = crypto.randomUUID();
+      await namespace.get(id).open(secret);
+      return ok({ kind: 'session' as const, credential: `${id.toString()}.${secret}` });
     },
     async session(credential) {
-      const workspace = stub(namespace, credential);
-      const member = await workspace?.session();
-      return workspace && member ? { member, files: workspace } : null;
+      const session = workspaceCredential(namespace, credential);
+      if (!session) return null;
+      const member = await session.workspace.session(session.secret);
+      return member ? { member, files: session.workspace } : null;
     },
     async signOut(credential) {
-      await stub(namespace, credential)?.close();
+      const session = workspaceCredential(namespace, credential);
+      await session?.workspace.close(session.secret);
     }
   };
 }
@@ -76,6 +89,10 @@ export function isPreview(event: RequestEvent): boolean {
 }
 
 export async function activeSession(event: RequestEvent) {
-  const credential = event.cookies.get(sessionCookie);
-  return credential ? coreClient(event).session(credential) : null;
+  const cookie = sessionCookie(event.url);
+  const credential = event.cookies.get(cookie);
+  if (!credential) return null;
+  const session = await coreClient(event).session(credential);
+  if (!session) event.cookies.delete(cookie, { path: '/' });
+  return session;
 }

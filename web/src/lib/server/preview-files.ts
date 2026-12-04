@@ -72,7 +72,8 @@ export class PreviewFiles {
     const entries = this.state.entries.filter((entry) => entry.parent === folder).sort((a, b) =>
       a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'folder' ? -1 : 1
     );
-    return ok({ entries, path, quota: quota(this.state), maxUploadBytes: MAX_UPLOAD_BYTES });
+    const pendingUploads = this.state.pending.filter((item) => item.parent === folder).map(({ id, name, size }) => ({ id, name, size }));
+    return ok({ entries, pendingUploads, path, quota: quota(this.state), maxUploadBytes: MAX_UPLOAD_BYTES });
   }
 
   private checkName(parent: FolderId, raw: string, skipId?: string): Result<string> {

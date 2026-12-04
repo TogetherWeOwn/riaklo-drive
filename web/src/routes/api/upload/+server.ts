@@ -5,7 +5,7 @@ import { validId } from '$lib/server/preview-files';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async (event) => {
-  if (event.request.headers.get('origin') !== event.url.origin) return reply(problem('unauthorized'), event);
+  if (event.request.headers.get('origin') !== event.url.origin) return reply(problem('origin'), event);
   const session = await activeSession(event);
   if (!session) return reply(problem('unauthorized'), event);
   const body = await boundedBody(event.request, 4096);

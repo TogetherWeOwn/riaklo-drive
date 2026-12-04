@@ -1,4 +1,4 @@
-import type { Entry, FolderId, Upload } from './drive';
+import type { Entry, FolderId, Problem, Upload } from './drive';
 
 export type UploadAttempt = {
   file: File;
@@ -9,24 +9,27 @@ export type UploadAttempt = {
 };
 
 export class UploadError extends Error {
-  requestId: string;
+  requestId: string | null;
+  problem?: Problem;
   status: number;
 
-  constructor(message: string, requestId: string, status: number) {
+  constructor(message: string, requestId: string | null, status: number, problem?: Problem) {
     super(message);
     this.requestId = requestId;
     this.status = status;
+    this.problem = problem;
   }
 }
 
 async function send<T>(url: string, request: RequestInit, fetcher: typeof fetch): Promise<T> {
   const response = await fetcher(url, request);
   if (!response.ok) {
-    const body = await response.json<{ message?: string; requestId?: string }>().catch(() => null);
+    const body = await response.json<{ message?: string; requestId?: string; problem?: Problem }>().catch(() => null);
     throw new UploadError(
       body?.message ?? 'The upload request failed.',
-      body?.requestId ?? response.headers.get('x-request-id') ?? crypto.randomUUID(),
-      response.status
+      body?.requestId ?? response.headers.get('x-request-id'),
+      response.status,
+      body?.problem
     );
   }
   return response.json();

@@ -5,7 +5,7 @@ import { PREVIEW_PART_BYTES, validId } from '$lib/server/preview-files';
 import type { RequestHandler } from './$types';
 
 export const PUT: RequestHandler = async (event) => {
-  if (event.request.headers.get('origin') !== event.url.origin) return reply(problem('unauthorized'), event);
+  if (event.request.headers.get('origin') !== event.url.origin) return reply(problem('origin'), event);
   const session = await activeSession(event);
   if (!session) return reply(problem('unauthorized'), event);
   const { id, part } = event.params;

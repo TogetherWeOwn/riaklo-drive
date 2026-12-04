@@ -13,7 +13,7 @@ The app is a SvelteKit Worker in `web/`. The Rust API scaffold still serves its 
 
 Use the `test` environment in `web/wrangler.toml`, which uses a Drive-owned row slug and has workers.dev enabled with empty routes. The hourly sweep targets Drive row slugs beginning with `drive`. Register a manual Cloudflare Web Analytics site for the test hostname. Bind its beacon token as `CF_WEB_ANALYTICS_TOKEN`, set `PREVIEW_HOST` to the exact test hostname and set `GIT_SHA` to the tested commit. Pass a random `PREVIEW_KEY` as a Worker secret. Run the same smoke with `DRIVE_PREVIEW_SHA` set, then delete the test Worker and its analytics site.
 
-The preview Durable Object holds a separate synthetic workspace per session. Signing out clears it immediately, and a one-hour alarm removes expired workspaces. Files are limited to 8 MiB each and 16 MiB per workspace. The browser retries from the first unacknowledged part while the page remains open.
+The preview Durable Object holds a separate synthetic workspace per session. Signing out clears it immediately, and a one-hour alarm removes expired workspaces. Files are limited to 8 MiB each and 16 MiB per workspace. The browser retries from the first unacknowledged part while the page remains open. Pending uploads stay visible and can be discarded after reload.
 
 ## Shared core integration
 

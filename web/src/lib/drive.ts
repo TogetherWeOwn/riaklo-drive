@@ -9,6 +9,7 @@ export type Entry = {
 
 export type Listing = {
   entries: Entry[];
+  pendingUploads: Pick<UploadInput, 'id' | 'name' | 'size'>[];
   path: { id: string; name: string }[];
   quota: { used: number; reserved: number; limit: number };
   maxUploadBytes: number;
@@ -23,6 +24,7 @@ export const problems = {
   invalid: [400, 'Check the file or folder details and try again.'],
   unauthorized: [401, 'Sign in to continue.'],
   forbidden: [403, 'The preview key is incorrect.'],
+  origin: [403, 'This request must come from the Drive workspace.'],
   missing: [404, 'This file, folder or upload could not be found.'],
   duplicate: [409, 'An item with that name already exists in this folder.'],
   notEmpty: [409, 'Empty this folder before deleting it.'],

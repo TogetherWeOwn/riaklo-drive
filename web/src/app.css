@@ -85,6 +85,7 @@ td { font-size: .9rem; white-space: nowrap; color: var(--muted); }
 .notice small { display: block; margin-block-start: .25rem; }
 .error { background: #f9e9e9; color: #762320; }
 .transfer { border: 1px solid var(--line); }
+.pending { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 .transfer .actions { margin-block-start: .65rem; }
 
 dialog { inline-size: min(28rem, calc(100vw - 2rem)); max-block-size: 90dvh; padding: 1.5rem; border: 1px solid var(--line); border-radius: .85rem; color: var(--ink); }

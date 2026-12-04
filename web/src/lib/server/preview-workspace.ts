@@ -4,27 +4,37 @@ import { PREVIEW_SESSION_SECONDS, PreviewFiles, seedWorkspace, type PreviewState
 
 
 export class PreviewWorkspace extends DurableObject implements CoreFilesClient {
-  async open() {
+  async open(secret: string) {
     const expiresAt = Date.now() + PREVIEW_SESSION_SECONDS * 1000;
     await this.ctx.storage.setAlarm(expiresAt);
     this.ctx.storage.transactionSync(() => {
       const storage = this.ctx.storage.kv;
+      storage.put('session-secret', secret);
       storage.put('state', seedWorkspace(storage, Date.now(), expiresAt));
     });
   }
 
-  async session() {
+  private matchesSession(secret: string) {
+    const expected = this.ctx.storage.kv.get<string>('session-secret');
+    if (!expected || secret.length !== expected.length) return false;
+    const encoder = new TextEncoder();
+    const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean };
+    return subtle.timingSafeEqual(encoder.encode(secret), encoder.encode(expected));
+  }
+
+  async session(secret: string) {
+    if (!this.matchesSession(secret)) return null;
     const state = this.ctx.storage.kv.get<PreviewState>('state');
     return state && state.expiresAt > Date.now() ? { name: 'Preview account' } : null;
   }
 
-  async close() {
-    await this.ctx.storage.deleteAll();
-    await this.ctx.storage.deleteAlarm();
+  async close(secret: string) {
+    if (this.matchesSession(secret)) await this.alarm();
   }
 
   async alarm() {
-    await this.close();
+    await this.ctx.storage.deleteAll();
+    await this.ctx.storage.deleteAlarm();
   }
 
   private run<T>(operation: (files: PreviewFiles) => Result<T>, write = true): Result<T> {

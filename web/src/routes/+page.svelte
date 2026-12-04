@@ -18,12 +18,15 @@
   let transfer = $state<'idle' | 'uploading' | 'failed'>('idle');
   let sent = $state(0);
   let status = $state('');
-  let uploadProblem = $state<{ message: string; requestId: string }>();
+  let canRetry = $state(false);
+  let handledDialogErrorId = $state<string>();
+  let dialogError = $state<{ message: string; requestId: string }>();
+  let uploadProblem = $state<{ message: string; requestId: string; local: boolean }>();
   const listing = $derived(data.workspace?.listing);
   const folder = $derived(listing?.path.at(-1)?.id ?? null);
   const title = $derived(listing?.path.at(-1)?.name ?? 'My files');
   const folderUrl = (id: string) => `/?folder=${encodeURIComponent(id)}`;
-  const editAction = $derived(`?/${operation}${folder ? '&folder=' + encodeURIComponent(folder) : ''}`);
+  const actionUrl = (action: string) => `?/${action}${folder ? '&folder=' + encodeURIComponent(folder) : ''}`;
   const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
 
   function bytes(size: number) {
@@ -40,6 +43,7 @@
 
   async function show(next: typeof operation, entry?: Entry) {
     operation = next;
+    dialogError = undefined;
     selected = entry;
     await tick();
     dialog?.showModal();
@@ -49,6 +53,10 @@
     submitting = true;
     return async ({ result, update }) => {
       try {
+        if (result.type === 'failure' && typeof result.data?.message === 'string' && typeof result.data.requestId === 'string') {
+          handledDialogErrorId = result.data.requestId;
+          dialogError = { message: result.data.message, requestId: result.data.requestId };
+        }
         await update({ reset: false });
         if (result.type === 'success') dialog?.close();
       } finally {
@@ -61,7 +69,8 @@
     const response = error instanceof UploadError ? error : null;
     uploadProblem = {
       message: response?.message ?? 'The connection was interrupted. Try again.',
-      requestId: response?.requestId ?? crypto.randomUUID()
+      requestId: response?.requestId ?? crypto.randomUUID(),
+      local: !response?.requestId
     };
   }
 
@@ -77,6 +86,9 @@
       status = `Uploaded ${file.name}.`;
       await invalidateAll();
     } catch (error) {
+      const response = error instanceof UploadError ? error : null;
+      canRetry = !response || response.status >= 500 || response.problem === 'incomplete';
+      if (response?.status === 401 || (!canRetry && !attempt?.ticket)) attempt = undefined;
       transfer = attempt ? 'failed' : 'idle';
       showUploadError(error);
     }
@@ -86,7 +98,16 @@
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (!file || attempt) return;
+    if (!file || attempt || !listing) return;
+    if (file.size > listing.maxUploadBytes) {
+      uploadProblem = { message: `The maximum upload size is ${bytes(listing.maxUploadBytes)}.`, requestId: crypto.randomUUID(), local: true };
+      return;
+    }
+    const { used, reserved, limit } = listing.quota;
+    if (file.size > limit - used - reserved) {
+      uploadProblem = { message: 'There is insufficient space in your storage quota.', requestId: crypto.randomUUID(), local: true };
+      return;
+    }
     attempt = { file, parent: folder, id: crypto.randomUUID(), sent: 0 };
     sent = 0;
     await sendUpload();
@@ -101,8 +122,10 @@
       uploadProblem = undefined;
       transfer = 'idle';
       status = 'Upload canceled.';
+      await invalidateAll();
     } catch (error) {
-      transfer = 'failed';
+      if (error instanceof UploadError && error.status < 500) attempt = undefined;
+      transfer = attempt ? 'failed' : 'idle';
       showUploadError(error);
     }
   }
@@ -160,19 +183,28 @@
           {:else if transfer === 'failed'}
             <div class="actions">
               <button type="button" class="secondary" onclick={discardUpload}>Discard upload</button>
-              <button type="button" class="primary" onclick={sendUpload}>Retry upload</button>
+              {#if canRetry}<button type="button" class="primary" onclick={sendUpload}>Retry upload</button>{/if}
             </div>
           {/if}
         </section>
       {/if}
 
       {#if uploadProblem}
-        <p class="notice error" role="alert">{uploadProblem.message} <small>Request ID <code>{uploadProblem.requestId}</code></small></p>
+        <p class="notice error" role="alert">{uploadProblem.message} <small>{uploadProblem.local ? 'Client request ID' : 'Request ID'} <code>{uploadProblem.requestId}</code></small></p>
       {/if}
       {#if status}<p class="notice" role="status">{status}</p>{/if}
       {#if form && form.action !== 'signIn' && !form.requestId}
         <p class="notice" role="status">{form.message}</p>
+      {:else if form?.requestId && form.requestId !== handledDialogErrorId}
+        <p class="notice error" role="alert">{form.message} <small>Request ID <code>{form.requestId}</code></small></p>
       {/if}
+      {#each listing.pendingUploads.filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
+        <form class="transfer pending" method="POST" action={actionUrl('discard')} use:enhance>
+          <div><strong>{pending.name}</strong><p>Upload pending · {bytes(pending.size)} reserved</p></div>
+          <input type="hidden" name="id" value={pending.id} />
+          <button type="submit" class="secondary" aria-label={'Discard upload ' + pending.name}>Discard upload</button>
+        </form>
+      {/each}
 
       {#if listing.entries.length}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users can scroll the table) -->
@@ -207,7 +239,7 @@
       {:else}
         <div class="empty">
           <span class="folder-icon" aria-hidden="true"></span>
-          <h2>This folder is empty</h2>
+          <h2>{listing.pendingUploads.length ? 'No completed files' : 'This folder is empty'}</h2>
           <p>Upload a file or create a folder here.</p>
         </div>
       {/if}
@@ -218,7 +250,7 @@
     // Deleting a row also removes the invoker the browser would focus.
     if (document.activeElement === document.body) heading?.focus();
   }}>
-    <form method="POST" action={editAction} use:enhance={submitEdit} aria-labelledby="edit-title">
+    <form method="POST" action={actionUrl(operation)} use:enhance={submitEdit} aria-labelledby="edit-title">
       <h2 id="edit-title">{operation === 'folder' ? 'New folder' : operation === 'rename' ? 'Rename item' : 'Delete item'}</h2>
       <input type="hidden" name="id" value={selected?.id ?? ''} />
       <input type="hidden" name="folder" value={folder ?? ''} />
@@ -231,8 +263,8 @@
           <input autofocus id="item-name" name="name" value={selected?.name ?? ''} maxlength="120" required />
         {/key}
       {/if}
-      {#if form?.requestId && form.action === operation}
-        <p class="notice error" role="alert">{form.message} <small>Request ID <code>{form.requestId}</code></small></p>
+      {#if dialogError}
+        <p class="notice error" role="alert">{dialogError.message} <small>Request ID <code>{dialogError.requestId}</code></small></p>
       {/if}
       <div class="actions dialog-actions">
         <!-- svelte-ignore a11y_autofocus (default to the safe action in a destructive modal) -->

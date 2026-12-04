@@ -31,7 +31,7 @@ async function readForm(request: Request) {
   }
 }
 
-async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'delete') {
+async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'delete' | 'discard') {
   const session = await activeSession(event);
   if (!session) return actionError(event, 'unauthorized', action);
   const form = await readForm(event.request);
@@ -47,6 +47,10 @@ async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'delete')
     return result.ok ? { action, message: 'Folder created.' } : actionError(event, result.problem, action);
   }
   if (typeof id !== 'string' || !validId(id)) return actionError(event, 'invalid', action);
+  if (action === 'discard') {
+    const result = await session.files.abortUpload(id);
+    return result.ok ? { action, message: 'Upload discarded.' } : actionError(event, result.problem, action);
+  }
   if (action === 'delete') {
     const result = await session.files.remove(id);
     return result.ok ? { action, message: 'Item deleted.' } : actionError(event, result.problem, action);
@@ -62,23 +66,24 @@ export const actions: Actions = {
     if (!form) return actionError(event, 'invalid', 'signIn');
     const key = form.get('previewKey');
     const core = coreClient(event);
-    const credential = event.cookies.get(sessionCookie);
+    const credential = event.cookies.get(sessionCookie(event.url));
     if (credential && await core.session(credential)) redirect(303, '/');
     const result = await core.signIn({ returnTo: event.url.origin, previewKey: typeof key === 'string' ? key : undefined });
     if (!result.ok) return actionError(event, result.problem, 'signIn');
     if (result.value.kind === 'redirect') redirect(303, result.value.url);
-    event.cookies.set(sessionCookie, result.value.credential, {
+    event.cookies.set(sessionCookie(event.url), result.value.credential, {
       path: '/', httpOnly: true, secure: event.url.protocol === 'https:', sameSite: 'lax', maxAge: PREVIEW_SESSION_SECONDS
     });
     redirect(303, '/');
   },
   signOut: async (event) => {
-    const credential = event.cookies.get(sessionCookie);
+    const credential = event.cookies.get(sessionCookie(event.url));
     if (credential) await coreClient(event).signOut(credential);
-    event.cookies.delete(sessionCookie, { path: '/' });
+    event.cookies.delete(sessionCookie(event.url), { path: '/' });
     redirect(303, '/');
   },
   folder: (event) => edit(event, 'folder'),
   rename: (event) => edit(event, 'rename'),
-  delete: (event) => edit(event, 'delete')
+  delete: (event) => edit(event, 'delete'),
+  discard: (event) => edit(event, 'discard')
 };
