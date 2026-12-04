@@ -68,3 +68,15 @@ export function storageAttachment(
   });
   return attachment(file.name, readable, file.size);
 }
+
+export async function readForm(request: Request) {
+  const body = await boundedBody(request, 4096);
+  if (!body) return;
+  const contentType = request.headers.get('content-type');
+  if (!contentType) return;
+  try {
+    return await new Response(body, { headers: { 'content-type': contentType } }).formData();
+  } catch {
+    return;
+  }
+}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -10,7 +11,10 @@ const compatibilityDate = '2026-12-04';
 const previewKey = crypto.randomUUID();
 const secondKey = crypto.randomUUID();
 const access = crypto.randomUUID();
-const lifecycle = process.argv.includes('--lifecycle');
+const abuse = process.argv.includes('--abuse');
+const lifecycle = abuse || process.argv.includes('--lifecycle');
+const operatorKey = randomBytes(32).toString('hex');
+const alertKey = randomBytes(32).toString('hex');
 const beta = process.argv.includes('--beta');
 const catalog = await readFile('tests/fixtures/beta-catalog.json', 'utf8');
 
@@ -38,7 +42,11 @@ if (lifecycle || beta) {
         if (url.searchParams.has('fixtureStorageUnavailable')) {
           env = { ...env, DRIVE_STORAGE: { fetch: () => new Response(null, { status: 503 }) } };
         }
-        return app.scheduled({ scheduledTime: Date.now() }, env, ctx).then(
+        const deferred = [];
+        const scheduled = app.scheduled({ scheduledTime: Date.now() }, env, {
+          waitUntil(task) { deferred.push(task); }
+        });
+        return Promise.all([scheduled, ...deferred]).then(
           () => new Response(null, { status: 204 }),
           (error) => new Response(error.message, { status: 500 })
         );
@@ -60,6 +68,8 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
         PREVIEW_HOST: '127.0.0.1', PREVIEW_MODE: 'library', PREVIEW_KEY: previewKey, PREVIEW_SECOND_KEY: secondKey,
         ...(lifecycle ? { DRIVE_LIFECYCLE_ENABLED: 'true', DRIVE_EXPORT_KEY: crypto.randomUUID() + crypto.randomUUID() } : {}),
         BETA_LIMITS_ENABLED: String(beta), BETA_INVITE_CAP: '1', BETA_MAX_FILE_BYTES: '250000000',
+        DRIVE_ABUSE_ENABLED: String(abuse), DRIVE_ABUSE_OPERATOR_KEY: operatorKey,
+        ...(abuse ? { DRIVE_ABUSE_NOTIFY_URL: 'https://fixtures.invalid/abuse-alert', DRIVE_ABUSE_NOTIFY_KEY: alertKey } : {}),
         CF_WEB_ANALYTICS_TOKEN: '00000000000000000000000000000000'
       },
       serviceBindings: { DRIVE_STORAGE: 'api', ASSETS: () => new Response(null, { status: 404 }) },
@@ -80,7 +90,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     { ...api, name: 'disabled-api', bindings: { KOFRA_TENANT_ENABLED: 'false' } },
     {
       name: 'mock', compatibilityDate, modules: true, scriptPath: 'tests/mock-s3/worker.mjs',
-      bindings: { MOCK_ACCESS_ID: access, MOCK_BETA_FAILURES: String(beta) },
+      bindings: { MOCK_ACCESS_ID: access, MOCK_BETA_FAILURES: String(beta), MOCK_ABUSE_NOTIFY_KEY: alertKey },
       durableObjects: { FIXTURES: { className: 'Fixture', useSQLite: true } }
     }
   ]
@@ -98,14 +108,43 @@ try {
   }
   async function smoke(file, ...args) {
     const child = spawn('python3', [file, ...args], {
-      env: { ...process.env, TRANSFER_TEST_URL: url.origin, PREVIEW_KEY: previewKey, PREVIEW_SECOND_KEY: secondKey },
+      env: { ...process.env, TRANSFER_TEST_URL: url.origin, PREVIEW_KEY: previewKey, PREVIEW_SECOND_KEY: secondKey, DRIVE_ABUSE_OPERATOR_KEY: operatorKey },
       stdio: 'inherit'
     });
     const [code] = await once(child, 'exit');
     if (code !== 0) throw new Error('Integration smoke failed');
   }
 
-  if (lifecycle) {
+  if (abuse) {
+    await smoke('tests/abuse_smoke.py');
+    const { results: audit } = await db.prepare('SELECT * FROM drive_abuse_actions ORDER BY seq').all();
+    assert.deepEqual(audit.map(({ target, disabled }) => [target, disabled]),
+      ['share', 'file', 'account', 'share'].flatMap((target) => [[target, 1], [target, 0]]));
+    assert.ok(audit.every((row) => row.actor === 'preview-operator' && /^[a-f0-9-]{36}$/.test(row.request_id)));
+    const outstanding = db.prepare('SELECT notified_at FROM drive_abuse_reports');
+    assert.equal(await outstanding.first('notified_at'), null);
+    assert.equal((await runtime.dispatchFetch(url.origin + '/__scheduled')).status, 204);
+    assert.ok(await outstanding.first('notified_at'), 'Operator notification was not delivered');
+
+    const at = Date.now();
+    const id = crypto.randomUUID();
+    const key = randomBytes(32).toString('hex');
+    const hash = createHash('sha256').update(key).digest('hex');
+    await db.prepare(`INSERT INTO drive_shares (id, key_hash, account_id, file_id, expires_at)
+      SELECT ?1, ?2, account_id, file_id, ?3 FROM drive_shares LIMIT 1`).bind(id, hash, at + 60_000).run();
+    const path = url.origin + '/share/' + id;
+    const init = { headers: { cookie: 'drive_share=' + key } };
+    assert.equal((await runtime.dispatchFetch(path, init)).status, 200);
+    await db.prepare('UPDATE drive_shares SET expires_at = ? WHERE id = ?').bind(at, id).run();
+    assert.equal((await runtime.dispatchFetch(path, init)).status, 404);
+    assert.equal((await runtime.dispatchFetch(path + '/download', init)).status, 404);
+    await db.prepare('DELETE FROM drive_entries WHERE (account_id, id) IN (SELECT account_id, file_id FROM drive_shares WHERE id = ?)')
+      .bind(id).run();
+    assert.ok(await db.prepare('SELECT revoked_at FROM drive_shares WHERE id = ?').bind(id).first('revoked_at'),
+      'Purging the entry must revoke its links before the file ID can be reused');
+    console.log('Audit transitions, operator notification and link expiry passed.');
+  } else if (lifecycle) {
+    await smoke('tests/abuse_smoke.py', 'off');
     await proveLifecycle({ db, runtime, url, access, smoke });
   } else if (beta) {
     async function signInWhilePaused(key) {

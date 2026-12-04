@@ -26,10 +26,12 @@ def browser(base):
     cookies = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPCookieProcessor(cookies))
 
-    def request(path, status=200, *, method="GET", body=None, content="application/json", html=False, origin=base, cookie=None, measure=None):
+    def request(path, status=200, *, method="GET", body=None, content="application/json", html=False, origin=base, cookie=None, measure=None, authorization=None):
         assert path.startswith("/") and not path.startswith("//")
         headers = {"Accept": "text/html" if html else "application/json",
                    "Origin": origin, "User-Agent": "DrivePreviewSmoke/1.0"}
+        if authorization is not None:
+            headers["Authorization"] = authorization
         if cookie is not None:
             headers["Cookie"] = cookie
         if body is not None:

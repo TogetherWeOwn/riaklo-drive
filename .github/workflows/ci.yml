@@ -96,3 +96,6 @@ jobs:
       - name: Beta limits smoke on local Workers
         if: ${{ needs.rust.result == 'success' }}
         run: node tests/transfers_local.mjs --beta
+      - name: Abuse controls smoke on local Workers
+        if: ${{ needs.rust.result == 'success' }}
+        run: node tests/transfers_local.mjs --abuse

@@ -1,3 +1,4 @@
+import { Abuse, isDisabled } from './abuse';
 import { ok, problem, type CoreClient } from '$lib/drive';
 import { MAX_TRANSFER_BYTES } from '../transfer-limits';
 import { validId } from './entry-input';
@@ -35,6 +36,10 @@ export interface WorkerEnv {
   DRIVE_ENROLLMENT_PAUSED?: string;
   DRIVE_READ_ONLY?: string;
   DRIVE_SIGNALS?: AnalyticsEngineDataset;
+  DRIVE_ABUSE_ENABLED?: string;
+  DRIVE_ABUSE_OPERATOR_KEY?: string;
+  DRIVE_ABUSE_NOTIFY_URL?: string;
+  DRIVE_ABUSE_NOTIFY_KEY?: string;
   DRIVE_UPLOADS?: DurableObjectNamespace<TransferUpload>;
   PREVIEW_WORKSPACES?: DurableObjectNamespace<PreviewWorkspace>;
 }
@@ -120,6 +125,7 @@ export function coreClient(event: RequestEvent): CoreClient {
       const member = library ? (firstMatch ? syntheticMembers[0] : syntheticMembers[1]) : undefined;
       const paused = enrollmentPaused(event);
       if (member && library) {
+        if (await isDisabled(library.db, 'account', member.accountId)) return problem('forbidden');
         if (paused && !await admitPreviewMember(library.db, member.accountId, true)) return problem('enrollmentPaused');
         if (library.beta) {
           const members = new Library(library.db, member.accountId);
@@ -143,6 +149,7 @@ export function coreClient(event: RequestEvent): CoreClient {
       const session = workspaceCredential(namespace, credential);
       if (!session) return null;
       const member = await session.workspace.session(session.secret, !!library);
+      if (member && library && await isDisabled(library.db, 'account', member.accountId)) return null;
       if (member && library?.beta && !(await new Library(library.db, member.accountId).enrolled())) return null;
       return member;
     },
@@ -189,4 +196,16 @@ export function exportKey(event: RequestEvent) {
   const env = event.platform?.env;
   const key = env?.DRIVE_EXPORT_KEY;
   if (env?.DRIVE_LIFECYCLE_ENABLED === 'true' && previewConfig(event)?.library && key && /^[A-Za-z0-9_-]{43,128}$/.test(key)) return key;
+}
+
+export function abuseFor(event: RequestEvent) {
+  const env = event.platform?.env;
+  const library = previewConfig(event)?.library;
+  if (env?.DRIVE_ABUSE_ENABLED === 'true' && library && env.DRIVE_STORAGE) {
+    return new Abuse(library.db);
+  }
+}
+
+export function isSyntheticMember(id: string) {
+  return syntheticMembers.some(({ accountId }) => accountId === id);
 }
