@@ -151,3 +151,13 @@ test('pending uploads reserve an owner-scoped entry and publish its size exactly
   await a.discard(input.id);
   assert.deepEqual(value(await a.find(input.id)), published);
 });
+
+test('publication preserves the pending reservation if the account closed after upload started', async (t) => {
+  const { a, sqlite } = setup(t);
+  const input = { id: id(7), parent: null, name: 'Pending file.txt', size: 20 };
+  value(await a.reserve(input, crypto.randomUUID()));
+  sqlite.prepare('INSERT INTO drive_closures VALUES (?, ?)').run(memberA, Date.now());
+  assert.deepEqual(await a.publish(input.id), { ok: false, problem: 'accountClosed' });
+  assert.equal((await a.transfer(input.id))?.pendingSize, input.size);
+  assert.equal(sqlite.prepare('SELECT activated FROM drive_usage WHERE account_id = ?').get(memberA)?.activated, 0);
+});

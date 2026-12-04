@@ -29,6 +29,18 @@ function entry({ id, name, parent, modifiedAt, kind, size, stored }: Row): Entry
   return kind === 'file' ? { ...base, kind, size, ...(stored ? { stored: true as const } : {}) } : { ...base, kind };
 }
 
+function writeProblem(error: unknown): Result<never> {
+  // D1 wraps SQLite's trigger and unique-index errors in an Error.
+  const message = error instanceof Error ? error.message : '';
+  if (message.includes('drive_account_closed')) return problem('accountClosed');
+  if (message.includes('drive_invalid_parent')) return problem('missing');
+  if (message.includes('drive_folder_cycle')) return problem('folderCycle');
+  if (message.includes('UNIQUE constraint failed: index') && message.includes('drive_sibling_name')) {
+    return problem('duplicate');
+  }
+  throw error;
+}
+
 export class Library {
   private readonly db: D1Database;
   private readonly accountId: Member['accountId'];
@@ -151,25 +163,29 @@ export class Library {
   }
 
   async publish(id: string) {
-    const [published, activated] = await this.db.batch<Row>([
-      this.db.prepare(`
-        UPDATE drive_entries SET size = pending_size, pending_size = NULL, modified_at = ?
-        WHERE account_id = ? AND id = ? AND pending_size IS NOT NULL RETURNING ${columns}
-      `).bind(Date.now(), this.accountId, id),
-      this.db.prepare(`
-        UPDATE drive_usage SET activated = 1 WHERE account_id = ? AND activated = 0 AND EXISTS (
-          SELECT 1 FROM drive_entries WHERE account_id = ? AND id = ?
-            AND object_key IS NOT NULL AND pending_size IS NULL
-        )
-      `).bind(this.accountId, this.accountId, id)
-    ]);
-    this.signals.d1(published.meta);
-    this.signals.d1(activated.meta);
-    if (activated.meta.changes === 1) this.signals.activation();
-    const row = published.results[0];
-    if (!row) return this.find(id);
-    this.signals.upload('completed', row.size);
-    return ok(entry(row));
+    try {
+      const [published, activated] = await this.db.batch<Row>([
+        this.db.prepare(`
+          UPDATE drive_entries SET size = pending_size, pending_size = NULL, modified_at = ?
+          WHERE account_id = ? AND id = ? AND pending_size IS NOT NULL RETURNING ${columns}
+        `).bind(Date.now(), this.accountId, id),
+        this.db.prepare(`
+          UPDATE drive_usage SET activated = 1 WHERE account_id = ? AND activated = 0 AND EXISTS (
+            SELECT 1 FROM drive_entries WHERE account_id = ? AND id = ?
+              AND object_key IS NOT NULL AND pending_size IS NULL
+          )
+        `).bind(this.accountId, this.accountId, id)
+      ]);
+      this.signals.d1(published.meta);
+      this.signals.d1(activated.meta);
+      if (activated.meta.changes === 1) this.signals.activation();
+      const row = published.results[0];
+      if (!row) return this.find(id);
+      this.signals.upload('completed', row.size);
+      return ok(entry(row));
+    } catch (error) {
+      return writeProblem(error);
+    }
   }
 
   async discard(id: string) {
@@ -201,15 +217,7 @@ export class Library {
       const row = await this.first<Row>(statement);
       return row ? ok(entry(row)) : noRow();
     } catch (error) {
-      // D1 wraps SQLite's trigger and unique-index errors in an Error.
-      const message = error instanceof Error ? error.message : '';
-      if (message.includes('drive_account_closed')) return problem('accountClosed');
-      if (message.includes('drive_invalid_parent')) return problem('missing');
-      if (message.includes('drive_folder_cycle')) return problem('folderCycle');
-      if (message.includes('UNIQUE constraint failed: index') && message.includes('drive_sibling_name')) {
-        return problem('duplicate');
-      }
-      throw error;
+      return writeProblem(error);
     }
   }
 }

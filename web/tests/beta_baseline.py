@@ -22,18 +22,20 @@ def percentile(values, fraction):
     return round(ordered[math.ceil(len(ordered) * fraction) - 1] * 1000, 1) if ordered else None
 
 
-def journey(base, size, first_use, resume=False):
+def journey(base, size, first_use, metrics, resume=False):
     _, send, form = browser(base)
     started = time.monotonic()
+    metrics['stage'] = 'sign_in'
     form('/?/signIn', 303, previewKey=os.environ['PREVIEW_KEY'])
+    metrics['stage'] = 'listing'
     listing_start = time.monotonic()
     path = '/?folder=' + FOLDER
     page = send(path, html=True)[0]
     assert b'Sign out' in page, 'session could not list the fixture'
-    cold = time.monotonic() - listing_start
+    metrics['listing_cold'] = time.monotonic() - listing_start
     listing_start = time.monotonic()
     send(path, html=True)
-    warm = time.monotonic() - listing_start
+    metrics['listing_warm'] = time.monotonic() - listing_start
     file_id = str(uuid.uuid4())
     name = f'Baseline {file_id}.bin'
     details = {'id': file_id, 'parent': FOLDER, 'name': name, 'size': size}
@@ -42,6 +44,7 @@ def journey(base, size, first_use, resume=False):
         data = json.dumps({'operation': operation, 'id': file_id, **fields}).encode()
         return json.loads(send('/api/upload', method='POST', body=data)[0])
 
+    metrics['stage'] = 'upload'
     ticket = upload('start', **details)
     uploader = time.monotonic()
     digest = hashlib.sha256()
@@ -71,12 +74,14 @@ def journey(base, size, first_use, resume=False):
     if resume:
         assert upload('complete')['id'] == file_id
         assert send(path, html=True)[0].count(f'>{name}</span>'.encode()) == 1
-    first = time.monotonic() - started
+    metrics['first_upload'] = time.monotonic() - started
 
     # Preserve the signed-in cookies while observing first byte before reading the rest.
+    metrics['stage'] = 'download'
     start = time.monotonic()
-    first_byte = send(f'/api/download/{file_id}', measure=(digest.digest(), size))
-    return first, cold, warm, first_byte, time.monotonic() - start
+    metrics['download_first_byte'] = send(f'/api/download/{file_id}', measure=(digest.digest(), size))
+    metrics['download_complete'] = time.monotonic() - start
+    metrics['verified_bytes'] = size
 
 
 def main():
@@ -86,26 +91,30 @@ def main():
     utc = lambda: datetime.datetime.now(datetime.timezone.utc).isoformat()
     start = utc()
     # Keep concurrent tickets below the test adapter's limit of 16.
-    sizes = [10_000_000] * 20 + [100_000_000] + [32_768] * 79
-    results = []
+    sizes = [10_000_000] * 20 + [100_000_000] + [32_768] * 83
+    results = [{} for _ in sizes]
     failures = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
-        jobs = [pool.submit(journey, args.origin, size, i < 20, resume=i == 0) for i, size in enumerate(sizes)]
+        jobs = [pool.submit(journey, args.origin, size, i < 20, results[i], resume=i == 0)
+                for i, size in enumerate(sizes)]
         for i, job in enumerate(jobs):
             try:
-                results.append((i, job.result()))
+                job.result()
             except (AssertionError, OSError, ValueError) as error:
-                failures.append({'journey': i + 1, 'error_type': type(error).__name__})
-    metrics = list(zip(*(values for _, values in results))) if results else [()] * 5
-    _, cold, warm, first_byte, completion = metrics
+                failures.append({'journey': i + 1, 'stage': results[i]['stage'], 'error_type': type(error).__name__})
+    first_use = [result['first_upload'] for result in results[:20] if 'first_upload' in result]
+    verified = [result for result in results if 'verified_bytes' in result]
+    uploads = sum('first_upload' in result for result in results)
+    transfer_attempts = uploads + sum(failure['stage'] == 'upload' for failure in failures)
+    transfer_attempts += sum(result['stage'] == 'download' for result in results)
+    timings = ['listing_cold', 'listing_warm', 'download_first_byte', 'download_complete']
     print(json.dumps({
-        'from_utc': start, 'to_utc': utc(), 'journeys': len(sizes), 'verified_pairs': len(results),
-        'first_use_within_120s': sum(i < 20 and vals[0] <= 120 for i, vals in results),
-        'first_use_p95_ms': percentile([vals[0] for i, vals in results if i < 20], .95),
-        'listing_cold_p95_ms': percentile(cold, .95), 'listing_warm_p95_ms': percentile(warm, .95),
-        'download_first_byte_p95_ms': percentile(first_byte, .95),
-        'download_complete_p95_ms': percentile(completion, .95),
-        'verified_bytes': sum(sizes[i] for i, _ in results), 'failures': failures,
+        'from_utc': start, 'to_utc': utc(), 'journeys': len(sizes), 'verified_pairs': len(verified),
+        'transfer_attempts': transfer_attempts, 'transfers_completed': uploads + len(verified),
+        'first_use_within_120s': sum(time <= 120 for time in first_use),
+        'first_use_p95_ms': percentile(first_use, .95),
+        **{f'{name}_p95_ms': percentile([result[name] for result in results if name in result], .95) for name in timings},
+        'verified_bytes': sum(result['verified_bytes'] for result in verified), 'failures': failures,
     }, indent=2))
     return 1 if failures else 0
 
