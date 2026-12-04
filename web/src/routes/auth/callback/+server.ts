@@ -7,7 +7,6 @@ import { Signals } from '$lib/server/signals';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {
-  event.setHeaders({ 'cache-control': 'private, no-store' });
   if (isPreview(event)) return unwrap(problem('missing'), event);
   const result = await finishCoreSignIn(event).catch(() => problem('unavailable'));
   const { identity, credential } = unwrap(result, event);

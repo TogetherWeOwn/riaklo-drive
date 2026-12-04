@@ -137,4 +137,8 @@ deletion until Drive-scoped Kofra staging access is available.
 
 Production sign-in and closure flags are off. Keep the closure consumer and
 cron running for initiated closures if new closure requests are paused.
-Live handling of member data requires Privacy & Legal review.
+Moderation reports, actions and the shares that reports reference follow their
+own retention policy. Account closure preserves those records so open reports
+remain available to moderators. Live handling of member data requires Privacy &
+Legal review, including moderation retention, the closure tombstone and the
+app session's maximum seven-day lifetime.

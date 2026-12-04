@@ -122,9 +122,12 @@ export const actions: Actions = {
   signIn: async (event) => {
     const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
     signals.signIn('attempt');
-    const form = await readForm(event.request).catch(() => undefined);
-    if (!form) return actionError(event, 'invalid', 'signIn');
-    const key = form.get('previewKey');
+    let key: FormDataEntryValue | null = null;
+    if (isPreview(event)) {
+      const form = await readForm(event.request).catch(() => undefined);
+      if (!form) return actionError(event, 'invalid', 'signIn');
+      key = form.get('previewKey');
+    }
     const core = coreClient(event);
     const credential = event.cookies.get(sessionCookie(event.url));
     const member = credential ? await core.session(credential).catch(() => undefined) : null;

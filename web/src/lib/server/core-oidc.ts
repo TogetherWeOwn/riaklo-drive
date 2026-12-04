@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { WorkerEnv } from './core';
-import { ok, problem, type Result } from '../drive';
+import { ok, problem, type Result } from '../drive.ts';
 
 const FLOW_COOKIE = '__Host-drive_oidc';
 const FLOW_SECONDS = 20 * 60;
@@ -21,9 +21,14 @@ export function deadline(value: unknown): value is number {
 }
 
 export function coreIssuer(env: WorkerEnv | undefined) {
-  if (env?.DRIVE_CORE_SSO_ENABLED !== 'true' || !env.DRIVE_CORE_ISSUER) return;
-  const url = new URL(env.DRIVE_CORE_ISSUER);
-  if (url.protocol === 'https:' && url.origin === env.DRIVE_CORE_ISSUER) return url.origin;
+  if (env?.DRIVE_CORE_SSO_ENABLED === 'true') return configuredCoreIssuer(env);
+}
+
+export function configuredCoreIssuer(env: WorkerEnv | undefined) {
+  const issuer = env?.DRIVE_CORE_ISSUER;
+  if (!issuer) return;
+  const url = new URL(issuer);
+  if (url.protocol === 'https:' && url.origin === issuer) return url.origin;
   throw new Error('Invalid account issuer configuration');
 }
 
