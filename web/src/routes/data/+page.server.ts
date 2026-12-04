@@ -11,11 +11,11 @@ async function workspace(event: RequestEvent) {
   const session = await activeSession(event);
   if (!session) return unwrap(problem('unauthorized'), event);
   if (session.mode !== 'library' || !session.lifecycle) return unwrap(problem('unavailable'), event);
-  return session.lifecycle;
+  return { lifecycle: session.lifecycle, readOnly: driveReadOnly(event, session.paid), canExport: session.paid?.canExport ?? true };
 }
 
 export const load: PageServerLoad = async (event) => {
-  const lifecycle = await workspace(event);
+  const { lifecycle, readOnly, canExport } = await workspace(event);
   const after = event.url.searchParams.get('after') ?? '';
   if (after && !validId(after)) return unwrap(problem('invalid'), event);
   const closure = await lifecycle.state();
@@ -23,7 +23,7 @@ export const load: PageServerLoad = async (event) => {
   const expired = !!closure && closure.deleteAfter <= now;
   const trash = expired ? null : await lifecycle.trashed(after, trashCutoff(now, closure?.deleteAfter));
   return {
-    closure, expired, readOnly: driveReadOnly(event),
+    closure, expired, readOnly, canExport,
     trash: trash && {
       next: trash.next,
       entries: trash.entries.map((item) => ({
@@ -41,8 +41,8 @@ function actionError(event: RequestEvent, code: Problem) {
 
 export const actions: Actions = {
   restore: async (event) => {
-    const lifecycle = await workspace(event);
-    if (driveReadOnly(event)) return actionError(event, 'readOnly');
+    const { lifecycle, readOnly } = await workspace(event);
+    if (readOnly) return actionError(event, 'readOnly');
     const body = await boundedBody(event.request, 128);
     const id = body && new URLSearchParams(new TextDecoder().decode(body)).get('id');
     if (!id || !validId(id)) return actionError(event, 'invalid');
@@ -50,8 +50,8 @@ export const actions: Actions = {
     return result.ok ? { message: 'Item restored.' } : actionError(event, result.problem);
   },
   close: async (event) => {
-    const lifecycle = await workspace(event);
-    if (driveReadOnly(event)) return actionError(event, 'readOnly');
+    const { lifecycle, readOnly } = await workspace(event);
+    if (readOnly) return actionError(event, 'readOnly');
     const body = await boundedBody(event.request, 128);
     const confirm = body && new URLSearchParams(new TextDecoder().decode(body)).get('confirm');
     if (confirm !== 'close') return actionError(event, 'invalid');

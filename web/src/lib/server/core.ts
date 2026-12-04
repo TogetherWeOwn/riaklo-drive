@@ -6,10 +6,12 @@ import { Library } from './library';
 import { Lifecycle } from './lifecycle';
 import { Transfers } from './transfers';
 import { Signals } from './signals';
+import { unwrap } from './http';
+import { pilotConfig } from './paid-pilot';
 import { admitPreviewMember, enrollmentPaused } from './release-controls';
 import type { TransferUpload } from './transfer-upload';
 import type { RequestEvent } from '@sveltejs/kit';
-import type { PreviewWorkspace } from './preview-workspace';
+import type { PreviewMember, PreviewWorkspace } from './preview-workspace';
 
 // These fixture IDs stand in for the account IDs supplied by the tagged core adapter.
 const syntheticMembers = [
@@ -29,6 +31,10 @@ export interface WorkerEnv {
   PREVIEW_KEY?: string;
   PREVIEW_SECOND_KEY?: string;
   PREVIEW_MODE?: string;
+  DRIVE_PAID_PILOT_ENABLED?: string;
+  CORE_BILLING_ORIGIN?: string;
+  CORE_BILLING_FIRST_TOKEN?: string;
+  CORE_BILLING_SECOND_TOKEN?: string;
   DRIVE_LIBRARY?: D1Database;
   DRIVE_STORAGE?: Fetcher;
   DRIVE_EXPORT_KEY?: string;
@@ -79,7 +85,8 @@ function previewConfig(event: RequestEvent) {
     if (env.BETA_LIMITS_ENABLED !== undefined &&
         env.BETA_LIMITS_ENABLED !== 'true' && env.BETA_LIMITS_ENABLED !== 'false') return;
     const betaEnabled = env.BETA_LIMITS_ENABLED === 'true';
-    if (betaEnabled && env.PREVIEW_MODE !== 'library') return;
+    const paidEnabled = env.DRIVE_PAID_PILOT_ENABLED === 'true';
+    if ((betaEnabled || paidEnabled) && env.PREVIEW_MODE !== 'library') return;
     if (env.PREVIEW_MODE === 'library') {
       const second = env.PREVIEW_SECOND_KEY;
       if (!env.DRIVE_LIBRARY || !second || second.length < 16 || second.length > 128 || second === env.PREVIEW_KEY) return;
@@ -87,7 +94,10 @@ function previewConfig(event: RequestEvent) {
       const maxFileBytes = betaInteger(env.BETA_MAX_FILE_BYTES, MAX_TRANSFER_BYTES);
       const beta = betaEnabled && inviteCap && maxFileBytes ? { inviteCap, maxFileBytes } : null;
       if (betaEnabled && (!beta || !env.DRIVE_UPLOADS || !env.DRIVE_STORAGE)) return;
-      return { namespace, key: env.PREVIEW_KEY, library: { db: env.DRIVE_LIBRARY, second, beta } };
+      const paid = paidEnabled && event.url.protocol === 'https:'
+        ? pilotConfig(host, env.CORE_BILLING_ORIGIN, env.CORE_BILLING_FIRST_TOKEN, env.CORE_BILLING_SECOND_TOKEN) : undefined;
+      if (paidEnabled && (!paid || !beta || env.DRIVE_LIFECYCLE_ENABLED !== 'true' || !validExportKey(env.DRIVE_EXPORT_KEY))) return;
+      return { namespace, key: env.PREVIEW_KEY, library: { db: env.DRIVE_LIBRARY, second, beta, paid } };
     }
     if (env.PREVIEW_MODE === undefined) return { namespace, key: env.PREVIEW_KEY };
   }
@@ -99,7 +109,7 @@ export function previewWorkspace(event: RequestEvent) {
   return config && !config.library && credential ? workspaceCredential(config.namespace, credential)?.workspace : undefined;
 }
 
-export function coreClient(event: RequestEvent): CoreClient {
+export function coreClient(event: RequestEvent): Omit<CoreClient, 'session'> & { session(credential: string): Promise<PreviewMember | null> } {
   const config = previewConfig(event);
   if (!config) {
     // Replace this adapter when the shared issuer and S3-backed file operations are available.
@@ -124,9 +134,19 @@ export function coreClient(event: RequestEvent): CoreClient {
       const firstMatch = subtle.timingSafeEqual(provided, expected);
       const secondMatch = second && subtle.timingSafeEqual(provided, second);
       if (!firstMatch && !secondMatch) return problem('forbidden');
-      const member = library ? (firstMatch ? syntheticMembers[0] : syntheticMembers[1]) : undefined;
+      let member: PreviewMember | undefined = library ? syntheticMembers[firstMatch ? 0 : 1] : undefined;
       const paused = enrollmentPaused(event);
-      if (member && library) {
+      if (member && library?.paid) {
+        const pilotSlot = firstMatch ? 'first' : 'second';
+        const grant = await library.paid.entitlement(pilotSlot).catch(() => null);
+        if (!grant) return problem('billingUnavailable');
+        member = { name: member.name, accountId: grant.accountId, pilotSlot };
+        if (await isDisabled(library.db, 'account', member.accountId)) return problem('forbidden');
+        if (grant.plan && library.beta) {
+          const result = await enrollPaid(event, new Library(library.db, member.accountId), library.beta.inviteCap);
+          if (!result.ok) return result;
+        }
+      } else if (member && library) {
         if (await isDisabled(library.db, 'account', member.accountId)) return problem('forbidden');
         if (paused && !await admitPreviewMember(library.db, member.accountId, true)) return problem('enrollmentPaused');
         if (library.beta) {
@@ -152,7 +172,8 @@ export function coreClient(event: RequestEvent): CoreClient {
       if (!session) return null;
       const member = await session.workspace.session(session.secret, !!library);
       if (member && library && await isDisabled(library.db, 'account', member.accountId)) return null;
-      if (member && library?.beta && !(await new Library(library.db, member.accountId).enrolled())) return null;
+      if (member && !!member.pilotSlot !== !!library?.paid) return null;
+      if (member && library?.beta && !library.paid && !(await new Library(library.db, member.accountId).enrolled())) return null;
       return member;
     },
     async signOut(credential) {
@@ -166,7 +187,12 @@ export function isPreview(event: RequestEvent): boolean {
   return !!previewConfig(event);
 }
 
-export async function activeSession(event: RequestEvent) {
+async function enrollPaid(event: RequestEvent, files: Library, cap: number) {
+  if (enrollmentPaused(event)) return await files.enrolled() ? ok(null) : problem('enrollmentPaused');
+  return await files.enroll(cap) ? ok(null) : problem('cohortFull');
+}
+
+export async function driveSession(event: RequestEvent) {
   const cookie = sessionCookie(event.url);
   const credential = event.cookies.get(cookie);
   if (!credential) return null;
@@ -184,20 +210,47 @@ export async function activeSession(event: RequestEvent) {
     const env = event.platform?.env;
     const signals = new Signals(env?.DRIVE_SIGNALS);
     const files = new Library(config.library.db, member.accountId, signals);
+    const pilot = config.library.paid;
+    const slot = member.pilotSlot;
+    let paid = null;
+    if (pilot && slot) {
+      const grant = await pilot.entitlement(slot).catch(() => null);
+      if (!grant || grant.accountId !== member.accountId) return unwrap(problem('billingUnavailable'), event);
+      paid = {
+        plan: grant.plan,
+        canExport: grant.canExport,
+        storageBytes: grant.storageBytes,
+        checkout: () => pilot.checkout(slot).catch(() => problem('billingUnavailable'))
+      };
+      if ((!grant.plan && !grant.canExport) || !await files.enrolled()) {
+        const cap = config.library.beta?.inviteCap;
+        return { mode: 'billing' as const, paid, enroll: () => grant.plan && cap
+          ? enrollPaid(event, files, cap) : Promise.resolve(problem('forbidden')) };
+      }
+    }
     const uploads = env?.DRIVE_UPLOADS && env.DRIVE_STORAGE
-      ? new Transfers(member.accountId, files, env.DRIVE_UPLOADS, env.DRIVE_STORAGE, config.library.beta?.maxFileBytes)
+      ? new Transfers(member.accountId, files, env.DRIVE_UPLOADS, env.DRIVE_STORAGE, config.library.beta?.maxFileBytes, paid?.storageBytes)
       : undefined;
     const lifecycle = env?.DRIVE_LIFECYCLE_ENABLED === 'true' && uploads ? new Lifecycle(config.library.db, member.accountId, signals) : undefined;
-    return { mode: 'library' as const, member, files, uploads, lifecycle };
+    return { mode: 'library' as const, member, files, uploads, lifecycle, paid };
   }
   const files = previewWorkspace(event);
-  return files ? { mode: 'transfers' as const, member, files, uploads: files } : null;
+  return files ? { mode: 'transfers' as const, member, files, uploads: files, paid: null } : null;
+}
+
+export async function activeSession(event: RequestEvent) {
+  const session = await driveSession(event);
+  return session?.mode === 'billing' ? null : session;
+}
+
+function validExportKey(key?: string): key is string {
+  return !!key && /^[A-Za-z0-9_-]{43,128}$/.test(key);
 }
 
 export function exportKey(event: RequestEvent) {
   const env = event.platform?.env;
   const key = env?.DRIVE_EXPORT_KEY;
-  if (env?.DRIVE_LIFECYCLE_ENABLED === 'true' && previewConfig(event)?.library && key && /^[A-Za-z0-9_-]{43,128}$/.test(key)) return key;
+  if (env?.DRIVE_LIFECYCLE_ENABLED === 'true' && previewConfig(event)?.library && validExportKey(key)) return key;
 }
 
 export function abuseFor(event: RequestEvent) {

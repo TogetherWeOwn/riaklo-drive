@@ -87,3 +87,11 @@ node tests/transfers_local.mjs --lifecycle
 ```
 
 On an isolated site, run `python3 tests/lifecycle_smoke.py prepare`, set only the synthetic Trash entry's timestamp more than 30 days in the past, then verify the scheduled handler removes its row and mock object. Run the `close` phase and verify the closure deadline is 30 days ahead. Backdate that deadline and wait for the cron to remove the closed member's entries and mock objects. Run the `removed` phase to verify the other member's export still matches its source. Delete the Workers, D1 database, and analytics registration afterwards.
+
+## Paid pilot
+
+`DRIVE_PAID_PILOT_ENABLED` defaults to `false`. For acceptance, enable it only on a fresh HTTPS workers.dev lane with beta limits, lifecycle, and export configured. Set `CORE_BILLING_ORIGIN` to an isolated Core billing Worker on the same workers.dev subdomain. Build that Worker from [Core PR #9](https://github.com/TogetherWeOwn/riaklo/pull/9) at `fbf083bd098b7c74131f4a62eece9cd0513d6598` while the dependency is open. Use the merged Core revision for acceptance before merging the Drive change.
+
+Bind two distinct synthetic Core access tokens as `CORE_BILLING_FIRST_TOKEN` and `CORE_BILLING_SECOND_TOKEN`, in the same order as the preview keys. Keep them in Worker secrets and use a Core database seeded only for this lane. Drive obtains the opaque account ID and current access from `GET /billing/v1/entitlements`. It keeps the existing invitation cap, per-file cap, and atomic reservations, using the Core storage allowance in place of the evaluation allowance.
+
+Start with an unpaid fixture to verify that sign-in reaches the plan page and consumes no workspace seat. Use **Upgrade** to start Core's Stripe test checkout. After payment, open the workspace, upload a fixture, and check remaining storage with both retained and reserved bytes. Replay the Stripe event and check that the Core projection, Drive seat count, and available bytes stay the same. Downgrade to a plan without Drive, then cancel. After each change, verify that uploads are refused and the enrolled member can still download and export the original bytes. Delete the Workers, databases, Web Analytics registrations, and Stripe test resources after recording proof.
