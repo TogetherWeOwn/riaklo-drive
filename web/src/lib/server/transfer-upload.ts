@@ -5,10 +5,11 @@ import { MAX_TRANSFER_BYTES, PART_BYTES } from '../transfer-limits';
 import { nameOf } from './entry-input';
 import { Library } from './library';
 import { Storage } from './storage';
+import { Signals } from './signals';
 
 const UPLOAD_LIFETIME = 24 * 60 * 60 * 1000;
 
-type Binding = { DRIVE_LIBRARY: D1Database; DRIVE_STORAGE: Fetcher };
+type Binding = { DRIVE_LIBRARY: D1Database; DRIVE_STORAGE: Fetcher; DRIVE_SIGNALS?: AnalyticsEngineDataset };
 type Owner = { accountId: string; id: string };
 type UploadState = {
   owner: Owner;
@@ -30,7 +31,7 @@ export class TransferUpload extends DurableObject<Binding> {
   }
 
   private library(owner: Owner) {
-    return new Library(this.env.DRIVE_LIBRARY, owner.accountId);
+    return new Library(this.env.DRIVE_LIBRARY, owner.accountId, new Signals(this.env.DRIVE_SIGNALS));
   }
 
   private storage() {
@@ -63,6 +64,7 @@ export class TransferUpload extends DurableObject<Binding> {
         await this.save(state);
         const reserved = await library.reserve({ ...input, name }, crypto.randomUUID());
         if (!reserved.ok) return reserved;
+        new Signals(this.env.DRIVE_SIGNALS).upload('started');
         row = await library.transfer(input.id);
         if (!row) throw new Error('Missing upload reservation');
       }
@@ -129,11 +131,11 @@ export class TransferUpload extends DurableObject<Binding> {
     });
   }
 
-  abort(owner: Owner) {
-    return this.run(() => this.discard(owner));
+  abort(owner: Owner, outcome: 'cancelled' | 'expired' = 'cancelled') {
+    return this.run(() => this.discard(owner, outcome));
   }
 
-  private async discard(owner: Owner) {
+  private async discard(owner: Owner, outcome: 'cancelled' | 'expired') {
     const library = this.library(owner);
     const row = await library.transfer(owner.id);
     if (!row || row.pendingSize === null) {
@@ -146,7 +148,7 @@ export class TransferUpload extends DurableObject<Binding> {
     // Completion may have succeeded at S3 before publication failed at D1.
     await this.storage().request<null>(row.objectKey, 'DELETE');
     await this.ctx.storage.put('discarded', true);
-    await library.discard(owner.id);
+    if (await library.discard(owner.id)) new Signals(this.env.DRIVE_SIGNALS).upload(outcome);
     await this.ctx.storage.delete('upload');
     return ok(null);
   }
@@ -154,7 +156,7 @@ export class TransferUpload extends DurableObject<Binding> {
   override async alarm() {
     await this.run(async () => {
       const state = await this.ctx.storage.get<UploadState>('upload');
-      if (state) await this.discard(state.owner);
+      if (state) await this.discard(state.owner, 'expired');
       await this.ctx.storage.deleteAll();
     });
   }

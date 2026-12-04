@@ -65,17 +65,28 @@ export async function proveLifecycle({ db, runtime, url, access, smoke }) {
       (account_id, id, name, kind, size, added_at, modified_at, object_key, trash_root, trashed_at, purge_attempt_at)
     VALUES (?1, ?2, ?2, 'file', 0, ?3, ?3, ?4, ?2, ?3, ?5)
   `);
-  const freshId = crypto.randomUUID();
+  const folder = db.prepare(`
+    INSERT INTO drive_entries
+      (account_id, id, name, kind, size, added_at, modified_at, trash_root, trashed_at, purge_attempt_at)
+    VALUES (?1, ?2, ?2, 'folder', 0, ?3, ?3, ?2, ?3, ?4)
+  `);
   await db.batch([
     ...Array.from({ length: 10 }, () => file.bind(retryOwner, crypto.randomUUID(), expiredAt, crypto.randomUUID(), Date.now() - 1)),
-    db.prepare(`INSERT INTO drive_entries
-      (account_id, id, name, kind, size, added_at, modified_at, trash_root, trashed_at)
-      VALUES (?1, ?2, 'Fresh expiry', 'folder', 0, ?3, ?3, ?2, ?3)`)
-      .bind(freshOwner, freshId, expiredAt)
+    folder.bind(freshOwner, crypto.randomUUID(), expiredAt, null)
   ]);
   await tick('?fixtureStorageUnavailable=1', 500);
   const count = db.prepare('SELECT count(*) AS total FROM drive_entries WHERE account_id = ?');
   if (await count.bind(freshOwner).first('total') !== 0 || await count.bind(retryOwner).first('total') !== 10) {
     throw new Error('Failed storage deletes blocked fresh expiry or lost retained metadata');
+  }
+
+  const retryFolder = crypto.randomUUID();
+  await db.batch([
+    folder.bind(retryOwner, retryFolder, expiredAt, expiredAt),
+    ...Array.from({ length: 10 }, () => folder.bind(freshOwner, crypto.randomUUID(), expiredAt, null))
+  ]);
+  await tick('?fixtureStorageUnavailable=1', 500);
+  if (await count.bind(freshOwner).first('total') !== 5 || await count.bind(retryOwner).first('total') !== 10) {
+    throw new Error('A full batch of fresh expiries blocked retries or exceeded the batch limit');
   }
 }

@@ -16,6 +16,12 @@ function s3error(status, code) {
   return xml(status, `<Error><Code>${code}</Code><Message>Fixture response</Message></Error>`);
 }
 
+// The baseline stores only sizes of verified runs of 'a' bytes.
+function validBaselinePart(bytes, part) {
+  return part >= 1 && part <= 52 && bytes.length > 0 && bytes.length <= FIRST_PART_BYTES &&
+    bytes.every((byte) => byte === 97);
+}
+
 export class Fixture extends DurableObject {
   async fetch(request) {
     const query = new URL(request.url).searchParams;
@@ -30,14 +36,15 @@ export class Fixture extends DurableObject {
       if (!upload || id !== upload.id) return s3error(404, 'NoSuchUpload');
       if (request.method === 'PUT') {
         const part = Number(query.get('partNumber'));
-        const fixture = PARTS[part - 1];
-        if (!fixture || request.headers.get('content-length') !== String(fixture.size)) {
+        const bytes = new Uint8Array(await request.arrayBuffer());
+        const fixed = PARTS[part - 1];
+        const baseline = this.env.FIXTURE_PROFILE === 'baseline';
+        if (baseline ? !validBaselinePart(bytes, part) :
+          !fixed || bytes.length !== fixed.size || !bytes.every((byte) => byte === fixed.byte)) {
           return s3error(400, 'InvalidPart');
         }
-        const bytes = new Uint8Array(await request.arrayBuffer());
-        if (!bytes.every((byte) => byte === fixture.byte)) return s3error(400, 'InvalidPart');
-        const { parts } = upload;
-        parts[part - 1] = fixture.etag;
+        const fixture = baseline ? { size: bytes.length, byte: 97, etag: `part-${part}` } : fixed;
+        upload.parts[part - 1] = fixture;
         await this.ctx.storage.put('upload', upload);
         return new Response(null, { headers: { etag: fixture.etag } });
       }
@@ -46,29 +53,30 @@ export class Fixture extends DurableObject {
         return new Response(null, { status: 204 });
       }
       const manifest = await request.text();
-      const expected = '<CompleteMultipartUpload>' + PARTS.map(({ etag }, index) =>
+      const parts = this.env.FIXTURE_PROFILE === 'baseline' ? upload.parts : PARTS;
+      if (!parts.length || parts.includes(undefined)) return s3error(400, 'InvalidPart');
+      const expected = '<CompleteMultipartUpload>' + parts.map(({ etag }, index) =>
         `<Part><PartNumber>${index + 1}</PartNumber><ETag>${etag}</ETag></Part>`
       ).join('') + '</CompleteMultipartUpload>';
-      if (request.method !== 'POST' || manifest !== expected || !PARTS.every(({ etag }, i) => etag === upload.parts[i])) {
+      if (request.method !== 'POST' || manifest !== expected || !parts.every(({ etag }, i) => etag === upload.parts[i]?.etag)) {
         return s3error(400, 'InvalidPart');
       }
-      await this.ctx.storage.put('object', 'fixture');
+      await this.ctx.storage.put('object', parts);
       await this.ctx.storage.delete('upload');
       // Commit on S3 and then simulate the loss of its success response.
       return s3error(503, 'ServiceUnavailable');
     }
     if (request.method === 'PUT' && request.headers.get('x-amz-content-sha256') ===
       'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855') {
-      await this.ctx.storage.put('object', 'empty');
+      await this.ctx.storage.put('object', []);
       return new Response(null);
     }
     if (request.method === 'DELETE') {
       await this.ctx.storage.delete('object');
       return new Response(null, { status: 204 });
     }
-    const object = await this.ctx.storage.get('object');
-    if (!object) return s3error(404, 'NoSuchKey');
-    const parts = object === 'fixture' ? PARTS : [];
+    const parts = await this.ctx.storage.get('object');
+    if (!parts) return s3error(404, 'NoSuchKey');
     const size = parts.reduce((total, part) => total + part.size, 0);
     const headers = { 'content-type': 'application/octet-stream', 'content-length': String(size) };
     if (request.method === 'HEAD') return new Response(null, { headers });

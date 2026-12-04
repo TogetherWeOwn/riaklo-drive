@@ -1,11 +1,12 @@
 import { redirect } from '@sveltejs/kit';
 import { problem } from '$lib/drive';
 import { activeSession, previewWorkspace } from '$lib/server/core';
-import { attachment, unwrap } from '$lib/server/http';
+import { attachment, storageAttachment, unwrap } from '$lib/server/http';
 import { validId } from '$lib/server/entry-input';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {
+  const start = Date.now();
   const session = await activeSession(event);
   if (!session) return unwrap(problem('unauthorized'), event);
   const { id } = event.params;
@@ -14,8 +15,7 @@ export const GET: RequestHandler = async (event) => {
   if (session.mode === 'library') {
     if (!session.uploads) return unwrap(problem('unavailable'), event);
     if (grant !== null) return unwrap(problem('missing'), event);
-    const file = unwrap(await session.uploads.download(id), event);
-    return attachment(file.name, file.body, file.size);
+    return storageAttachment(await session.uploads.download(id), event, start, 'file');
   }
   if (grant === null) {
     const download = unwrap(await session.files.presignDownload(id), event);

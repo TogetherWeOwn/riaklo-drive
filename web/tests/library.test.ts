@@ -6,7 +6,7 @@ import { Library, parseLibraryPage } from '../src/lib/server/library.ts';
 import { type Result } from '../src/lib/drive.ts';
 
 const fixture = readFileSync(new URL('./fixtures/library.sql', import.meta.url), 'utf8');
-const schema = ['0001_library', '0002_transfers', '0003_lifecycle'].map((migration) =>
+const schema = ['0001_library', '0002_transfers', '0003_lifecycle', '0004_activation'].map((migration) =>
   readFileSync(new URL(`../migrations/${migration}.sql`, import.meta.url), 'utf8')
 ).join('\n');
 const memberA = '4fb28b99-fb58-4396-8ca6-cc8450dee650';
@@ -24,9 +24,11 @@ function setup(t: TestContext) {
       return {
         bind(...args: Parameters<ReturnType<DatabaseSync['prepare']>['all']>) {
           return {
-            async first() { return sqlite.prepare(sql).get(...args) ?? null; },
-            all() { return { results: sqlite.prepare(sql).all(...args) }; },
-            run() { return sqlite.prepare(sql).run(...args); }
+            all() {
+              const results = sqlite.prepare(sql).all(...args);
+              return { results, meta: sqlite.prepare('SELECT changes() AS changes').get() };
+            },
+            run() { return { meta: sqlite.prepare(sql).run(...args) }; }
           };
         }
       };
@@ -148,4 +150,14 @@ test('pending uploads reserve an owner-scoped entry and publish its size exactly
   assert.deepEqual(await a.pending(id(3)), []);
   await a.discard(input.id);
   assert.deepEqual(value(await a.find(input.id)), published);
+});
+
+test('publication preserves the pending reservation if the account closed after upload started', async (t) => {
+  const { a, sqlite } = setup(t);
+  const input = { id: id(7), parent: null, name: 'Pending file.txt', size: 20 };
+  value(await a.reserve(input, crypto.randomUUID()));
+  sqlite.prepare('INSERT INTO drive_closures VALUES (?, ?)').run(memberA, Date.now());
+  assert.deepEqual(await a.publish(input.id), { ok: false, problem: 'accountClosed' });
+  assert.equal((await a.transfer(input.id))?.pendingSize, input.size);
+  assert.equal(sqlite.prepare('SELECT activated FROM drive_usage WHERE account_id = ?').get(memberA)?.activated, 0);
 });
