@@ -38,19 +38,30 @@ async function notifyAbuse(env: WorkerEnv, now: number) {
 export default {
   async scheduled(event, env, ctx) {
     if (env.DRIVE_ABUSE_ENABLED === 'true') ctx.waitUntil(notifyAbuse(env, event.scheduledTime));
+    const signals = new Signals(env.DRIVE_SIGNALS);
     if (env.DRIVE_LIFECYCLE_ENABLED === 'true') {
-      if (!env.DRIVE_LIBRARY || !env.DRIVE_STORAGE || !env.DRIVE_UPLOADS) throw new Error('Retention bindings unavailable');
-      const { processed, failures } = await purgeExpired(env.DRIVE_LIBRARY, new Storage(env.DRIVE_STORAGE),
-        env.DRIVE_UPLOADS, event.scheduledTime, new Signals(env.DRIVE_SIGNALS));
-      console.log({ event: 'drive_retention_sweep', processed, failures });
-      if (failures) throw new Error('Retention sweep will retry failed deletions');
+      const log = { event: 'drive_retention_sweep', requestId: crypto.randomUUID(), scheduledTime: event.scheduledTime };
+      const failure = `Retention sweep failed (${log.requestId})`;
+      if (!env.DRIVE_LIBRARY || !env.DRIVE_STORAGE || !env.DRIVE_UPLOADS) {
+        console.error({ ...log, error: 'bindings_unavailable' });
+        throw new Error(failure);
+      }
+      const summary = await purgeExpired(env.DRIVE_LIBRARY, new Storage(env.DRIVE_STORAGE),
+        env.DRIVE_UPLOADS, event.scheduledTime, signals).catch((error: unknown) => {
+        console.error({ ...log, error: 'sweep_failed', errorType: error instanceof Error ? error.name : 'unknown' });
+        throw new Error(failure);
+      });
+      if (summary.failures) {
+        console.error({ ...log, ...summary });
+        throw new Error(failure);
+      }
+      console.log({ ...log, ...summary });
     }
     if (!env.DRIVE_SIGNALS || !env.DRIVE_LIBRARY) return;
     const result = await env.DRIVE_LIBRARY.prepare(`
       SELECT coalesce(sum(size), 0) AS bytes FROM drive_entries
       WHERE object_key IS NOT NULL AND pending_size IS NULL
     `).all<{ bytes: number }>();
-    const signals = new Signals(env.DRIVE_SIGNALS);
     signals.d1(result.meta);
     signals.stored(result.results[0].bytes);
   },

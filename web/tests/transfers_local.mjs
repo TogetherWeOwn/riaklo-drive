@@ -33,12 +33,20 @@ if (lifecycle) {
     export * from './worker.js';
     export default {
       fetch(request, env, ctx) {
-        if (new URL(request.url).pathname !== '/__scheduled') return app.fetch(request, env, ctx);
+        const url = new URL(request.url);
+        if (url.searchParams.has('fixtureLifecycleOff')) env = { ...env, DRIVE_LIFECYCLE_ENABLED: 'false' };
+        if (url.pathname !== '/__scheduled') return app.fetch(request, env, ctx);
+        if (url.searchParams.has('fixtureStorageUnavailable')) {
+          env = { ...env, DRIVE_STORAGE: { fetch: () => new Response(null, { status: 503 }) } };
+        }
         const deferred = [];
         const scheduled = app.scheduled({ scheduledTime: Date.now() }, env, {
           waitUntil(task) { deferred.push(task); }
         });
-        return Promise.all([scheduled, ...deferred]).then(() => new Response(null, { status: 204 }));
+        return Promise.all([scheduled, ...deferred]).then(
+          () => new Response(null, { status: 204 }),
+          (error) => new Response(error.message, { status: 500 })
+        );
       }
     };
   `);
