@@ -25,11 +25,18 @@ export const load: PageServerLoad = async (event) => {
   const moving = closure ? null : event.url.searchParams.get('move');
   if (moving !== null && !validId(moving)) unwrap(problem('missing'), event);
   const page = unwrap(parseLibraryPage(event.url.searchParams), event);
+  const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
   const [listing, source, pendingUploads] = await Promise.all([
-    session.files.list(folder, page, moving !== null).then((result) => {
-      new Signals(event.platform?.env.DRIVE_SIGNALS).listing(result.ok ? 'ok' : 'error', Date.now() - start);
-      return result;
-    }),
+    session.files.list(folder, page, moving !== null).then(
+      (result) => {
+        signals.listing(result.ok ? 'ok' : 'error', Date.now() - start);
+        return result;
+      },
+      (error: unknown) => {
+        signals.listing('error', Date.now() - start);
+        throw error;
+      }
+    ),
     moving ? session.files.find(moving) : null,
     session.uploads && !moving ? session.files.pending(folder) : []
   ]);

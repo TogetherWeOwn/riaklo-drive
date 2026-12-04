@@ -13,6 +13,18 @@ dataset = "drive_beta_signals"
 DRIVE_WEB_WORKER = "riaklo-drive-web"
 DRIVE_API_WORKER = "riaklo-drive"
 
+[observability]
+enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+[observability.traces]
+enabled = true
+
 [env.transfers]
 name = "ts-riaklo-drivetransfers-tail"
 workers_dev = false

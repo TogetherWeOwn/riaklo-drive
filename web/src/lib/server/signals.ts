@@ -104,6 +104,13 @@ export function measuredDownload(body: ReadableStream<Uint8Array> | null, expect
       }
       if (firstByte < 0) firstByte = Date.now() - start;
       bytes += chunk.value.byteLength;
+      if (bytes > expected) {
+        const error = new Error('Storage download exceeded its expected length');
+        report('error');
+        controller.error(error);
+        await reader.cancel(error).catch(() => {});
+        return;
+      }
       controller.enqueue(chunk.value);
     },
     async cancel(reason) {

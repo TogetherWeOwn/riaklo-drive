@@ -14,12 +14,13 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     if response.status_code() >= 400 && !response.headers().has("x-request-id")? {
         let request_id = Uuid::new_v4().to_string();
         let status = response.status_code();
-        // Public errors carry a reference in the body as well as the header.
-        // The private storage service uses only the status for failures.
-        response = Response::error(
-            format!("Storage request failed (request ID {request_id})"),
-            status,
-        )?;
+        // Client errors use the router's fixed messages. Keep provider failures generic.
+        let message = if status < 500 {
+            response.text().await?
+        } else {
+            "Storage request failed".to_owned()
+        };
+        response = Response::error(format!("{message} (request ID {request_id})"), status)?;
         response.headers_mut().set("cache-control", "no-store")?;
         response.headers_mut().set("x-request-id", &request_id)?;
     }
