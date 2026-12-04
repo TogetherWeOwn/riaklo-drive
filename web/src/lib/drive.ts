@@ -29,6 +29,7 @@ export type Member = { accountId: string; name: string };
 export const problems = {
   invalid: [400, 'Check the file or folder details and try again.'],
   unauthorized: [401, 'Sign in to continue.'],
+  cohortFull: [403, 'The beta has reached its invitation limit.'],
   forbidden: [403, 'The preview key is incorrect.'],
   origin: [403, 'This request must come from the Drive workspace.'],
   missing: [404, 'This file, folder or upload could not be found.'],

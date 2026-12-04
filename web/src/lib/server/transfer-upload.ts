@@ -7,6 +7,7 @@ import { Library } from './library';
 import { Storage } from './storage';
 
 const UPLOAD_LIFETIME = 24 * 60 * 60 * 1000;
+const CLEANUP_RETRY = 60 * 1000;
 
 type Binding = { DRIVE_LIBRARY: D1Database; DRIVE_STORAGE: Fetcher };
 type Owner = { accountId: string; id: string };
@@ -41,7 +42,7 @@ export class TransferUpload extends DurableObject<Binding> {
     return this.ctx.storage.put('upload', state);
   }
 
-  begin(accountId: string, input: UploadInput) {
+  begin(accountId: string, input: UploadInput, storageLimit: number | null = null) {
     return this.run(async () => {
       const name = nameOf(input.name);
       if (!name || input.size < 0) return problem('invalid');
@@ -61,13 +62,21 @@ export class TransferUpload extends DurableObject<Binding> {
       } else {
         await this.ctx.storage.setAlarm(Date.now() + UPLOAD_LIFETIME);
         await this.save(state);
-        const reserved = await library.reserve({ ...input, name }, crypto.randomUUID());
+        const reserved = await library.reserve({ ...input, name }, crypto.randomUUID(), storageLimit);
         if (!reserved.ok) return reserved;
         row = await library.transfer(input.id);
         if (!row) throw new Error('Missing upload reservation');
       }
       if (!state.uploadId && input.size > 0) {
-        state.uploadId = await this.storage().request<string>(row.objectKey, 'POST');
+        try {
+          state.uploadId = await this.storage().request<string>(row.objectKey, 'POST');
+        } catch {
+          // No part can be written before we have an upload ID. An S3 lifecycle
+          // rule reclaims a multipart session if its initiation reply was lost.
+          await library.discard(input.id);
+          await this.ctx.storage.delete('upload');
+          return problem('unavailable');
+        }
         await this.save(state);
       }
       return ok({
@@ -130,7 +139,16 @@ export class TransferUpload extends DurableObject<Binding> {
   }
 
   abort(owner: Owner) {
-    return this.run(() => this.discard(owner));
+    return this.run(() => this.discardWithRetry(owner));
+  }
+
+  private async discardWithRetry(owner: Owner) {
+    try {
+      return await this.discard(owner);
+    } catch {
+      await this.ctx.storage.setAlarm(Date.now() + CLEANUP_RETRY);
+      return problem('unavailable');
+    }
   }
 
   private async discard(owner: Owner) {
@@ -154,7 +172,10 @@ export class TransferUpload extends DurableObject<Binding> {
   override async alarm() {
     await this.run(async () => {
       const state = await this.ctx.storage.get<UploadState>('upload');
-      if (state) await this.discard(state.owner);
+      if (state) {
+        const result = await this.discardWithRetry(state.owner);
+        if (!result.ok && result.problem === 'unavailable') return;
+      }
       await this.ctx.storage.deleteAll();
     });
   }

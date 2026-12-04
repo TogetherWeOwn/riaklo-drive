@@ -22,6 +22,7 @@ enabled = true
 [vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
 
 [env.test]
 name = "ts-riaklo-drivemvp-web"
@@ -32,6 +33,7 @@ routes = []
 [env.test.vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
 
 [[env.test.durable_objects.bindings]]
 name = "PREVIEW_WORKSPACES"
@@ -50,6 +52,7 @@ routes = []
 [env.library.vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
 PREVIEW_MODE = "library"
 
 [[env.library.durable_objects.bindings]]
@@ -82,6 +85,7 @@ run_worker_first = ["/", "/health", "/api/*"]
 [env.transfers.vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
 PREVIEW_MODE = "library"
 
 [[env.transfers.durable_objects.bindings]]
@@ -122,6 +126,7 @@ run_worker_first = true
 [env.lifecycle.vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
 PREVIEW_MODE = "library"
 DRIVE_LIFECYCLE_ENABLED = "true"
 

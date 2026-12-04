@@ -1,4 +1,5 @@
 use drive_core::tenant::TenantConfig;
+use suite_core::billing::{Catalog, Subscriptions};
 use uuid::Uuid;
 use worker::*;
 
@@ -7,6 +8,9 @@ mod storage;
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    if req.path() == "/beta/evaluation" {
+        return evaluation(req.method(), &env);
+    }
     // Worker bindings are available when the first request arrives.
     let tenant = match TenantConfig::load(
         |name| env.var(name).ok().map(|value| value.to_string()),
@@ -45,4 +49,34 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         }
         _ => Response::error("not found", 404),
     }
+}
+
+fn evaluation(method: Method, env: &Env) -> Result<Response> {
+    if method != Method::Get
+        || !env
+            .var("BETA_LIMITS_ENABLED")
+            .is_ok_and(|value| value.to_string() == "true")
+    {
+        return Response::error("not found", 404);
+    }
+    let limit = env
+        .var("BETA_BILLING_CATALOG")
+        .ok()
+        .and_then(|value| evaluation_limit(&value.to_string()));
+    match limit {
+        Some(limit) => Response::from_json(&limit),
+        None => Response::error("Evaluation allowance unavailable", 503),
+    }
+}
+
+fn evaluation_limit(config: &str) -> Option<u64> {
+    let catalog = Catalog::from_json(config).ok()?;
+    let entitlements = catalog
+        .resolve(&Subscriptions {
+            drive_evaluation: true,
+            ..Subscriptions::default()
+        })
+        .ok()?;
+    let terms = catalog.storage_terms(&entitlements, None).ok()?;
+    Some(terms.storage_limit_bytes())
 }

@@ -269,6 +269,7 @@ dependencies = [
  "kofra-s3",
  "serde",
  "serde_json",
+ "suite-core",
  "uuid",
  "worker",
 ]
@@ -819,6 +820,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "suite-core"
+version = "0.1.0"
+source = "git+https://github.com/TogetherWeOwn/riaklo.git?tag=suite-core-v0.1.0#e154112adec7f4a20708b3e57f8057f6a35d4ef0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

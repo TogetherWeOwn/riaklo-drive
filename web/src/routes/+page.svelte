@@ -28,6 +28,8 @@
   const transfers = $derived(data.workspace?.mode === 'transfers' ? data.workspace.listing : null);
   const library = $derived(data.workspace?.mode === 'library' ? data.workspace : null);
   const uploads = $derived(transfers ?? library?.uploads);
+  const remaining = $derived(library?.quota
+    ? Math.max(0, library.quota.limit - library.quota.used - library.quota.reserved) : null);
   const moving = $derived(library?.moving);
   const folder = $derived(listing?.path.at(-1)?.id ?? null);
   const title = $derived(listing?.path.at(-1)?.name ?? 'My files');
@@ -48,13 +50,13 @@
   }
   const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
 
-  function bytes(size: number) {
-    if (size < 1024) return `${size} B`;
+  function bytes(size: number, base = 1024) {
+    if (size < base) return `${size} B`;
     const units = ['KB', 'MB', 'GB', 'TB'];
-    let value = size / 1024;
+    let value = size / base;
     let unit = 0;
-    while (value >= 1024 && unit < units.length - 1) {
-      value /= 1024;
+    while (value >= base && unit < units.length - 1) {
+      value /= base;
       unit++;
     }
     return `${new Intl.NumberFormat('en', { maximumFractionDigits: 1 }).format(value)} ${units[unit]}`;
@@ -99,7 +101,14 @@
     status = '';
     uploadProblem = undefined;
     try {
-      const file = await uploadFile(attempt, (count) => { sent = count; });
+      let refreshReservation = !!library?.quota && !attempt.ticket;
+      const file = await uploadFile(attempt, (count) => {
+        sent = count;
+        if (refreshReservation) {
+          refreshReservation = false;
+          void invalidateAll().catch(() => {});
+        }
+      });
       attempt = undefined;
       transfer = 'idle';
       status = `Uploaded ${file.name}.`;
@@ -114,6 +123,7 @@
       if (response?.status === 401 || (!canRetry && !attempt?.ticket)) attempt = undefined;
       transfer = attempt ? 'failed' : 'idle';
       showUploadError(error);
+      if (library?.quota) await invalidateAll().catch(() => {});
     }
   }
 
@@ -183,6 +193,10 @@
           <meter aria-labelledby="storage-heading" value={transfers.quota.used + transfers.quota.reserved} max={transfers.quota.limit}></meter>
           <p>{bytes(transfers.quota.used)} of {bytes(transfers.quota.limit)} used</p>
           {#if transfers.quota.reserved}<p>{bytes(transfers.quota.reserved)} reserved</p>{/if}
+        {:else if library?.quota && remaining !== null}
+          <meter aria-labelledby="storage-heading" value={library.quota.limit - remaining} max={library.quota.limit}></meter>
+          <p data-storage-bytes={library.quota.used}>{bytes(library.quota.used, 1000)} used</p>
+          <p role="status" data-storage-remaining={remaining}>{bytes(remaining, 1000)} of {bytes(library.quota.limit, 1000)} available</p>
         {:else if library}
           <p data-storage-bytes={library.listing.used}>{bytes(library.listing.used)} used</p>
         {/if}

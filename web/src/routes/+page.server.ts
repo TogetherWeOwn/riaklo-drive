@@ -2,7 +2,6 @@ import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { problem, type Problem } from '$lib/drive';
 import { activeSession, coreClient, isPreview, sessionCookie } from '$lib/server/core';
 import { boundedBody, describe, unwrap } from '$lib/server/http';
-import { MAX_TRANSFER_BYTES } from '$lib/transfer-limits';
 import { validId } from '$lib/server/entry-input';
 import { parseLibraryPage } from '$lib/server/library';
 import { PREVIEW_SESSION_SECONDS } from '$lib/server/preview-files';
@@ -23,14 +22,15 @@ export const load: PageServerLoad = async (event) => {
   const moving = closure ? null : event.url.searchParams.get('move');
   if (moving !== null && !validId(moving)) unwrap(problem('missing'), event);
   const page = unwrap(parseLibraryPage(event.url.searchParams), event);
-  const [listing, source, pendingUploads] = await Promise.all([
+  const [listing, source, pendingUploads, quota] = await Promise.all([
     session.files.list(folder, page, moving !== null),
     moving ? session.files.find(moving) : null,
-    session.uploads && !moving ? session.files.pending(folder) : []
+    session.uploads && !moving ? session.files.pending(folder) : [],
+    session.uploads?.quota()
   ]);
   return { preview, workspace: {
     mode: session.mode, member, lifecycle: !!session.lifecycle, closure: closure ?? null, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
-    uploads: session.uploads ? { pendingUploads, maxUploadBytes: MAX_TRANSFER_BYTES } : null
+    uploads: session.uploads ? { pendingUploads, maxUploadBytes: session.uploads.maxUploadBytes } : null, quota: quota ?? null
   } };
 };
 

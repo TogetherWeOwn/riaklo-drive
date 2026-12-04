@@ -11,6 +11,8 @@ const previewKey = crypto.randomUUID();
 const secondKey = crypto.randomUUID();
 const access = crypto.randomUUID();
 const lifecycle = process.argv.includes('--lifecycle');
+const beta = process.argv.includes('--beta');
+const catalog = await readFile('tests/fixtures/beta-catalog.json', 'utf8');
 
 const api = {
   compatibilityDate,
@@ -48,6 +50,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       bindings: {
         PREVIEW_HOST: '127.0.0.1', PREVIEW_MODE: 'library', PREVIEW_KEY: previewKey, PREVIEW_SECOND_KEY: secondKey,
         ...(lifecycle ? { DRIVE_LIFECYCLE_ENABLED: 'true', DRIVE_EXPORT_KEY: crypto.randomUUID() + crypto.randomUUID() } : {}),
+        BETA_LIMITS_ENABLED: String(beta), BETA_INVITE_CAP: '1', BETA_MAX_FILE_BYTES: '250000000',
         CF_WEB_ANALYTICS_TOKEN: '00000000000000000000000000000000'
       },
       serviceBindings: { DRIVE_STORAGE: 'api', ASSETS: () => new Response(null, { status: 404 }) },
@@ -60,14 +63,15 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       bindings: {
         KOFRA_TENANT_ENABLED: 'true', KOFRA_ENDPOINT: 'https://fixtures.invalid', KOFRA_REGION: 'test',
         KOFRA_BUCKET: 'drive-fixtures', KOFRA_S3_PREFIX: 'lanes/drivetransfers',
-        KOFRA_ACCESS_KEY_ID: access, KOFRA_SECRET_ACCESS_KEY: crypto.randomUUID()
+        KOFRA_ACCESS_KEY_ID: access, KOFRA_SECRET_ACCESS_KEY: crypto.randomUUID(),
+        BETA_LIMITS_ENABLED: String(beta), BETA_BILLING_CATALOG: catalog
       },
       outboundService: 'mock'
     },
     { ...api, name: 'disabled-api', bindings: { KOFRA_TENANT_ENABLED: 'false' } },
     {
       name: 'mock', compatibilityDate, modules: true, scriptPath: 'tests/mock-s3/worker.mjs',
-      bindings: { MOCK_ACCESS_ID: access },
+      bindings: { MOCK_ACCESS_ID: access, MOCK_BETA_FAILURES: String(beta) },
       durableObjects: { FIXTURES: { className: 'Fixture', useSQLite: true } }
     }
   ]
@@ -94,6 +98,10 @@ try {
 
   if (lifecycle) {
     await proveLifecycle({ db, runtime, url, access, smoke });
+  } else if (beta) {
+    const seed = unstable_splitSqlQuery(await readFile('tests/fixtures/beta-usage.sql', 'utf8'));
+    await db.batch(seed.map((statement) => db.prepare(statement)));
+    await smoke('tests/beta_smoke.py');
   } else {
     await smoke('tests/transfers_smoke.py');
   }

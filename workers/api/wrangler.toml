@@ -12,6 +12,7 @@ head_sampling_rate = 1
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
 KOFRA_TENANT_ENABLED = "false"
+BETA_LIMITS_ENABLED = "false"
 
 [build]
 command = "worker-build --release"
@@ -39,6 +40,7 @@ APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
 KOFRA_TENANT_ENABLED = "true"
 KOFRA_S3_PREFIX = "lanes/drivetransfers"
+BETA_LIMITS_ENABLED = "false"
 
 [env.lifecycle]
 # Signed HTTPS requests to the fixture Worker use public routing on the same zone.
@@ -63,3 +65,4 @@ APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
 KOFRA_TENANT_ENABLED = "true"
 KOFRA_S3_PREFIX = "lanes/drivetrashexport"
+BETA_LIMITS_ENABLED = "false"

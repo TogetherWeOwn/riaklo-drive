@@ -1,4 +1,5 @@
 import { ok, problem, type CoreClient } from '$lib/drive';
+import { MAX_TRANSFER_BYTES } from '../transfer-limits';
 import { validId } from './entry-input';
 import { Library } from './library';
 import { Lifecycle } from './lifecycle';
@@ -15,6 +16,9 @@ const syntheticMembers = [
 
 export interface WorkerEnv {
   APP_NAME?: string;
+  BETA_LIMITS_ENABLED?: string;
+  BETA_INVITE_CAP?: string;
+  BETA_MAX_FILE_BYTES?: string;
   ASSETS: Fetcher;
   CF_WEB_ANALYTICS_TOKEN?: string;
   GIT_SHA?: string;
@@ -46,6 +50,11 @@ function workspaceCredential(namespace: DurableObjectNamespace<PreviewWorkspace>
   return { workspace: namespace.get(id), secret: match[2] };
 }
 
+function betaInteger(value: string | undefined, max: number) {
+  const size = value && /^\d+$/.test(value) ? Number(value) : 0;
+  return Number.isSafeInteger(size) && size > 0 && size <= max ? size : undefined;
+}
+
 function previewConfig(event: RequestEvent) {
   const env = event.platform?.env;
   const host = event.url.hostname;
@@ -55,10 +64,18 @@ function previewConfig(event: RequestEvent) {
       env.PREVIEW_KEY.length >= 16 && env.PREVIEW_KEY.length <= 128) {
     const namespace = env.PREVIEW_WORKSPACES;
     if (!namespace) return;
+    if (env.BETA_LIMITS_ENABLED !== undefined &&
+        env.BETA_LIMITS_ENABLED !== 'true' && env.BETA_LIMITS_ENABLED !== 'false') return;
+    const betaEnabled = env.BETA_LIMITS_ENABLED === 'true';
+    if (betaEnabled && env.PREVIEW_MODE !== 'library') return;
     if (env.PREVIEW_MODE === 'library') {
       const second = env.PREVIEW_SECOND_KEY;
       if (!env.DRIVE_LIBRARY || !second || second.length < 16 || second.length > 128 || second === env.PREVIEW_KEY) return;
-      return { namespace, key: env.PREVIEW_KEY, library: { db: env.DRIVE_LIBRARY, second } };
+      const inviteCap = betaInteger(env.BETA_INVITE_CAP, Number.MAX_SAFE_INTEGER);
+      const maxFileBytes = betaInteger(env.BETA_MAX_FILE_BYTES, MAX_TRANSFER_BYTES);
+      const beta = betaEnabled && inviteCap && maxFileBytes ? { inviteCap, maxFileBytes } : null;
+      if (betaEnabled && (!beta || !env.DRIVE_UPLOADS || !env.DRIVE_STORAGE)) return;
+      return { namespace, key: env.PREVIEW_KEY, library: { db: env.DRIVE_LIBRARY, second, beta } };
     }
     if (env.PREVIEW_MODE === undefined) return { namespace, key: env.PREVIEW_KEY };
   }
@@ -96,6 +113,10 @@ export function coreClient(event: RequestEvent): CoreClient {
       const secondMatch = second && subtle.timingSafeEqual(provided, second);
       if (!firstMatch && !secondMatch) return problem('forbidden');
       const member = library ? (firstMatch ? syntheticMembers[0] : syntheticMembers[1]) : undefined;
+      if (member && library?.beta) {
+        const admitted = await new Library(library.db, member.accountId).enroll(library.beta.inviteCap);
+        if (!admitted) return problem('cohortFull');
+      }
       const id = namespace.newUniqueId();
       const secret = crypto.randomUUID();
       await namespace.get(id).open(secret, member);
@@ -104,7 +125,9 @@ export function coreClient(event: RequestEvent): CoreClient {
     async session(credential) {
       const session = workspaceCredential(namespace, credential);
       if (!session) return null;
-      return session.workspace.session(session.secret, !!library);
+      const member = await session.workspace.session(session.secret, !!library);
+      if (member && library?.beta && !(await new Library(library.db, member.accountId).enrolled())) return null;
+      return member;
     },
     async signOut(credential) {
       const session = workspaceCredential(namespace, credential);
@@ -131,7 +154,7 @@ export async function activeSession(event: RequestEvent) {
     const files = new Library(config.library.db, member.accountId);
     const env = event.platform?.env;
     const uploads = env?.DRIVE_UPLOADS && env.DRIVE_STORAGE
-      ? new Transfers(member.accountId, files, env.DRIVE_UPLOADS, env.DRIVE_STORAGE)
+      ? new Transfers(member.accountId, files, env.DRIVE_UPLOADS, env.DRIVE_STORAGE, config.library.beta?.maxFileBytes)
       : undefined;
     const lifecycle = env?.DRIVE_LIFECYCLE_ENABLED === 'true' && uploads ? new Lifecycle(config.library.db, member.accountId) : undefined;
     return { mode: 'library' as const, member, files, uploads, lifecycle };
