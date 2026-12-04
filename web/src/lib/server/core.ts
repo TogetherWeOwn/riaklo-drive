@@ -33,6 +33,7 @@ export interface WorkerEnv {
   PREVIEW_MODE?: string;
   DRIVE_CORE_SSO_ENABLED?: string;
   DRIVE_CORE_ISSUER?: string;
+  DRIVE_CORE_API?: Fetcher;
   DRIVE_CORE_APP_ORIGIN?: string;
   DRIVE_CORE_CLIENT_ID?: string;
   DRIVE_CORE_CLOSURE_KEY?: string;

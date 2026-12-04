@@ -14,11 +14,13 @@ export async function receiveCoreClosures(env: WorkerEnv, db: D1Database, signal
   if (env.DRIVE_LIFECYCLE_ENABLED !== 'true') return;
   const issuer = configuredCoreIssuer(env);
   if (!issuer) return;
-  const key = env.DRIVE_CORE_CLOSURE_KEY;
+  const { DRIVE_CORE_API: api, DRIVE_CORE_CLOSURE_KEY: key } = env;
+  if (!api) throw new Error('Account closure service binding unavailable');
+  const core = { issuer, api };
   if (!opaque(key)) throw new Error('Account closure consumer key unavailable');
   const headers = { authorization: 'Bearer ' + key };
   const path = '/api/v1/account-closures';
-  const response = await coreRequest(issuer, path, { headers });
+  const response = await coreRequest(core, path, { headers });
   if (response.status !== 200) throw new Error('Account closure service unavailable');
   const { closures } = await response.json() as { closures: Delivery[] };
   if (!Array.isArray(closures) || closures.length > 100) throw new Error('Invalid account closure batch');
@@ -30,7 +32,7 @@ export async function receiveCoreClosures(env: WorkerEnv, db: D1Database, signal
   return async () => {
     for (const event of closures) {
       if (event.phase === 'purge' && !await purgeCoreAccountMetadata(db, event.account_id, signals)) continue;
-      const acknowledgment = await coreRequest(issuer, path + '/ack', {
+      const acknowledgment = await coreRequest(core, path + '/ack', {
         headers, method: 'POST', body: new URLSearchParams({ id: event.id, phase: event.phase })
       });
       if (acknowledgment.status !== 204) throw new Error('Account closure acknowledgment failed');

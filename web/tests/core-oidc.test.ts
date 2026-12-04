@@ -20,6 +20,7 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
       DRIVE_CORE_SSO_ENABLED: 'true', DRIVE_LIFECYCLE_ENABLED: 'true',
       DRIVE_CORE_ISSUER: issuer, DRIVE_CORE_APP_ORIGIN: origin,
       DRIVE_CORE_CLIENT_ID: client, DRIVE_CORE_CLOSURE_KEY: token(), DRIVE_LIBRARY: {},
+      DRIVE_CORE_API: { fetch: (...args: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...args) },
       DRIVE_CORE_SESSIONS: { getByName: () => ({ open(grant: Grant) { grants.push(grant); } }) }
     } },
     cookies: {

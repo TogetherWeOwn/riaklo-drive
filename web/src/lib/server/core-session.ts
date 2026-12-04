@@ -19,14 +19,16 @@ export class CoreSession extends DurableObject<WorkerEnv> {
 
   private async validate() {
     const grant = await this.ctx.storage.get<Grant>('grant');
-    if (!grant || grant.issuer !== coreIssuer(this.env) || grant.client !== this.env.DRIVE_CORE_CLIENT_ID) return null;
+    const api = this.env.DRIVE_CORE_API;
+    if (!grant || !api || grant.issuer !== coreIssuer(this.env) || grant.client !== this.env.DRIVE_CORE_CLIENT_ID) return null;
+    const core = { api, issuer: grant.issuer };
     if (grant.until <= Date.now()) {
       await this.close();
       return null;
     }
     if (grant.expires <= Date.now() + 5000) {
       const current = Date.now();
-      const tokens = await tokenGrant(grant.issuer, new URLSearchParams({
+      const tokens = await tokenGrant(core, new URLSearchParams({
         grant_type: 'refresh_token', client_id: grant.client, refresh_token: grant.tokens.refresh_token
       }));
       if (!tokens) {
@@ -43,7 +45,7 @@ export class CoreSession extends DurableObject<WorkerEnv> {
       });
       if (!saved) return null;
     }
-    const identity = await accountSession(grant.issuer, grant.tokens.access_token);
+    const identity = await accountSession(core, grant.tokens.access_token);
     if (!identity || identity.sub !== grant.sub) {
       await this.close();
       return null;

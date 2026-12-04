@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { WorkerEnv } from './core';
 import { ok, problem, type Result } from '../drive.ts';
@@ -37,9 +37,10 @@ function clientConfig(event: RequestEvent) {
   const issuer = coreIssuer(env);
   const origin = env?.DRIVE_CORE_APP_ORIGIN;
   const client = env?.DRIVE_CORE_CLIENT_ID;
-  if (!issuer || !origin || env?.DRIVE_LIFECYCLE_ENABLED !== 'true' || !opaque(env.DRIVE_CORE_CLOSURE_KEY) || event.url.protocol !== 'https:' || event.url.origin !== origin ||
+  const api = env?.DRIVE_CORE_API;
+  if (!issuer || !api || !origin || env?.DRIVE_LIFECYCLE_ENABLED !== 'true' || !opaque(env.DRIVE_CORE_CLOSURE_KEY) || event.url.protocol !== 'https:' || event.url.origin !== origin ||
       !client || !/^[a-zA-Z0-9_-]{1,64}$/.test(client) || !env.DRIVE_CORE_SESSIONS || !env.DRIVE_LIBRARY) return;
-  return { issuer, client, callback: origin + CALLBACK, sessions: env.DRIVE_CORE_SESSIONS };
+  return { issuer, api, client, callback: origin + CALLBACK, sessions: env.DRIVE_CORE_SESSIONS };
 }
 
 function encode(bytes: Uint8Array) {
@@ -78,12 +79,14 @@ type Tokens = {
 export type CoreIdentity = { sub: string; account_id: string; delete_after: number | null };
 export type Grant = { issuer: string; client: string; tokens: Tokens; expires: number; until: number; sub: string };
 
-export function coreRequest(issuer: string, route: string, init?: RequestInit) {
-  return fetch(new URL(route, issuer), { ...init, redirect: 'error', signal: AbortSignal.timeout(7000) });
+type CoreConnection = { issuer: string; api: Fetcher };
+
+export function coreRequest({ issuer, api }: CoreConnection, route: string, init?: RequestInit) {
+  return api.fetch(new URL(route, issuer), { ...init, redirect: 'error', signal: AbortSignal.timeout(7000) });
 }
 
-export async function tokenGrant(issuer: string, parameters: URLSearchParams): Promise<Tokens | null> {
-  const response = await coreRequest(issuer, '/token', { method: 'POST', body: parameters });
+export async function tokenGrant(core: CoreConnection, parameters: URLSearchParams): Promise<Tokens | null> {
+  const response = await coreRequest(core, '/token', { method: 'POST', body: parameters });
   const body = await response.json() as Partial<Tokens> & { error?: string; token_type?: string };
   if (response.status === 400 && body.error === 'invalid_grant') return null;
   if (response.status !== 200 || body.token_type !== 'Bearer' || !opaque(body.access_token) ||
@@ -92,8 +95,8 @@ export async function tokenGrant(issuer: string, parameters: URLSearchParams): P
   return body as Tokens;
 }
 
-export async function accountSession(issuer: string, token: string): Promise<CoreIdentity | null> {
-  const response = await coreRequest(issuer, '/api/v1/account-session', {
+export async function accountSession(core: CoreConnection, token: string): Promise<CoreIdentity | null> {
+  const response = await coreRequest(core, '/api/v1/account-session', {
     headers: { authorization: 'Bearer ' + token }
   });
   if (response.status === 401) return null;
@@ -123,18 +126,21 @@ export async function finishCoreSignIn(event: RequestEvent): Promise<Result<{
       params.has('error') || !opaque(code)) return problem('unauthorized');
 
   const issuedAfter = Date.now();
-  const tokens = await tokenGrant(config.issuer, new URLSearchParams({
+  const tokens = await tokenGrant(config, new URLSearchParams({
     grant_type: 'authorization_code', client_id: config.client, redirect_uri: config.callback,
     code, code_verifier: verifier
   }));
   if (!tokens?.id_token || tokens.id_token.length > 4096) return problem('unauthorized');
   const { payload } = await jwtVerify(tokens.id_token,
-    createRemoteJWKSet(new URL('/jwks.json', config.issuer), { timeoutDuration: 7000 }), {
+    createRemoteJWKSet(new URL('/jwks.json', config.issuer), {
+      timeoutDuration: 7000,
+      [customFetch]: (url, init) => config.api.fetch(url, init)
+    }), {
       issuer: config.issuer, audience: config.client, algorithms: ['ES256'],
       requiredClaims: ['sub', 'iat', 'exp', 'nonce'], maxTokenAge: '5m', clockTolerance: '5s'
     });
   if (payload.nonce !== nonce || payload.aud !== config.client || !opaque(payload.sub)) return problem('unauthorized');
-  const identity = await accountSession(config.issuer, tokens.access_token);
+  const identity = await accountSession(config, tokens.access_token);
   if (!identity || identity.sub !== payload.sub) return problem('unauthorized');
 
   const credential = randomToken();
