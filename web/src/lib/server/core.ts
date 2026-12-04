@@ -31,6 +31,7 @@ export interface WorkerEnv {
   PREVIEW_MODE?: string;
   DRIVE_LIBRARY?: D1Database;
   DRIVE_STORAGE?: Fetcher;
+  DRIVE_BETA_SHARES_ENABLED?: string;
   DRIVE_EXPORT_KEY?: string;
   DRIVE_LIFECYCLE_ENABLED?: string;
   DRIVE_ENROLLMENT_PAUSED?: string;
@@ -200,6 +201,13 @@ export function exportKey(event: RequestEvent) {
   if (env?.DRIVE_LIFECYCLE_ENABLED === 'true' && previewConfig(event)?.library && key && /^[A-Za-z0-9_-]{43,128}$/.test(key)) return key;
 }
 
+export function shareConfig(event: RequestEvent) {
+  const env = event.platform?.env;
+  const library = previewConfig(event)?.library;
+  if (env?.DRIVE_BETA_SHARES_ENABLED === 'true' && env.DRIVE_ABUSE_ENABLED === 'true' && library && env.DRIVE_STORAGE) {
+    return { db: library.db, storage: env.DRIVE_STORAGE };
+  }
+}
 export function abuseFor(event: RequestEvent) {
   const env = event.platform?.env;
   const library = previewConfig(event)?.library;

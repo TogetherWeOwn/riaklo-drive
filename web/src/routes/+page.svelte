@@ -232,6 +232,7 @@
       <nav aria-label="Workspace">
         <a class="sidebar-link" href="/" aria-current={folder ? undefined : 'page'}><span class="folder-icon" aria-hidden="true"></span>My files</a>
         {#if library?.lifecycle}<a class="sidebar-link" href="/data">Trash and export</a>{/if}
+        {#if library?.shares}<a class="sidebar-link" href="/links">Share links</a>{/if}
       </nav>
       <section class="storage" aria-labelledby="storage-heading">
         <h2 id="storage-heading">Storage</h2>
@@ -356,7 +357,9 @@
                       {#if entry.kind === 'file' && (transfers || (library?.uploads && entry.stored))}
                         <a class="plain" aria-label={'Download ' + entry.name} href={'/api/download/' + entry.id} data-sveltekit-reload>Download</a>
                       {/if}
-                      {#if library?.sharing && !library.closure && entry.kind === 'file' && entry.stored}
+                      {#if library?.shares && writable && (entry.kind === 'folder' || entry.stored)}
+                        <a class="plain" aria-label={'Share ' + entry.name} href={'/links?item=' + entry.id}>Share</a>
+                      {:else if library?.sharing && writable && entry.kind === 'file' && entry.stored}
                         <a class="plain" aria-label={'Share ' + entry.name} href={'/sharing/' + entry.id}>Share</a>
                       {/if}
                       {#if writable}

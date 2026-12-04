@@ -97,3 +97,30 @@ GIT_SHA = "dev"
 KOFRA_TENANT_ENABLED = "true"
 KOFRA_S3_PREFIX = "lanes/drivetrashexport"
 BETA_LIMITS_ENABLED = "false"
+
+[env.shares]
+# Signed HTTPS requests to the fixture Worker use public routing on the same zone.
+compatibility_flags = ["global_fetch_strictly_public"]
+name = "ts-riaklo-driveshares-api"
+workers_dev = false
+preview_urls = false
+routes = []
+
+[env.shares.observability]
+enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+
+[env.shares.observability.logs]
+enabled = true
+invocation_logs = false
+
+[env.shares.observability.traces]
+enabled = true
+
+[env.shares.vars]
+APP_NAME = "Riaklo Drive"
+GIT_SHA = "dev"
+KOFRA_TENANT_ENABLED = "true"
+KOFRA_S3_PREFIX = "lanes/driveshares"
+BETA_LIMITS_ENABLED = "false"

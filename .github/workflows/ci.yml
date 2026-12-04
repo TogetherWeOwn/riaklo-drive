@@ -126,6 +126,11 @@ jobs:
       - name: Abuse controls smoke on local Workers
         if: ${{ needs.rust.result == 'success' }}
         run: node tests/transfers_local.mjs --abuse
+      - name: Share safety smoke on local Workers
+        if: ${{ needs.rust.result == 'success' }}
+        run: |
+          npx --no-install wrangler deploy --env shares --dry-run --outdir .svelte-kit/share-worker
+          node tests/transfers_local.mjs --shares
       - name: Bundle and validate the dormant release
         if: ${{ needs.rust.result == 'success' }}
         working-directory: .

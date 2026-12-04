@@ -247,6 +247,54 @@ crons = ["* * * * *"]
 [env.transfers.triggers]
 crons = ["7 * * * *"]
 
+[env.shares]
+compatibility_flags = ["global_fetch_strictly_public", "enable_ctx_exports"]
+name = "ts-riaklo-driveshares-web"
+workers_dev = true
+preview_urls = false
+routes = []
+
+[env.shares.assets]
+directory = ".svelte-kit/cloudflare"
+binding = "ASSETS"
+run_worker_first = true
+
+[env.shares.vars]
+APP_NAME = "Riaklo Drive"
+GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
+PREVIEW_MODE = "library"
+DRIVE_BETA_SHARES_ENABLED = "true"
+DRIVE_ABUSE_ENABLED = "true"
+DRIVE_LIFECYCLE_ENABLED = "false"
+DRIVE_ENROLLMENT_PAUSED = "false"
+DRIVE_READ_ONLY = "false"
+
+[[env.shares.durable_objects.bindings]]
+name = "PREVIEW_WORKSPACES"
+class_name = "PreviewWorkspace"
+
+[[env.shares.durable_objects.bindings]]
+name = "DRIVE_UPLOADS"
+class_name = "TransferUpload"
+
+[[env.shares.migrations]]
+tag = "v1"
+new_sqlite_classes = ["PreviewWorkspace", "TransferUpload"]
+
+[[env.shares.d1_databases]]
+binding = "DRIVE_LIBRARY"
+database_name = "ts-riaklo-driveshares-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[env.shares.services]]
+binding = "DRIVE_STORAGE"
+service = "ts-riaklo-driveshares-api"
+
+[env.shares.triggers]
+crons = []
+
 [env.support]
 name = "ts-riaklo-drivesupport-web"
 workers_dev = true
