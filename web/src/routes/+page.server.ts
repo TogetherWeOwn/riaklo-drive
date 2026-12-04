@@ -18,7 +18,9 @@ export const load: PageServerLoad = async (event) => {
   if (session.mode === 'transfers') {
     return { preview, workspace: { mode: session.mode, member, listing: unwrap(await session.files.list(folder), event) } };
   }
-  const moving = event.url.searchParams.get('move');
+  const closure = await session.lifecycle?.state();
+  if (closure && closure.deleteAfter <= Date.now()) redirect(303, '/data');
+  const moving = closure ? null : event.url.searchParams.get('move');
   if (moving !== null && !validId(moving)) unwrap(problem('missing'), event);
   const page = unwrap(parseLibraryPage(event.url.searchParams), event);
   const [listing, source, pendingUploads] = await Promise.all([
@@ -27,7 +29,7 @@ export const load: PageServerLoad = async (event) => {
     session.uploads && !moving ? session.files.pending(folder) : []
   ]);
   return { preview, workspace: {
-    mode: session.mode, member, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
+    mode: session.mode, member, lifecycle: !!session.lifecycle, closure: closure ?? null, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
     uploads: session.uploads ? { pendingUploads, maxUploadBytes: MAX_TRANSFER_BYTES } : null
   } };
 };
@@ -49,7 +51,7 @@ async function readForm(request: Request) {
   }
 }
 
-async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'move' | 'delete' | 'discard') {
+async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'move' | 'delete' | 'discard' | 'trash') {
   const session = await activeSession(event);
   if (!session) return actionError(event, 'unauthorized', action);
   const form = await readForm(event.request);
@@ -70,6 +72,11 @@ async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'move' | 
     return { action, message: 'Folder created.' };
   }
   if (typeof id !== 'string' || !validId(id)) return actionError(event, 'invalid', action);
+  if (action === 'trash') {
+    if (session.mode !== 'library' || !session.lifecycle) return actionError(event, 'unavailable', action);
+    const result = await session.lifecycle.trash(id);
+    return result.ok ? { action, message: 'Moved to Trash.' } : actionError(event, result.problem, action);
+  }
   if (action === 'move') {
     if (session.mode !== 'library') return actionError(event, 'unavailable', action);
     if (!validFolder) return actionError(event, 'invalid', action);
@@ -117,6 +124,7 @@ export const actions: Actions = {
   folder: (event) => edit(event, 'folder'),
   rename: (event) => edit(event, 'rename'),
   move: (event) => edit(event, 'move'),
+  trash: (event) => edit(event, 'trash'),
   delete: (event) => edit(event, 'delete'),
   discard: (event) => edit(event, 'discard')
 };

@@ -5,7 +5,7 @@ const PAGE_SIZE = 50;
 const columns = 'id, parent_id AS parent, name, kind, size, added_at AS addedAt, modified_at AS modifiedAt, object_key IS NOT NULL AS stored';
 
 type Row = Omit<Entry, 'kind' | 'stored'> & { kind: 'folder' | 'file'; size: number; addedAt: number; stored: 0 | 1 };
-type TransferRow = Row & { objectKey: string; pendingSize: number | null };
+type TransferRow = Row & { objectKey: string; pendingSize: number | null; trashRoot: string | null };
 type Position = { addedAt: number; id: string };
 export type LibraryPage = Position & { direction: 'after' | 'before' };
 
@@ -38,7 +38,7 @@ export class Library {
   }
 
   async find(id: string): Promise<Result<Entry>> {
-    const row = await this.db.prepare(`SELECT ${columns} FROM drive_entries WHERE account_id = ? AND id = ? AND pending_size IS NULL`)
+    const row = await this.db.prepare(`SELECT ${columns} FROM drive_entries WHERE account_id = ? AND id = ? AND pending_size IS NULL AND trash_root IS NULL`)
       .bind(this.accountId, id).first<Row>();
     return row ? ok(entry(row)) : problem('missing');
   }
@@ -49,13 +49,13 @@ export class Library {
     const boundary = page ? `AND (added_at, id) ${backwards ? '>' : '<'} (?, ?)` : '';
     const list = this.db.prepare(`
       SELECT ${columns} FROM drive_entries
-      WHERE account_id = ? AND parent_id IS ? AND pending_size IS NULL ${foldersOnly ? "AND kind = 'folder'" : ''} ${boundary}
+      WHERE account_id = ? AND parent_id IS ? AND pending_size IS NULL AND trash_root IS NULL ${foldersOnly ? "AND kind = 'folder'" : ''} ${boundary}
       ORDER BY added_at ${direction}, id ${direction} LIMIT ?
     `).bind(this.accountId, folder, ...(page ? [page.addedAt, page.id] : []), PAGE_SIZE + 1);
     const path = this.db.prepare(`
       WITH RECURSIVE path(id, name, parent_id, depth) AS (
         SELECT id, name, parent_id, 0 FROM drive_entries
-        WHERE account_id = ? AND id = ? AND kind = 'folder'
+        WHERE account_id = ? AND id = ? AND kind = 'folder' AND trash_root IS NULL
         UNION ALL
         SELECT entry.id, entry.name, entry.parent_id, path.depth + 1
         FROM drive_entries AS entry JOIN path ON entry.id = path.parent_id
@@ -110,7 +110,7 @@ export class Library {
 
   async transfer(id: string) {
     return this.db.prepare(`
-      SELECT ${columns}, object_key AS objectKey, pending_size AS pendingSize
+      SELECT ${columns}, object_key AS objectKey, pending_size AS pendingSize, trash_root AS trashRoot
       FROM drive_entries WHERE account_id = ? AND id = ? AND object_key IS NOT NULL
     `).bind(this.accountId, id).first<TransferRow>();
   }
@@ -158,14 +158,14 @@ export class Library {
     if (!name) return problem('invalid');
     return this.write(this.db.prepare(`
       UPDATE drive_entries SET name = ?, modified_at = CASE WHEN name = ? THEN modified_at ELSE ? END
-      WHERE account_id = ? AND id = ? AND pending_size IS NULL RETURNING ${columns}
+      WHERE account_id = ? AND id = ? AND pending_size IS NULL AND trash_root IS NULL RETURNING ${columns}
     `).bind(name, name, Date.now(), this.accountId, id));
   }
 
   async move(id: string, parent: FolderId) {
     return this.write(this.db.prepare(`
       UPDATE drive_entries SET parent_id = ?, modified_at = CASE WHEN parent_id IS ? THEN modified_at ELSE ? END
-      WHERE account_id = ? AND id = ? AND pending_size IS NULL RETURNING ${columns}
+      WHERE account_id = ? AND id = ? AND pending_size IS NULL AND trash_root IS NULL RETURNING ${columns}
     `).bind(parent, parent, Date.now(), this.accountId, id));
   }
 
@@ -176,6 +176,7 @@ export class Library {
     } catch (error) {
       // D1 wraps SQLite's trigger and unique-index errors in an Error.
       const message = error instanceof Error ? error.message : '';
+      if (message.includes('drive_account_closed')) return problem('accountClosed');
       if (message.includes('drive_invalid_parent')) return problem('missing');
       if (message.includes('drive_folder_cycle')) return problem('folderCycle');
       if (message.includes('UNIQUE constraint failed: index') && message.includes('drive_sibling_name')) {

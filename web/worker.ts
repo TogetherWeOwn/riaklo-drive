@@ -1,3 +1,5 @@
+import { purgeExpired } from './src/lib/server/lifecycle';
+import { Storage } from './src/lib/server/storage';
 import type { WorkerEnv } from './src/lib/server/core';
 // The Cloudflare adapter generates this module during the SvelteKit build.
 // @ts-expect-error Generated JavaScript module has no declaration file.
@@ -6,6 +8,15 @@ export { TransferUpload } from './src/lib/server/transfer-upload';
 export { PreviewWorkspace } from './src/lib/server/preview-workspace';
 
 export default {
+  async scheduled(event, env) {
+    if (env.DRIVE_LIFECYCLE_ENABLED !== 'true') return;
+    if (!env.DRIVE_LIBRARY || !env.DRIVE_STORAGE || !env.DRIVE_UPLOADS) throw new Error('Retention bindings unavailable');
+    const { processed, failures } = await purgeExpired(env.DRIVE_LIBRARY, new Storage(env.DRIVE_STORAGE),
+      env.DRIVE_UPLOADS, event.scheduledTime);
+    console.log({ event: 'drive_retention_sweep', processed, failures });
+    if (failures) throw new Error('Retention sweep will retry failed deletions');
+  },
+
   async fetch(request, env, ctx) {
     const requestId = crypto.randomUUID();
     const headers = new Headers(request.headers);

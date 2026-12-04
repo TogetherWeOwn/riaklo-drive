@@ -105,3 +105,47 @@ migrations_dir = "migrations"
 [[env.transfers.services]]
 binding = "DRIVE_STORAGE"
 service = "ts-riaklo-drivetransfers-api"
+
+[env.lifecycle]
+# Signed HTTPS requests to the fixture Worker use public routing on the same zone.
+compatibility_flags = ["global_fetch_strictly_public"]
+name = "ts-riaklo-drivetrashexport-web"
+workers_dev = true
+preview_urls = false
+routes = []
+
+[env.lifecycle.assets]
+directory = ".svelte-kit/cloudflare"
+binding = "ASSETS"
+run_worker_first = true
+
+[env.lifecycle.vars]
+APP_NAME = "Riaklo Drive"
+GIT_SHA = "dev"
+PREVIEW_MODE = "library"
+DRIVE_LIFECYCLE_ENABLED = "true"
+
+[[env.lifecycle.durable_objects.bindings]]
+name = "PREVIEW_WORKSPACES"
+class_name = "PreviewWorkspace"
+
+[[env.lifecycle.durable_objects.bindings]]
+name = "DRIVE_UPLOADS"
+class_name = "TransferUpload"
+
+[[env.lifecycle.migrations]]
+tag = "v1"
+new_sqlite_classes = ["PreviewWorkspace", "TransferUpload"]
+
+[[env.lifecycle.d1_databases]]
+binding = "DRIVE_LIBRARY"
+database_name = "ts-riaklo-drivetrashexport-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[env.lifecycle.services]]
+binding = "DRIVE_STORAGE"
+service = "ts-riaklo-drivetrashexport-api"
+
+[env.lifecycle.triggers]
+crons = ["* * * * *"]
