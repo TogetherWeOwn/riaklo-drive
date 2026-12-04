@@ -15,7 +15,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def smoke(base, preview_key, revision=None):
+def browser(base):
     url = urllib.parse.urlsplit(base)
     assert not url.path and not url.query and not url.fragment and url.username is None
     local = url.scheme == "http" and url.hostname in ("127.0.0.1", "localhost")
@@ -51,6 +51,13 @@ def smoke(base, preview_key, revision=None):
     def form(path, status=200, **fields):
         return request(path, status, method="POST", body=urllib.parse.urlencode(fields).encode(),
                        content="application/x-www-form-urlencoded", html=True)
+
+    return cookies, request, form
+
+
+def smoke(base, preview_key, revision=None):
+    cookies, request, form = browser(base)
+    lane = base.startswith("https:")
 
     def upload(status=200, **fields):
         return request("/api/upload", status, method="POST", body=json.dumps(fields).encode())

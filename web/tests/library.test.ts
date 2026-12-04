@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { test, type TestContext } from 'node:test';
+import { Library, parseLibraryPage } from '../src/lib/server/library.ts';
+import { type Result } from '../src/lib/drive.ts';
+
+const fixture = readFileSync(new URL('./fixtures/library.sql', import.meta.url), 'utf8');
+const schema = readFileSync(new URL('../migrations/0001_library.sql', import.meta.url), 'utf8');
+const memberA = '4fb28b99-fb58-4396-8ca6-cc8450dee650';
+const memberB = 'cf4ecb1b-6812-4244-a299-fcb65f6762db';
+const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+
+function setup(t: TestContext) {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec(schema);
+  sqlite.exec(fixture);
+  // Execute the repository's prepared statements and triggers in real SQLite.
+  const db = {
+    prepare(sql: string) {
+      return {
+        bind(...args: Parameters<ReturnType<DatabaseSync['prepare']>['all']>) {
+          return {
+            async first() { return sqlite.prepare(sql).get(...args) ?? null; },
+            all() { return { results: sqlite.prepare(sql).all(...args) }; }
+          };
+        }
+      };
+    },
+    async batch(statements: { all(): unknown }[]) {
+      return statements.map((statement) => statement.all());
+    }
+  } as unknown as D1Database;
+  return { a: new Library(db, memberA), b: new Library(db, memberB), sqlite };
+}
+
+function value<T>(result: Result<T>): T {
+  assert.ok(result.ok, JSON.stringify(result));
+  return result.value;
+}
+
+function page(direction: 'before' | 'after', cursor: string) {
+  return value(parseLibraryPage(new URLSearchParams({ [direction]: cursor })));
+}
+
+test('library paginates 1,000 tied items in both directions without rename drift', async (t) => {
+  const { a } = setup(t);
+  const first = value(await a.list(id(1)));
+  assert.equal(first.entries.length, 50);
+  assert.equal(first.previous, null);
+  const seen = first.entries.map((entry) => entry.id);
+  const boundary = first.entries.at(-1)!;
+  value(await a.rename(boundary.id, 'Renamed boundary.txt'));
+  let current = first;
+  while (current.next) {
+    const next = value(await a.list(id(1), page('after', current.next)));
+    assert.ok(next.previous);
+    const previous = value(await a.list(id(1), page('before', next.previous)));
+    assert.deepEqual(previous.entries.map((entry) => entry.id), current.entries.map((entry) => entry.id));
+    seen.push(...next.entries.map((entry) => entry.id));
+    current = next;
+  }
+  assert.deepEqual(seen, Array.from({ length: 1000 }, (_, i) =>
+    `00000000-0000-4000-9000-${String(1000 - i).padStart(12, '0')}`));
+  assert.deepEqual(parseLibraryPage(new URLSearchParams({ after: 'incomplete' })), { ok: false, problem: 'invalid' });
+  assert.deepEqual(parseLibraryPage(new URLSearchParams(`before=${first.next}&after=${first.next}`)), {
+    ok: false, problem: 'invalid'
+  });
+});
+
+test('library scopes reads and writes to the authenticated account', async (t) => {
+  const { a, b } = setup(t);
+  const missing = { ok: false, problem: 'missing' };
+  const duplicate = { ok: false, problem: 'duplicate' };
+  const cycle = { ok: false, problem: 'folderCycle' };
+  assert.deepEqual(value(await b.list(null)).entries.map((entry) => entry.id), [id(6), id(5)]);
+  assert.deepEqual(await a.list(id(5)), missing);
+  assert.deepEqual(await b.list(id(1)), missing);
+  assert.deepEqual(await a.find(id(6)), missing);
+  assert.deepEqual(await a.rename(id(6), 'Wrong member'), missing);
+  assert.deepEqual(await b.move(id(4), id(5)), missing);
+  assert.deepEqual(await a.move(id(4), id(5)), missing);
+  assert.deepEqual(await a.move(id(4), id(6)), missing);
+  assert.deepEqual(await a.createFolder(id(5), 'Wrong member'), missing);
+
+  assert.deepEqual(await a.rename(id(2), 'Thousand files'), duplicate);
+  assert.deepEqual(await a.move(id(2), id(2)), cycle);
+  assert.deepEqual(await a.move(id(2), id(3)), cycle);
+  const ownFolder = value(await a.createFolder(id(3), 'Review'));
+  assert.equal(value(await a.move(id(4), ownFolder.id)).parent, ownFolder.id);
+  assert.deepEqual(value(await a.list(ownFolder.id)).path.map((folder) => folder.name), ['Projects', 'Drafts', 'Review']);
+  assert.equal(value(await a.list(id(3))).used, 500623);
+  assert.equal(value(await b.list(id(5))).used, 456);
+  assert.equal(value(await a.move(id(4), null)).parent, null);
+  assert.deepEqual(value(await a.list(null, undefined, true)).entries.map((entry) => entry.id), [id(2), id(1)]);
+  assert.deepEqual(await a.move(ownFolder.id, ownFolder.id), cycle);
+  value(await a.createFolder(id(1), 'Projects'));
+  assert.deepEqual(await a.move(id(2), id(1)), duplicate);
+  assert.equal(value(await a.move(id(2), null)).parent, null);
+  const target = value(await a.createFolder(id(1), 'Destination'));
+  assert.equal(value(await a.move(id(2), target.id)).parent, target.id);
+  assert.deepEqual(value(await a.list(ownFolder.id)).path.map((folder) => folder.name),
+    ['Thousand files', 'Destination', 'Projects', 'Drafts', 'Review']);
+});
+
+test('file recording and storage totals remain consistent across retries and rejected writes', async (t) => {
+  const { a, b, sqlite } = setup(t);
+  const file = { id: id(7), parent: null, name: 'New file.txt', size: 10 };
+  const original = value(await a.recordFile(file));
+  assert.deepEqual(value(await a.recordFile(file)), original);
+  value(await a.move(file.id, id(2)));
+  const renamed = value(await a.rename(file.id, 'Moved and renamed.txt'));
+  assert.deepEqual(value(await a.recordFile(file)), renamed);
+  assert.deepEqual(await a.recordFile({ ...file, size: 11 }), { ok: false, problem: 'duplicate' });
+  assert.deepEqual(await a.recordFile({ ...file, id: id(8), name: 'A notes.txt' }), { ok: false, problem: 'duplicate' });
+  assert.equal(value(await a.list(null)).used, 500633);
+  assert.equal(value(await b.list(null)).used, 456);
+  sqlite.prepare('UPDATE drive_entries SET size = 20 WHERE account_id = ? AND id = ?').run(memberA, id(7));
+  assert.equal(value(await a.list(null)).used, 500643);
+  sqlite.prepare('DELETE FROM drive_entries WHERE account_id = ? AND id = ?').run(memberA, id(7));
+  assert.equal(value(await a.list(null)).used, 500623);
+});

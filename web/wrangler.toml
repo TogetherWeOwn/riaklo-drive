@@ -40,3 +40,28 @@ class_name = "PreviewWorkspace"
 [[env.test.migrations]]
 tag = "v1"
 new_sqlite_classes = ["PreviewWorkspace"]
+
+[env.library]
+name = "ts-riaklo-drivelibrary-web"
+workers_dev = true
+preview_urls = false
+routes = []
+
+[env.library.vars]
+APP_NAME = "Riaklo Drive"
+GIT_SHA = "dev"
+PREVIEW_MODE = "library"
+
+[[env.library.durable_objects.bindings]]
+name = "PREVIEW_WORKSPACES"
+class_name = "PreviewWorkspace"
+
+[[env.library.migrations]]
+tag = "v1"
+new_sqlite_classes = ["PreviewWorkspace"]
+
+[[env.library.d1_databases]]
+binding = "DRIVE_LIBRARY"
+database_name = "ts-riaklo-drivelibrary-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

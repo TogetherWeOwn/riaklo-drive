@@ -1,0 +1,141 @@
+import { ok, problem, type Entry, type FolderId, type LibraryListing, type Member, type Result } from '../drive.ts';
+import { nameOf, validId } from './entry-input.ts';
+
+const PAGE_SIZE = 50;
+const columns = 'id, parent_id AS parent, name, kind, size, added_at AS addedAt, modified_at AS modifiedAt';
+
+type Row = Omit<Entry, 'kind'> & { kind: 'folder' | 'file'; size: number; addedAt: number };
+type Position = { addedAt: number; id: string };
+export type LibraryPage = Position & { direction: 'after' | 'before' };
+
+export function parseLibraryPage(params: URLSearchParams): Result<LibraryPage | undefined> {
+  const after = params.getAll('after');
+  const before = params.getAll('before');
+  if (!after.length && !before.length) return ok(undefined);
+  if (after.length + before.length !== 1) return problem('invalid');
+  const match = /^(\d{1,15})\.([\da-f-]{36})$/.exec(after[0] ?? before[0]);
+  if (!match || !validId(match[2])) return problem('invalid');
+  return ok({ direction: after.length ? 'after' : 'before', addedAt: Number(match[1]), id: match[2] });
+}
+
+function cursor(row: Position) {
+  return `${row.addedAt}.${row.id}`;
+}
+
+function entry({ id, name, parent, modifiedAt, kind, size }: Row): Entry {
+  const base = { id, name, parent, modifiedAt };
+  return kind === 'file' ? { ...base, kind, size } : { ...base, kind };
+}
+
+export class Library {
+  private readonly db: D1Database;
+  private readonly accountId: Member['accountId'];
+
+  constructor(db: D1Database, accountId: Member['accountId']) {
+    this.db = db;
+    this.accountId = accountId;
+  }
+
+  async find(id: string): Promise<Result<Entry>> {
+    const row = await this.db.prepare(`SELECT ${columns} FROM drive_entries WHERE account_id = ? AND id = ?`)
+      .bind(this.accountId, id).first<Row>();
+    return row ? ok(entry(row)) : problem('missing');
+  }
+
+  async list(folder: FolderId, page?: LibraryPage, foldersOnly = false): Promise<Result<LibraryListing>> {
+    const backwards = page?.direction === 'before';
+    const direction = backwards ? 'ASC' : 'DESC';
+    const boundary = page ? `AND (added_at, id) ${backwards ? '>' : '<'} (?, ?)` : '';
+    const list = this.db.prepare(`
+      SELECT ${columns} FROM drive_entries
+      WHERE account_id = ? AND parent_id IS ? ${foldersOnly ? "AND kind = 'folder'" : ''} ${boundary}
+      ORDER BY added_at ${direction}, id ${direction} LIMIT ?
+    `).bind(this.accountId, folder, ...(page ? [page.addedAt, page.id] : []), PAGE_SIZE + 1);
+    const path = this.db.prepare(`
+      WITH RECURSIVE path(id, name, parent_id, depth) AS (
+        SELECT id, name, parent_id, 0 FROM drive_entries
+        WHERE account_id = ? AND id = ? AND kind = 'folder'
+        UNION ALL
+        SELECT entry.id, entry.name, entry.parent_id, path.depth + 1
+        FROM drive_entries AS entry JOIN path ON entry.id = path.parent_id
+        WHERE entry.account_id = ?
+      )
+      SELECT id, name FROM path ORDER BY depth DESC
+    `).bind(this.accountId, folder, this.accountId);
+    const usage = this.db.prepare('SELECT bytes FROM drive_usage WHERE account_id = ?').bind(this.accountId);
+    const [listed, walked, measured] = await this.db.batch<Record<string, unknown>>([list, path, usage]);
+    if (folder && !walked.results.length) return problem('missing');
+
+    const rows = listed.results as Row[];
+    const hasMore = rows.length > PAGE_SIZE;
+    if (hasMore) rows.pop();
+    if (backwards) rows.reverse();
+    const first = rows[0] ?? page;
+    const last = rows.at(-1) ?? page;
+    return ok({
+      entries: rows.map(entry),
+      path: walked.results as LibraryListing['path'],
+      used: Number(measured.results[0]?.bytes ?? 0),
+      previous: first && (backwards ? hasMore : !!page) ? cursor(first) : null,
+      next: last && (backwards ? !!page : hasMore) ? cursor(last) : null
+    });
+  }
+
+  async createFolder(parent: FolderId, name: string) {
+    return this.insert(crypto.randomUUID(), parent, name, 'folder', 0);
+  }
+
+  // Called after the storage adapter confirms the file exists.
+  async recordFile(input: { id: string; parent: FolderId; name: string; size: number }): Promise<Result<Entry>> {
+    if (!validId(input.id) || !Number.isSafeInteger(input.size) || input.size < 0) return problem('invalid');
+    return this.insert(input.id, input.parent, input.name, 'file', input.size);
+  }
+
+  private async insert(id: string, parent: FolderId, raw: string, kind: 'folder' | 'file', size: number) {
+    const name = nameOf(raw);
+    if (!name) return problem('invalid');
+    const now = Date.now();
+    return this.write(this.db.prepare(`
+      INSERT INTO drive_entries (account_id, id, parent_id, name, kind, size, added_at, modified_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?
+      WHERE NOT EXISTS (SELECT 1 FROM drive_entries WHERE account_id = ? AND id = ?)
+      RETURNING ${columns}
+    `).bind(this.accountId, id, parent, name, kind, size, now, now, this.accountId, id), async () => {
+      const prior = await this.find(id);
+      if (kind === 'file' && prior.ok && prior.value.kind === 'file' && prior.value.size === size) return prior;
+      return problem('duplicate');
+    });
+  }
+
+  async rename(id: string, raw: string) {
+    const name = nameOf(raw);
+    if (!name) return problem('invalid');
+    return this.write(this.db.prepare(`
+      UPDATE drive_entries SET name = ?, modified_at = CASE WHEN name = ? THEN modified_at ELSE ? END
+      WHERE account_id = ? AND id = ? RETURNING ${columns}
+    `).bind(name, name, Date.now(), this.accountId, id));
+  }
+
+  async move(id: string, parent: FolderId) {
+    return this.write(this.db.prepare(`
+      UPDATE drive_entries SET parent_id = ?, modified_at = CASE WHEN parent_id IS ? THEN modified_at ELSE ? END
+      WHERE account_id = ? AND id = ? RETURNING ${columns}
+    `).bind(parent, parent, Date.now(), this.accountId, id));
+  }
+
+  private async write(statement: D1PreparedStatement, noRow = async (): Promise<Result<Entry>> => problem('missing')) {
+    try {
+      const row = await statement.first<Row>();
+      return row ? ok(entry(row)) : noRow();
+    } catch (error) {
+      // D1 wraps SQLite's trigger and unique-index errors in an Error.
+      const message = error instanceof Error ? error.message : '';
+      if (message.includes('drive_invalid_parent')) return problem('missing');
+      if (message.includes('drive_folder_cycle')) return problem('folderCycle');
+      if (message.includes('UNIQUE constraint failed: index') && message.includes('drive_sibling_name')) {
+        return problem('duplicate');
+      }
+      throw error;
+    }
+  }
+}
