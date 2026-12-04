@@ -1,6 +1,7 @@
 import { problem } from '$lib/drive';
 import { activeSession } from '$lib/server/core';
 import { boundedBody, reply } from '$lib/server/http';
+import { driveReadOnly } from '$lib/server/release-controls';
 import { validId } from '$lib/server/entry-input';
 import { PART_BYTES } from '$lib/transfer-limits';
 import { PREVIEW_PART_BYTES } from '$lib/server/preview-files';
@@ -10,6 +11,7 @@ export const PUT: RequestHandler = async (event) => {
   if (event.request.headers.get('origin') !== event.url.origin) return reply(problem('origin'), event);
   const session = await activeSession(event);
   if (!session) return reply(problem('unauthorized'), event);
+  if (driveReadOnly(event)) return reply(problem('readOnly'), event);
   if (!session.uploads) return reply(problem('unavailable'), event);
   if (session.mode === 'library' && await session.lifecycle?.state()) return reply(problem('accountClosed'), event);
   const { id, part } = event.params;

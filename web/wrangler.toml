@@ -37,6 +37,8 @@ crons = ["7 * * * *"]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
 DRIVE_LIFECYCLE_ENABLED = "false"
+DRIVE_ENROLLMENT_PAUSED = "false"
+DRIVE_READ_ONLY = "false"
 
 [env.test]
 name = "ts-riaklo-drivemvp-web"
@@ -48,6 +50,8 @@ routes = []
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
 DRIVE_LIFECYCLE_ENABLED = "false"
+DRIVE_ENROLLMENT_PAUSED = "false"
+DRIVE_READ_ONLY = "false"
 
 [[env.test.durable_objects.bindings]]
 name = "PREVIEW_WORKSPACES"
@@ -67,6 +71,8 @@ routes = []
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
 DRIVE_LIFECYCLE_ENABLED = "false"
+DRIVE_ENROLLMENT_PAUSED = "false"
+DRIVE_READ_ONLY = "false"
 PREVIEW_MODE = "library"
 
 [[env.library.durable_objects.bindings]]
@@ -105,6 +111,8 @@ run_worker_first = ["/", "/health", "/api/*"]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
 DRIVE_LIFECYCLE_ENABLED = "false"
+DRIVE_ENROLLMENT_PAUSED = "false"
+DRIVE_READ_ONLY = "false"
 PREVIEW_MODE = "library"
 
 [[env.transfers.durable_objects.bindings]]
@@ -152,6 +160,8 @@ APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
 PREVIEW_MODE = "library"
 DRIVE_LIFECYCLE_ENABLED = "true"
+DRIVE_ENROLLMENT_PAUSED = "false"
+DRIVE_READ_ONLY = "false"
 
 [[env.lifecycle.durable_objects.bindings]]
 name = "PREVIEW_WORKSPACES"
