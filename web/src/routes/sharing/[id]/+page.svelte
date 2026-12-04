@@ -14,13 +14,15 @@
     {#if form?.link}
       <label for="public-link">Public link</label>
       <input id="public-link" type="url" readonly value={form.link} />
-    {:else}
+    {:else if !data.readOnly}
       <p>Revoke the current link to create a new one.</p>
     {/if}
     <form method="POST" action="?/revoke">
       <input type="hidden" name="shareId" value={data.shareId} />
       <button type="submit" class="primary">Revoke link</button>
     </form>
+  {:else if data.readOnly}
+    <p>New share links are paused while the workspace is read-only.</p>
   {:else}
     <p>Anyone with the link can download this file for seven days.</p>
     <form method="POST" action="?/create"><button type="submit" class="primary">Create link</button></form>

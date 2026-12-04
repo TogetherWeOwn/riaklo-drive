@@ -21,6 +21,10 @@
     <p class="notice" role="status">{form.message}</p>
   {/if}
 
+  {#if data.readOnly}
+    <p class="notice">This workspace is read-only. Export remains available within your download window.</p>
+  {/if}
+
   {#if data.closure}
     <p>
       {#if data.expired}
@@ -42,7 +46,7 @@
           <p>Deletion date
             <time datetime={new Date(item.deleteAfter).toISOString()}>{date.format(item.deleteAfter)} UTC</time>.
           </p>
-          {#if !data.closure}
+          {#if !data.closure && !data.readOnly}
             <form method="POST" action="?/restore" aria-label={'Restore ' + item.name}>
               <input type="hidden" name="id" value={item.id} />
               <button type="submit" class="secondary">Restore</button>
@@ -61,7 +65,7 @@
     </section>
   {/if}
 
-  {#if !data.closure}
+  {#if !data.closure && !data.readOnly}
     <section aria-labelledby="close-heading">
       <h2 id="close-heading">Close workspace</h2>
       <p>Closing is permanent and ends editing and uploads. You have 30 days to export your files before they are permanently deleted.</p>

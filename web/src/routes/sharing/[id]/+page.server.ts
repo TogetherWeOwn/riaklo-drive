@@ -3,6 +3,7 @@ import { problem } from '$lib/drive';
 import { abuseFor, activeSession } from '$lib/server/core';
 import { validId } from '$lib/server/entry-input';
 import { readForm, unwrap } from '$lib/server/http';
+import { driveReadOnly } from '$lib/server/release-controls';
 import type { Actions, PageServerLoad } from './$types';
 
 async function owner(event: RequestEvent<{ id: string }>) {
@@ -17,11 +18,12 @@ async function owner(event: RequestEvent<{ id: string }>) {
   return { abuse, account, id, file };
 }
 
-export const load: PageServerLoad = async (event) => (await owner(event)).file;
+export const load: PageServerLoad = async (event) => ({ ...(await owner(event)).file, readOnly: driveReadOnly(event) });
 
 export const actions: Actions = {
   create: async (event) => {
     const { abuse, account, id } = await owner(event);
+    if (driveReadOnly(event)) return unwrap(problem('readOnly'), event);
     const link = await abuse.create(account, id);
     if (!link) return fail(409, { message: 'A new link could not be created for this file.', requestId: event.locals.requestId });
     return { link: new URL(`/share/${link.id}?key=${link.key}`, event.url.origin).href };

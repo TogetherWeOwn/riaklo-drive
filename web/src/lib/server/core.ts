@@ -5,6 +5,7 @@ import { Library } from './library';
 import { Lifecycle } from './lifecycle';
 import { Transfers } from './transfers';
 import { Signals } from './signals';
+import { admitPreviewMember, enrollmentPaused } from './release-controls';
 import type { TransferUpload } from './transfer-upload';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { PreviewWorkspace } from './preview-workspace';
@@ -28,6 +29,8 @@ export interface WorkerEnv {
   DRIVE_STORAGE?: Fetcher;
   DRIVE_EXPORT_KEY?: string;
   DRIVE_LIFECYCLE_ENABLED?: string;
+  DRIVE_ENROLLMENT_PAUSED?: string;
+  DRIVE_READ_ONLY?: string;
   DRIVE_SIGNALS?: AnalyticsEngineDataset;
   DRIVE_ABUSE_ENABLED?: string;
   DRIVE_ABUSE_OPERATOR_KEY?: string;
@@ -103,7 +106,14 @@ export function coreClient(event: RequestEvent): CoreClient {
       const secondMatch = second && subtle.timingSafeEqual(provided, second);
       if (!firstMatch && !secondMatch) return problem('forbidden');
       const member = library ? (firstMatch ? syntheticMembers[0] : syntheticMembers[1]) : undefined;
-      if (member && library && await isDisabled(library.db, 'account', member.accountId)) return problem('forbidden');
+      const paused = enrollmentPaused(event);
+      if (member && library) {
+        if (await isDisabled(library.db, 'account', member.accountId)) return problem('forbidden');
+        if (!await admitPreviewMember(library.db, member.accountId, paused)) return problem('enrollmentPaused');
+      } else if (paused) {
+        // The temporary workspace is created anew on each key-based sign-in.
+        return problem('enrollmentPaused');
+      }
       const id = namespace.newUniqueId();
       const secret = crypto.randomUUID();
       await namespace.get(id).open(secret, member);
