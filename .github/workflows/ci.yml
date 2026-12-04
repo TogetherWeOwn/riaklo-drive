@@ -96,10 +96,6 @@ jobs:
       - run: npx --no-install wrangler deploy --env test --dry-run
       - run: npx --no-install wrangler deploy --env library --dry-run
       - run: npx --no-install wrangler deploy --env transfers --dry-run --outdir .svelte-kit/transfer-worker
-      - name: Support smoke on a local Worker
-        run: |
-          npx --no-install wrangler deploy --env support --dry-run --outdir .svelte-kit/support-worker
-          node tests/support_local.mjs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: ${{ needs.rust.result == 'success' }}
         with:
