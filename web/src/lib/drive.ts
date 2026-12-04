@@ -21,7 +21,7 @@ export type PreviewListing = Listing & {
 };
 
 export type UploadInput = { id: string; parent: FolderId; name: string; size: number };
-export type Upload = { id: string; partBytes: number; receivedParts?: number };
+export type Upload = { id: string; partBytes: number; acceptedPartDigests?: string[] };
 export type Download = { url: string; expiresAt: number };
 // Only the core session adapter supplies this opaque account identifier.
 export type Member = { accountId: string; name: string };
@@ -40,6 +40,7 @@ export const problems = {
   tooLarge: [413, 'The file exceeds the upload limit.'],
   quota: [409, 'There is insufficient space in your storage quota.'],
   workspaceFull: [409, 'This preview has reached its item limit.'],
+  pendingUploadsFull: [409, 'Finish or discard a pending upload before starting another.'],
   expired: [410, 'This download link expired. Open a new link from your files.'],
   unavailable: [503, 'Drive is unavailable. Try again later.']
 } as const;

@@ -58,6 +58,7 @@ jobs:
   web:
     name: Web checks
     needs: rust
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -79,8 +80,10 @@ jobs:
       - run: npx --no-install wrangler deploy --env library --dry-run
       - run: npx --no-install wrangler deploy --env transfers --dry-run --outdir .svelte-kit/transfer-worker
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ needs.rust.result == 'success' }}
         with:
           name: transfer-api-worker
           path: workers/api/build
       - name: Transfer smoke on local Workers
+        if: ${{ needs.rust.result == 'success' }}
         run: node tests/transfers_local.mjs

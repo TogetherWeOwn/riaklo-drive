@@ -1,4 +1,6 @@
 """Exercise the same member-facing routes on local workerd and the workers.dev site."""
+import base64
+import hashlib
 import json
 import os
 import re
@@ -46,7 +48,7 @@ name = "Fixture é " + id + ".txt"
 details = {"parent": None, "name": name, "size": part_bytes + 31}
 download = f"/api/download/{id}"
 start = command(owner, "start", id, **details)
-assert start == {"id": id, "partBytes": part_bytes, "receivedParts": 0}
+assert start == {"id": id, "partBytes": part_bytes, "acceptedPartDigests": []}
 request(owner, download, 404)
 request(guest, download, 401)
 command(guest, "start", str(uuid.uuid4()), 401, **details)
@@ -60,7 +62,8 @@ put(owner, id, 1, b"a" * part_bytes)
 # Drop the client and sign in again. The existing member can recover the same
 # ticket, and replaying the accepted bytes does not replace the S3 part.
 owner = member("PREVIEW_KEY")
-assert command(owner, "start", id, **details)["receivedParts"] == 1
+digest = base64.b64encode(hashlib.sha256(b"a" * part_bytes).digest()).decode()
+assert command(owner, "start", id, **details)["acceptedPartDigests"] == [digest]
 assert command(owner, "start", id, 409, **{**details, "size": details["size"] + 1})["problem"] == "duplicate"
 assert b"Resume upload" in request(owner, "/")[0]
 assert b"Resume upload" not in request(other, "/")[0]

@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { ok, problem, type UploadInput } from '../drive';
+import { partDigest } from '../part-digest';
 import { MAX_TRANSFER_BYTES, PART_BYTES } from '../transfer-limits';
 import { nameOf } from './entry-input';
 import { Library } from './library';
@@ -56,6 +57,7 @@ export class TransferUpload extends DurableObject<Binding> {
         if (row.name !== name || row.parent !== input.parent || row.pendingSize !== input.size) {
           return problem('duplicate');
         }
+        await this.ctx.storage.setAlarm(Date.now() + UPLOAD_LIFETIME);
       } else {
         await this.ctx.storage.setAlarm(Date.now() + UPLOAD_LIFETIME);
         await this.save(state);
@@ -68,7 +70,11 @@ export class TransferUpload extends DurableObject<Binding> {
         state.uploadId = await this.storage().request<string>(row.objectKey, 'POST');
         await this.save(state);
       }
-      return ok({ id: input.id, partBytes: PART_BYTES, receivedParts: state.parts.filter((part) => part.etag).length });
+      return ok({
+        id: input.id,
+        partBytes: PART_BYTES,
+        acceptedPartDigests: state.parts.flatMap(({ digest, etag }) => etag ? [digest] : [])
+      });
     });
   }
 
@@ -83,7 +89,7 @@ export class TransferUpload extends DurableObject<Binding> {
       if (number > state.parts.length + 1 || (number > 1 && !state.parts[number - 2]?.etag)) {
         return problem('incomplete');
       }
-      const digest = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))));
+      const digest = await partDigest(bytes);
       const prior = state.parts[number - 1];
       if (prior?.digest !== undefined && prior.digest !== digest) return problem('partMismatch');
       if (prior?.etag) return ok(null);

@@ -134,7 +134,7 @@ export class Library {
     `).bind(this.accountId, input.id, input.parent, input.name, now, now, objectKey, input.size,
       this.accountId, input.id, this.accountId), async () => {
       const prior = await this.find(input.id);
-      return problem(prior.ok ? 'duplicate' : 'workspaceFull');
+      return problem(prior.ok ? 'duplicate' : 'pendingUploadsFull');
     });
   }
 
