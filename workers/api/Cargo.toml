@@ -9,4 +9,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 drive-core = { path = "../../crates/core" }
+uuid = { version = "1", features = ["v4", "js"] }
 worker = "0.9"

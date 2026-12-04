@@ -11,6 +11,7 @@ head_sampling_rate = 1
 [vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+KOFRA_TENANT_ENABLED = "false"
 
 [build]
 command = "worker-build --release"
