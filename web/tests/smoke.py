@@ -1,9 +1,11 @@
 """Exercise the synthetic workspace on a local Worker or an isolated test site."""
+import hashlib
 import http.cookiejar
 import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -24,7 +26,7 @@ def browser(base):
     cookies = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPCookieProcessor(cookies))
 
-    def request(path, status=200, *, method="GET", body=None, content="application/json", html=False, origin=base, cookie=None):
+    def request(path, status=200, *, method="GET", body=None, content="application/json", html=False, origin=base, cookie=None, measure=None):
         assert path.startswith("/") and not path.startswith("//")
         headers = {"Accept": "text/html" if html else "application/json",
                    "Origin": origin, "User-Agent": "DrivePreviewSmoke/1.0"}
@@ -33,16 +35,29 @@ def browser(base):
         if body is not None:
             headers["Content-Type"] = content
         req = urllib.request.Request(base + path, data=body, method=method, headers=headers)
+        started = time.monotonic()
         try:
             response = opener.open(req, timeout=30)
         except urllib.error.HTTPError as error:
             response = error
         with response:
-            payload = response.read()
             expected = status if isinstance(status, tuple) else (status,)
             assert response.status in expected, (path.split("?")[0], response.status, expected)
             request_id = response.headers.get("x-request-id")
             assert request_id and re.fullmatch(r"[a-f\d-]{36}", request_id)
+            if measure:
+                expected_digest, expected_size = measure
+                chunk = response.read(1)
+                first_byte = time.monotonic() - started
+                digest = hashlib.sha256()
+                size = 0
+                while chunk:
+                    size += len(chunk)
+                    digest.update(chunk)
+                    chunk = response.read(64 * 1024)
+                assert size == expected_size and digest.digest() == expected_digest
+                return first_byte
+            payload = response.read()
             if html and response.status != 303:
                 assert payload.count(b"static.cloudflareinsights.com/beacon.min.js") == 1
             if html and response.status >= 400:

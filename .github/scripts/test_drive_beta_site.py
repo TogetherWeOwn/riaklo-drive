@@ -69,17 +69,18 @@ def wait_for_revision(url, revision):
 
 
 def prove(temp, resources):
-    run_id, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
+    lane, beacon = os.environ["TEST_SITE_KEY"], os.environ["CF_WEB_ANALYTICS_TOKEN"]
     subdomain, revision = os.environ["WORKERS_DEV_SUBDOMAIN"], os.environ["TEST_HEAD_SHA"]
-    assert re.fullmatch(r"\d+", run_id) and re.fullmatch(r"\d+", attempt)
-    assert re.fullmatch(r"[a-z0-9-]+", subdomain) and re.fullmatch(r"[a-f0-9]{40}", revision)
-    lane = f"drivebetalimit{run_id}r{attempt}"
+    if not re.fullmatch(r"drive[a-z0-9]{1,39}", lane):
+        raise ValueError("The test site key must be a Drive row slug")
+    if not re.fullmatch(r"[a-z0-9-]+", subdomain) or not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise ValueError("The test site needs a workers.dev subdomain and a full commit SHA")
+    if not re.fullmatch(r"[a-fA-F0-9]{32}", beacon):
+        raise ValueError("The test site needs its Cloudflare Web Analytics beacon token")
     prefix = f"ts-riaklo-{lane}"
     hostname = f"{prefix}-web.{subdomain}.workers.dev"
     url = f"https://{hostname}"
 
-    analytics = cloudflare("POST", "rum/site_info", {"host": hostname, "auto_install": False})
-    resources.append((f"rum/site_info/{analytics['site_tag']}", None))
     database = cloudflare("POST", "d1/database", {"name": f"{prefix}-db"})
     resources.append((f"d1/database/{database['uuid']}", f"d1/database/{database['uuid']}"))
 
@@ -91,6 +92,7 @@ def prove(temp, resources):
 
     api_base = read_config(API)
     api = api_base["env"]["transfers"]
+    api.pop("tail_consumers", None)
     api.update(**shared, name=f"{prefix}-api", main=str(API / api_base["main"]), workers_dev=False,
                compatibility_date=api_base["compatibility_date"])
     api["vars"].update(
@@ -101,6 +103,9 @@ def prove(temp, resources):
     )
     web_base = read_config(WEB)
     web = web_base["env"]["transfers"]
+    # Keep test events out of the long-lived transfer lane's analytics.
+    web.pop("tail_consumers", None)
+    web.pop("analytics_engine_datasets", None)
     web.update(**shared, name=f"{prefix}-web", main=str(WEB / web_base["main"]), workers_dev=True,
                compatibility_date=web_base["compatibility_date"], observability=web_base["observability"])
     web["assets"]["directory"] = str(WEB / web["assets"]["directory"])
@@ -108,12 +113,10 @@ def prove(temp, resources):
                                  migrations_dir=str(WEB / "migrations"))
     web["services"][0]["service"] = api["name"]
     web["vars"].update(
-        GIT_SHA=revision, PREVIEW_HOST=hostname, CF_WEB_ANALYTICS_TOKEN=analytics["site_token"],
+        GIT_SHA=revision, PREVIEW_HOST=hostname, CF_WEB_ANALYTICS_TOKEN=beacon,
         BETA_LIMITS_ENABLED="true", BETA_INVITE_CAP="1", BETA_MAX_FILE_BYTES="250000000",
     )
     keys = {"PREVIEW_KEY": uuid.uuid4().hex, "PREVIEW_SECOND_KEY": uuid.uuid4().hex}
-    for key in (*keys.values(), access):
-        print(f"::add-mask::{key}", flush=True)
 
     def deploy_worker(role, config, secrets):
         worker = f"workers/scripts/{config['name']}"
@@ -147,7 +150,7 @@ def cleanup(resources):
     if failed:
         raise RuntimeError(f"Test site cleanup failed: {', '.join(failed)}")
     if resources:
-        print("Deleted the test Workers, D1 database and Web Analytics registration.", flush=True)
+        print("Deleted the test Workers and D1 database and verified their absence.", flush=True)
 
 
 if __name__ == "__main__":

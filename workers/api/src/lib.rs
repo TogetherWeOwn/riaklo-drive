@@ -8,6 +8,27 @@ mod storage;
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    let mut response = match respond(req, env).await {
+        Ok(response) => response,
+        Err(_) => Response::error("Storage request failed", 500)?,
+    };
+    if response.status_code() >= 400 && !response.headers().has("x-request-id")? {
+        let request_id = Uuid::new_v4().to_string();
+        let status = response.status_code();
+        // Client errors use the router's fixed messages. Keep provider failures generic.
+        let message = if status < 500 {
+            response.text().await?
+        } else {
+            "Storage request failed".to_owned()
+        };
+        response = Response::error(format!("{message} (request ID {request_id})"), status)?;
+        response.headers_mut().set("cache-control", "no-store")?;
+        response.headers_mut().set("x-request-id", &request_id)?;
+    }
+    Ok(response)
+}
+
+async fn respond(req: Request, env: Env) -> Result<Response> {
     if req.path() == "/beta/evaluation" {
         return evaluation(req.method(), &env);
     }

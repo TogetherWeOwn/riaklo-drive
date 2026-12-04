@@ -1,0 +1,54 @@
+name = "riaklo-drive-telemetry"
+main = "worker.ts"
+compatibility_date = "2026-12-04"
+workers_dev = false
+preview_urls = false
+routes = []
+
+[[analytics_engine_datasets]]
+binding = "DRIVE_SIGNALS"
+dataset = "drive_beta_signals"
+
+[vars]
+DRIVE_WEB_WORKER = "riaklo-drive-web"
+DRIVE_API_WORKER = "riaklo-drive"
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+[observability.traces]
+enabled = true
+
+[env.transfers]
+name = "ts-riaklo-drivetransfers-tail"
+workers_dev = false
+preview_urls = false
+routes = []
+
+[[env.transfers.analytics_engine_datasets]]
+binding = "DRIVE_SIGNALS"
+dataset = "ts-riaklo-drivetransfers-signals"
+
+[env.transfers.vars]
+DRIVE_WEB_WORKER = "ts-riaklo-drivetransfers-web"
+DRIVE_API_WORKER = "ts-riaklo-drivetransfers-api"
+
+[env.lifecycle]
+name = "ts-riaklo-drivetrashexport-tail"
+workers_dev = false
+preview_urls = false
+routes = []
+
+[[env.lifecycle.analytics_engine_datasets]]
+binding = "DRIVE_SIGNALS"
+dataset = "ts-riaklo-drivetrashexport-signals"
+
+[env.lifecycle.vars]
+DRIVE_WEB_WORKER = "ts-riaklo-drivetrashexport-web"
+DRIVE_API_WORKER = "ts-riaklo-drivetrashexport-api"

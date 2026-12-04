@@ -2,7 +2,6 @@ name: Rust CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
 
@@ -11,8 +10,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: >-
-    ${{ !contains(github.event.pull_request.labels.*.name, 'test: beta limits') }}
+  cancel-in-progress: true
 
 jobs:
   rust:
@@ -27,7 +25,16 @@ jobs:
       - name: Fetch locked dependencies
         env:
           CORE_S3_READ_TOKEN: ${{ secrets.CORE_S3_READ_TOKEN }}
-        run: bash .github/scripts/fetch_core_dependencies.sh
+        run: |
+          test -n "$CORE_S3_READ_TOKEN"
+          authorization="$(printf 'x-access-token:%s' "$CORE_S3_READ_TOKEN" | base64 -w0)"
+          printf '::add-mask::%s\n' "$authorization"
+          unset CORE_S3_READ_TOKEN
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=http.https://github.com/TogetherWeOwn/riaklo.git.extraHeader \
+            GIT_CONFIG_VALUE_0="Authorization: Basic $authorization" \
+            GIT_TERMINAL_PROMPT=0 \
+            CARGO_NET_GIT_FETCH_WITH_CLI=true cargo +stable fetch --locked
       - name: Format
         run: cargo +stable fmt --all --check
       - name: Lint
@@ -40,15 +47,12 @@ jobs:
           cargo +stable clippy -p drive-worker --target wasm32-unknown-unknown --locked -- -D warnings
           cargo +stable install worker-build --version 0.9.0 --locked
           worker-build --release -- --locked
-      - run: git ls-tree HEAD -- Cargo.lock Cargo.toml crates/core workers/api > workers/api/build/source-tree.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: transfer-api-worker
           path: |
             workers/api/build/index.js
             workers/api/build/index_bg.wasm
-            workers/api/build/worker/shim.mjs
-            workers/api/build/source-tree.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -92,57 +96,3 @@ jobs:
       - name: Beta limits smoke on local Workers
         if: ${{ needs.rust.result == 'success' }}
         run: node tests/transfers_local.mjs --beta
-
-  beta-staging:
-    name: Beta limits on workers.dev
-    needs: rust
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      contains(github.event.pull_request.labels.*.name, 'test: beta limits')
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    environment:
-      name: staging
-      deployment: false
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: transfer-api-worker
-          path: workers/api/build
-      - name: Check whether the validated Rust inputs match the PR head
-        id: artifact
-        run: |
-          if cmp -s workers/api/build/source-tree.txt <(git ls-tree HEAD -- Cargo.lock Cargo.toml crates/core workers/api); then
-            echo "matches=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Fetch locked dependencies at the PR head
-        if: steps.artifact.outputs.matches != 'true'
-        env:
-          CORE_S3_READ_TOKEN: ${{ secrets.CORE_S3_READ_TOKEN }}
-        run: bash .github/scripts/fetch_core_dependencies.sh
-      - name: Build Rust Worker at the PR head
-        if: steps.artifact.outputs.matches != 'true'
-        run: |
-          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
-          cargo +stable install worker-build --version 0.9.0 --locked
-          cd workers/api
-          worker-build --release -- --locked
-      - run: npm ci --no-audit --no-fund && npm run build
-        working-directory: web
-      - name: Exercise and clean up isolated test site
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          WORKERS_DEV_SUBDOMAIN: ${{ vars.WORKERS_DEV_SUBDOMAIN }}
-          TEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 .github/scripts/test_drive_beta_site.py

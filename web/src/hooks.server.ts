@@ -8,6 +8,5 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 export const handleError: HandleServerError = ({ event, status }) => {
   const requestId = event.locals.requestId ?? event.request.headers.get('x-request-id') ?? crypto.randomUUID();
-  if (status >= 500) console.error({ event: 'drive_request_error', status, requestId });
   return { message: status === 404 ? 'This page could not be found.' : 'The request could not be completed.', requestId };
 };

@@ -1,5 +1,6 @@
 import { ok, problem, type Entry, type FolderId, type LibraryListing, type Member, type Result, type UploadInput } from '../drive.ts';
 import { nameOf, validId } from './entry-input.ts';
+import { Signals } from './signals.ts';
 
 const PAGE_SIZE = 50;
 const columns = 'id, parent_id AS parent, name, kind, size, added_at AS addedAt, modified_at AS modifiedAt, object_key IS NOT NULL AS stored';
@@ -34,41 +35,63 @@ function entry({ id, name, parent, modifiedAt, kind, size, stored }: Row): Entry
   return kind === 'file' ? { ...base, kind, size, ...(stored ? { stored: true as const } : {}) } : { ...base, kind };
 }
 
+function writeProblem(error: unknown): Result<never> {
+  // D1 wraps SQLite's trigger and unique-index errors in an Error.
+  const message = error instanceof Error ? error.message : '';
+  if (message.includes('drive_account_closed')) return problem('accountClosed');
+  if (message.includes('drive_invalid_parent')) return problem('missing');
+  if (message.includes('drive_folder_cycle')) return problem('folderCycle');
+  if (message.includes('UNIQUE constraint failed: index') && message.includes('drive_sibling_name')) {
+    return problem('duplicate');
+  }
+  throw error;
+}
+
 export class Library {
   private readonly db: D1Database;
   private readonly accountId: Member['accountId'];
 
-  constructor(db: D1Database, accountId: Member['accountId']) {
+  private readonly signals: Signals;
+
+  constructor(db: D1Database, accountId: Member['accountId'], signals = new Signals()) {
     this.db = db;
     this.accountId = accountId;
+    this.signals = signals;
+  }
+
+  private async first<T>(statement: D1PreparedStatement) {
+    const result = await statement.all<T>();
+    this.signals.d1(result.meta);
+    return result.results[0] ?? null;
   }
 
   async enroll(cap: number) {
     // Authentication happens before this write. A returning account consumes the same seat.
-    return !!await this.db.prepare(`
+    return !!await this.first<{ account_id: string }>(this.db.prepare(`
       INSERT INTO drive_beta_members (account_id)
       SELECT ?1 WHERE EXISTS (SELECT 1 FROM drive_beta_members WHERE account_id = ?1)
         OR (SELECT count(*) FROM drive_beta_members) < ?2
       ON CONFLICT (account_id) DO UPDATE SET account_id = excluded.account_id
       RETURNING account_id
-    `).bind(this.accountId, cap).first<string>('account_id');
+    `).bind(this.accountId, cap));
   }
 
   async enrolled() {
-    return !!await this.db.prepare('SELECT 1 FROM drive_beta_members WHERE account_id = ?')
-      .bind(this.accountId).first();
+    return !!await this.first(this.db.prepare('SELECT 1 FROM drive_beta_members WHERE account_id = ?')
+      .bind(this.accountId));
   }
 
   async storageUsage() {
-    const usage = await this.db.prepare(storageUsage).bind(this.accountId)
-      .first<{ used: number; reserved: number }>();
+    const usage = await this.first<{ used: number; reserved: number }>(
+      this.db.prepare(storageUsage).bind(this.accountId)
+    );
     if (!usage) throw new Error('Missing storage totals');
     return { used: usage.used, reserved: usage.reserved };
   }
 
   async find(id: string): Promise<Result<Entry>> {
-    const row = await this.db.prepare(`SELECT ${columns} FROM drive_entries WHERE account_id = ? AND id = ? AND pending_size IS NULL AND trash_root IS NULL`)
-      .bind(this.accountId, id).first<Row>();
+    const row = await this.first<Row>(this.db.prepare(`SELECT ${columns} FROM drive_entries WHERE account_id = ? AND id = ? AND pending_size IS NULL AND trash_root IS NULL`)
+      .bind(this.accountId, id));
     return row ? ok(entry(row)) : problem('missing');
   }
 
@@ -94,6 +117,7 @@ export class Library {
     `).bind(this.accountId, folder, this.accountId);
     const usage = this.db.prepare('SELECT bytes FROM drive_usage WHERE account_id = ?').bind(this.accountId);
     const [listed, walked, measured] = await this.db.batch<Record<string, unknown>>([list, path, usage]);
+    for (const result of [listed, walked, measured]) this.signals.d1(result.meta);
     if (folder && !walked.results.length) return problem('missing');
 
     const rows = listed.results as Row[];
@@ -138,17 +162,18 @@ export class Library {
   }
 
   async transfer(id: string) {
-    return this.db.prepare(`
+    return this.first<TransferRow>(this.db.prepare(`
       SELECT ${columns}, object_key AS objectKey, pending_size AS pendingSize, trash_root AS trashRoot
       FROM drive_entries WHERE account_id = ? AND id = ? AND object_key IS NOT NULL
-    `).bind(this.accountId, id).first<TransferRow>();
+    `).bind(this.accountId, id));
   }
 
   async pending(folder: FolderId) {
-    const { results } = await this.db.prepare(`
+    const { results, meta } = await this.db.prepare(`
       SELECT id, name, pending_size AS size FROM drive_entries
       WHERE account_id = ? AND parent_id IS ? AND pending_size IS NOT NULL
     `).bind(this.accountId, folder).all<Pick<UploadInput, 'id' | 'name' | 'size'>>();
+    this.signals.d1(meta);
     return results;
   }
 
@@ -175,6 +200,8 @@ export class Library {
     `).bind(this.accountId, input.id, storageLimit, input.size);
     return this.writeEntry(async () => {
       const [inserted, rejected] = await this.db.batch<Row | { reason: ReservationFailure }>([reserve, rejection]);
+      this.signals.d1(inserted.meta);
+      this.signals.d1(rejected.meta);
       const row = inserted.results[0];
       if (row && 'id' in row) return ok(entry(row));
       const failure = rejected.results[0];
@@ -184,18 +211,37 @@ export class Library {
   }
 
   async publish(id: string) {
-    const updated = await this.write(this.db.prepare(`
-      UPDATE drive_entries SET size = pending_size, pending_size = NULL, modified_at = ?
-      WHERE account_id = ? AND id = ? AND pending_size IS NOT NULL
-      RETURNING ${columns}
-    `).bind(Date.now(), this.accountId, id));
-    return updated.ok ? updated : this.find(id);
+    try {
+      const [published, activated] = await this.db.batch<Row>([
+        this.db.prepare(`
+          UPDATE drive_entries SET size = pending_size, pending_size = NULL, modified_at = ?
+          WHERE account_id = ? AND id = ? AND pending_size IS NOT NULL RETURNING ${columns}
+        `).bind(Date.now(), this.accountId, id),
+        this.db.prepare(`
+          UPDATE drive_usage SET activated = 1 WHERE account_id = ? AND activated = 0 AND EXISTS (
+            SELECT 1 FROM drive_entries WHERE account_id = ? AND id = ?
+              AND object_key IS NOT NULL AND pending_size IS NULL
+          )
+        `).bind(this.accountId, this.accountId, id)
+      ]);
+      this.signals.d1(published.meta);
+      this.signals.d1(activated.meta);
+      if (activated.meta.changes === 1) this.signals.activation();
+      const row = published.results[0];
+      if (!row) return this.find(id);
+      this.signals.upload('completed', row.size);
+      return ok(entry(row));
+    } catch (error) {
+      return writeProblem(error);
+    }
   }
 
   async discard(id: string) {
-    await this.db.prepare(`
+    const result = await this.db.prepare(`
       DELETE FROM drive_entries WHERE account_id = ? AND id = ? AND pending_size IS NOT NULL
     `).bind(this.accountId, id).run();
+    this.signals.d1(result.meta);
+    return result.meta.changes > 0;
   }
 
   async rename(id: string, raw: string) {
@@ -216,7 +262,7 @@ export class Library {
 
   private write(statement: D1PreparedStatement, noRow = async (): Promise<Result<Entry>> => problem('missing')) {
     return this.writeEntry(async () => {
-      const row = await statement.first<Row>();
+      const row = await this.first<Row>(statement);
       return row ? ok(entry(row)) : noRow();
     });
   }
@@ -225,15 +271,7 @@ export class Library {
     try {
       return await write();
     } catch (error) {
-      // D1 wraps SQLite's trigger and unique-index errors in an Error.
-      const message = error instanceof Error ? error.message : '';
-      if (message.includes('drive_account_closed')) return problem('accountClosed');
-      if (message.includes('drive_invalid_parent')) return problem('missing');
-      if (message.includes('drive_folder_cycle')) return problem('folderCycle');
-      if (message.includes('UNIQUE constraint failed: index') && message.includes('drive_sibling_name')) {
-        return problem('duplicate');
-      }
-      throw error;
+      return writeProblem(error);
     }
   }
 }

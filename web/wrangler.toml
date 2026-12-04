@@ -1,9 +1,11 @@
 name = "riaklo-drive-web"
 main = "worker.ts"
 compatibility_date = "2026-12-04"
+compatibility_flags = ["enable_ctx_exports"]
 workers_dev = false
 preview_urls = false
 routes = []
+tail_consumers = [{ service = "riaklo-drive-telemetry" }]
 
 [assets]
 directory = ".svelte-kit/cloudflare"
@@ -11,6 +13,8 @@ binding = "ASSETS"
 
 [observability]
 enabled = true
+head_sampling_rate = 1
+redact_query_string = true
 
 [observability.logs]
 enabled = true
@@ -18,6 +22,16 @@ invocation_logs = false
 
 [observability.traces]
 enabled = true
+
+[observability.issues]
+enabled = true
+
+[[analytics_engine_datasets]]
+binding = "DRIVE_SIGNALS"
+dataset = "drive_beta_signals"
+
+[triggers]
+crons = ["7 * * * *"]
 
 [vars]
 APP_NAME = "Riaklo Drive"
@@ -71,11 +85,16 @@ migrations_dir = "migrations"
 
 [env.transfers]
 # Signed HTTPS requests to the fixture Worker use public routing on the same zone.
-compatibility_flags = ["global_fetch_strictly_public"]
+compatibility_flags = ["global_fetch_strictly_public", "enable_ctx_exports"]
 name = "ts-riaklo-drivetransfers-web"
 workers_dev = true
 preview_urls = false
 routes = []
+tail_consumers = [{ service = "ts-riaklo-drivetransfers-tail" }]
+
+[[env.transfers.analytics_engine_datasets]]
+binding = "DRIVE_SIGNALS"
+dataset = "ts-riaklo-drivetransfers-signals"
 
 [env.transfers.assets]
 directory = ".svelte-kit/cloudflare"
@@ -112,11 +131,16 @@ service = "ts-riaklo-drivetransfers-api"
 
 [env.lifecycle]
 # Signed HTTPS requests to the fixture Worker use public routing on the same zone.
-compatibility_flags = ["global_fetch_strictly_public"]
+compatibility_flags = ["global_fetch_strictly_public", "enable_ctx_exports"]
 name = "ts-riaklo-drivetrashexport-web"
 workers_dev = true
 preview_urls = false
 routes = []
+tail_consumers = [{ service = "ts-riaklo-drivetrashexport-tail" }]
+
+[[env.lifecycle.analytics_engine_datasets]]
+binding = "DRIVE_SIGNALS"
+dataset = "ts-riaklo-drivetrashexport-signals"
 
 [env.lifecycle.assets]
 directory = ".svelte-kit/cloudflare"
@@ -154,3 +178,6 @@ service = "ts-riaklo-drivetrashexport-api"
 
 [env.lifecycle.triggers]
 crons = ["* * * * *"]
+
+[env.transfers.triggers]
+crons = ["7 * * * *"]
