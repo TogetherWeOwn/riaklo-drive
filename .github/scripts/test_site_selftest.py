@@ -1,6 +1,6 @@
 """Live proof for the test-site sweep: create one throwaway workers.dev test
 site, check it answers, let the sweep delete it, check it is gone. No AI."""
-import json, os, sys, time, urllib.request, uuid
+import json, os, sys, time, urllib.error, urllib.request, uuid
 sys.path.insert(0, os.path.dirname(__file__))
 import test_site_sweep as S
 
@@ -36,11 +36,13 @@ try:
     assert c == 404, f"worker still there after sweep: {c}"
     for i in range(20):
         try:
-            with urllib.request.urlopen(url, timeout=10) as r:
-                if r.read() != b"test-site ok":
-                    break
-        except Exception:
-            break
+            with urllib.request.urlopen(url, timeout=10):
+                pass
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                break
+        except (urllib.error.URLError, TimeoutError):
+            pass
         time.sleep(3)
     else:
         raise SystemExit(f"{url} still answers after delete")

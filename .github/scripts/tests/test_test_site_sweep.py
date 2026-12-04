@@ -5,10 +5,10 @@ NOW = dt.datetime(2026, 12, 4, 15, 0, tzinfo=dt.timezone.utc)
 def iso(h): return (NOW - dt.timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
 
 class FakeCF:
-    def __init__(self, scripts=(), d1=(), r2=(), domains=(), r2_full=(), kv=(), kv_seen=None):
+    def __init__(self, scripts=(), d1=(), r2=(), domains=(), r2_full=(), kv=(), kv_seen=None, queues=(), hyperdrive=()):
         self.kv_marks = dict(kv_seen or {})
         self.data = {"workers/scripts": list(scripts), "d1/database": list(d1), "r2/buckets": list(r2),
-                     "queues": [], "storage/kv/namespaces": list(kv), "hyperdrive/configs": [], "workers/domains": list(domains)}
+                     "queues": list(queues), "storage/kv/namespaces": list(kv), "hyperdrive/configs": list(hyperdrive), "workers/domains": list(domains)}
         self.deleted, self.r2_full, self.a, self.t = [], set(r2_full), "acct", "tok"
         self.http = lambda *a, **k: (200, {})
     def get_all(self, path, key=None): return self.data[path]
@@ -30,10 +30,12 @@ class T(unittest.TestCase):
     def test_merged_pr_site_deleted_with_all_resources(self):
         cf = FakeCF(scripts=[{"id": "ts-sonari-pr42-api", "created_on": iso(1), "modified_on": iso(1)}],
                     d1=[{"name": "ts-sonari-pr42-db", "uuid": "u1", "created_at": iso(1)}],
-                    r2=[{"name": "ts-sonari-pr42-files", "creation_date": iso(1)}])
+                    r2=[{"name": "ts-sonari-pr42-files", "creation_date": iso(1)}],
+                    queues=[{"queue_name": "ts-sonari-pr42-jobs", "queue_id": "q1", "created_on": iso(1)}],
+                    hyperdrive=[{"name": "ts-sonari-pr42-hd", "id": "h1", "created_at": iso(1)}])
         rc, out = run(cf, "--apply", prs={42: "merged"})
         self.assertEqual(rc, 0)
-        self.assertEqual(cf.deleted, ["workers/scripts/ts-sonari-pr42-api?force=true", "d1/database/u1", "r2/buckets/ts-sonari-pr42-files"])
+        self.assertEqual(cf.deleted, ["workers/scripts/ts-sonari-pr42-api?force=true", "queues/q1", "hyperdrive/configs/h1", "d1/database/u1", "r2/buckets/ts-sonari-pr42-files"])
     def test_open_recent_pr_kept(self):
         cf = FakeCF(scripts=[{"id": "ts-sonari-pr7-api", "created_on": iso(2), "modified_on": iso(1)}])
         rc, out = run(cf, "--apply")
@@ -55,17 +57,40 @@ class T(unittest.TestCase):
         cf = FakeCF(scripts=[{"id": "ts-sonari-pr3-api", "created_on": iso(1), "modified_on": iso(1)}],
                     domains=[{"id": "d1", "service": "ts-sonari-pr3-api", "hostname": "x.pyr8zdl.com"}])
         rc, out = run(cf, "--apply")
-        self.assertEqual(rc, 2); self.assertIn("workers/domains/d1", cf.deleted)
+        self.assertEqual(rc, 2)
+        self.assertEqual(cf.deleted, ["workers/domains/d1", "workers/scripts/ts-sonari-pr3-api?force=true"])
+
+    def test_domain_listing_failure_stops_cleanup(self):
+        cf = FakeCF(scripts=[{"id": "ts-sonari-pr3-api", "created_on": iso(90)}])
+        del cf.data["workers/domains"]
+        with self.assertRaises(RuntimeError):
+            original = cf.get_all
+            def unavailable(path, key=None):
+                if path == "workers/domains":
+                    raise RuntimeError("domain inventory unavailable")
+                return original(path, key)
+            cf.get_all = unavailable
+            run(cf, "--apply")
+        self.assertEqual(cf.deleted, [])
+
+    def test_domain_dry_run_reports_without_mutating(self):
+        cf = FakeCF(domains=[{"id": "d1", "service": "ts-sonari-pr3-api", "hostname": "test.example.com"}])
+        rc, output = run(cf)
+        self.assertEqual(rc, 2)
+        self.assertIn("would detach", output)
+        self.assertEqual(cf.deleted, [])
     def test_full_bucket_is_pending_not_failure(self):
         cf = FakeCF(r2=[{"name": "ts-sonari-pr5-files", "creation_date": iso(1)}], r2_full={"ts-sonari-pr5-files"})
         rc, out = run(cf, "--apply", prs={5: "merged"})
         self.assertEqual(rc, 0); self.assertIn("pending r2", out)
     def test_key_prefix_keeps_other_repositories_sites(self):
-        cf = FakeCF(scripts=[{"id": "ts-sonari-drivebeta-web", "created_on": iso(80), "modified_on": iso(80)},
-                             {"id": "ts-sonari-pr3-api", "created_on": iso(80), "modified_on": iso(80)}])
-        rc, _ = run(cf, "--apply", "--key-prefix", "drive", prs={3: "closed"})
+        cf = FakeCF(scripts=[{"id": "ts-riaklo-drivebeta-web", "created_on": iso(80), "modified_on": iso(80)},
+                             {"id": "ts-riaklo-pr3-api", "created_on": iso(80), "modified_on": iso(80)}])
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = S.main(["--project", "riaklo", "--apply", "--key-prefix", "drive"],
+                        cf=cf, now=NOW, pr_lookup=lambda n: "closed")
         self.assertEqual(rc, 0)
-        self.assertEqual(cf.deleted, ["workers/scripts/ts-sonari-drivebeta-web?force=true"])
+        self.assertEqual(cf.deleted, ["workers/scripts/ts-riaklo-drivebeta-web?force=true"])
 
     def test_only_limits_scope(self):
         cf = FakeCF(scripts=[{"id": "ts-sonari-pr1-api", "created_on": iso(1), "modified_on": iso(1)},

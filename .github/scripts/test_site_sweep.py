@@ -181,12 +181,8 @@ def remove(cf, item):
     raise ValueError(k)
 
 def custom_domain_breaches(cf, prefix):
-    try:
-        doms = cf.get_all("workers/domains")
-    except RuntimeError as e:
-        print(f"::warning::custom-domain check could not run: {e}")
-        return []
-    return [d for d in doms if str(d.get("service", "")).startswith(prefix)]
+    return [d for d in cf.get_all("workers/domains") if str(d.get("service", "")).startswith(prefix)]
+
 
 def main(argv=None, cf=None, now=None, pr_lookup=None):
     ap = argparse.ArgumentParser()
@@ -209,18 +205,24 @@ def main(argv=None, cf=None, now=None, pr_lookup=None):
         repo, gh = os.environ.get("GITHUB_REPOSITORY", ""), os.environ.get("GITHUB_TOKEN", "")
         pr_lookup = (lambda n: pr_state(repo, n, gh)) if repo and gh else (lambda n: None)
     rc = 0
+    breaches = set()
     for d in custom_domain_breaches(cf, owned_prefix):
-        if a.only and site_key(str(d.get("service")), prefix) != site_key(a.only, prefix):
+        service = str(d.get("service", ""))
+        key = site_key(service, prefix)
+        if a.only and key != site_key(a.only, prefix):
             continue
-        print(f"BREACH workers.dev-only: {d.get('service')} has custom domain {d.get('hostname')}; detaching")
+        action = "detaching" if a.apply else "would detach"
+        print(f"BREACH workers.dev-only: {service} has custom domain {d.get('hostname')}; {action}")
         if a.apply:
             cf.delete(f"workers/domains/{d['id']}")
+        breaches.add(key)
         rc = 2
     items = inventory(cf, owned_prefix, now)
     groups = {}
     for i in items:
         groups.setdefault(site_key(i["name"], prefix), []).append(i)
     doomed = decide(groups, now, a.idle_hours, a.max_hours, pr_lookup, a.only)
+    doomed.update({key: "custom domain breach" for key in breaches & groups.keys()})
     for key in sorted(groups):
         print(f"{key}: {len(groups[key])} resources, " + (f"DELETE ({doomed[key]})" if key in doomed else "keep"))
     deleted = failed = 0
