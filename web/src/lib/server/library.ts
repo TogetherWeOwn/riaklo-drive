@@ -158,11 +158,15 @@ export class Library {
 
   async reserve(input: UploadInput, objectKey: string) {
     const now = Date.now();
+    // Keep the reservation count proportional to pending uploads as the library grows.
     return this.write(this.db.prepare(`
       INSERT INTO drive_entries (account_id, id, parent_id, name, kind, size, added_at, modified_at, object_key, pending_size)
       SELECT ?, ?, ?, ?, 'file', 0, ?, ?, ?, ?
       WHERE NOT EXISTS (SELECT 1 FROM drive_entries WHERE account_id = ? AND id = ?)
-        AND (SELECT count(*) FROM drive_entries WHERE account_id = ? AND pending_size IS NOT NULL) < 16
+        AND (
+          SELECT count(*) FROM drive_entries INDEXED BY drive_pending_uploads
+          WHERE account_id = ? AND pending_size IS NOT NULL
+        ) < 16
       RETURNING ${columns}
     `).bind(this.accountId, input.id, input.parent, input.name, now, now, objectKey, input.size,
       this.accountId, input.id, this.accountId), async () => {
