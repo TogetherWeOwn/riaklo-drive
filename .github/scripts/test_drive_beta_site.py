@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import time
 import tomllib
 from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 import uuid
 
 from test_site_sweep import CF, http
@@ -57,9 +57,10 @@ def cloudflare(method, path, body=None, *, status=None):
 
 
 def wait_for_revision(url, revision):
+    request = Request(f"{url}/health", headers={"User-Agent": "DrivePreviewSmoke/1.0"})
     for _ in range(20):
         try:
-            with urlopen(f"{url}/health", timeout=5) as response:
+            with urlopen(request, timeout=5) as response:
                 if json.load(response)["revision"] == revision:
                     return
         except (URLError, TimeoutError):
@@ -71,8 +72,8 @@ def wait_for_revision(url, revision):
 def prove(temp, resources):
     lane, beacon = os.environ["TEST_SITE_KEY"], os.environ["CF_WEB_ANALYTICS_TOKEN"]
     subdomain, revision = os.environ["WORKERS_DEV_SUBDOMAIN"], os.environ["TEST_HEAD_SHA"]
-    if not re.fullmatch(r"drive[a-z0-9]{1,39}", lane):
-        raise ValueError("The test site key must be a Drive row slug")
+    if not re.fullmatch(r"drivebetalimit[a-z0-9]{1,28}", lane):
+        raise ValueError("The test site key must start with drivebetalimit")
     if not re.fullmatch(r"[a-z0-9-]+", subdomain) or not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise ValueError("The test site needs a workers.dev subdomain and a full commit SHA")
     if not re.fullmatch(r"[a-fA-F0-9]{32}", beacon):
@@ -81,6 +82,8 @@ def prove(temp, resources):
     hostname = f"{prefix}-web.{subdomain}.workers.dev"
     url = f"https://{hostname}"
 
+    for role in ("web", "api", "s3"):
+        cloudflare("GET", f"workers/scripts/{prefix}-{role}/settings", status=404)
     database = cloudflare("POST", "d1/database", {"name": f"{prefix}-db"})
     resources.append((f"d1/database/{database['uuid']}", f"d1/database/{database['uuid']}"))
 

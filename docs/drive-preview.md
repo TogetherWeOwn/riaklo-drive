@@ -67,7 +67,7 @@ A redeemed preview invitation consumes one seat for the account across sessions.
 
 CI runs the beta smoke in local workerd. Run `node tests/transfers_local.mjs --beta` from `web/` after building the local transfer bundles. The test seeds synthetic retained bytes near 5 GB so it can prove quota saturation without sending gigabytes of fixture data.
 
-For workers.dev acceptance, build both Workers from the exact PR head. Pick a fresh `TEST_SITE_KEY` beginning with `drive` and register Web Analytics for `ts-riaklo-<TEST_SITE_KEY>-web.<WORKERS_DEV_SUBDOMAIN>.workers.dev`. Run `python3 .github/scripts/test_drive_beta_site.py` from the repository root with the staging Cloudflare credentials, those two variables, the commit SHA in `TEST_HEAD_SHA`, and the registration's beacon token in `CF_WEB_ANALYTICS_TOKEN`. The harness exercises the site and deletes its Workers and D1 database. Delete the Web Analytics registration after the test.
+For workers.dev acceptance, build both Workers from the exact PR head. Pick a fresh `TEST_SITE_KEY` beginning with `drivebetalimit` and register Web Analytics for `ts-riaklo-<TEST_SITE_KEY>-web.<WORKERS_DEV_SUBDOMAIN>.workers.dev`. Run `python3 .github/scripts/test_drive_beta_site.py` from the repository root with the staging Cloudflare credentials, those two variables, the commit SHA in `TEST_HEAD_SHA`, and the registration's beacon token in `CF_WEB_ANALYTICS_TOKEN`. The harness exercises the site and deletes its Workers and D1 database. Delete the Web Analytics registration after the test.
 
 ## Trash, export and closed workspaces
 
