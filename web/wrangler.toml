@@ -1,0 +1,42 @@
+name = "riaklo-drive-web"
+main = "worker.ts"
+compatibility_date = "2026-12-04"
+workers_dev = false
+preview_urls = false
+routes = []
+
+[assets]
+directory = ".svelte-kit/cloudflare"
+binding = "ASSETS"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+[observability.traces]
+enabled = true
+
+[vars]
+APP_NAME = "Riaklo Drive"
+GIT_SHA = "dev"
+
+[env.test]
+name = "ts-riaklo-drivemvp-web"
+workers_dev = true
+preview_urls = false
+routes = []
+
+[env.test.vars]
+APP_NAME = "Riaklo Drive"
+GIT_SHA = "dev"
+
+[[env.test.durable_objects.bindings]]
+name = "PREVIEW_WORKSPACES"
+class_name = "PreviewWorkspace"
+
+[[env.test.migrations]]
+tag = "v1"
+new_sqlite_classes = ["PreviewWorkspace"]
