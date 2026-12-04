@@ -4,6 +4,8 @@ import { routeLabel, Signals } from './src/lib/server/signals';
 import { purgeExpired } from './src/lib/server/lifecycle';
 import { Storage } from './src/lib/server/storage';
 import type { WorkerEnv } from './src/lib/server/core';
+import { reportProblemHref } from './src/lib/support';
+import errorPage from './src/error.html';
 // The Cloudflare adapter generates this module during the SvelteKit build.
 // @ts-expect-error Generated JavaScript module has no declaration file.
 import app from './.svelte-kit/cloudflare-tmp/sveltekit.js';
@@ -19,9 +21,12 @@ export class RequestLog extends WorkerEntrypoint {
 }
 
 function requestFailure(title: string, status: number) {
-  return new Response(`<!doctype html><html lang="en"><head><title>${title}</title></head><body><h1>${title}</h1><p>Request ID <code data-request-id></code></p></body></html>`, {
-    status, headers: { 'content-type': 'text/html; charset=utf-8' }
+  const response = new Response(errorPage, {
+    status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' }
   });
+  return new HTMLRewriter().on('[data-error-title]', {
+    element(element) { element.setInnerContent(title); }
+  }).transform(response);
 }
 
 async function notifyAbuse(env: WorkerEnv, now: number) {
@@ -95,6 +100,15 @@ export default {
     if (publicShare || pathname.startsWith('/sharing/') || pathname === '/api/operator/abuse') {
       response.headers.set('cache-control', 'private, no-store');
     }
+    const contentType = response.headers.get('content-type');
+    if (response.status >= 400 && (!contentType || contentType.startsWith('text/plain')) &&
+        request.headers.get('accept')?.includes('text/html')) {
+      const errorHeaders = new Headers(response.headers);
+      errorHeaders.set('content-type', 'text/html; charset=utf-8');
+      errorHeaders.set('cache-control', 'private, no-store');
+      errorHeaders.delete('content-length');
+      response = new Response(errorPage, { status: response.status, headers: errorHeaders });
+    }
     const route = routeLabel(request);
     const status = response.status;
     const duration = Date.now() - start;
@@ -111,9 +125,13 @@ export default {
     response.headers.set('x-content-type-options', 'nosniff');
     if (!response.headers.get('content-type')?.startsWith('text/html')) return response;
 
-    const rewrite = new HTMLRewriter().on('[data-request-id]', {
-      element(element) { element.setInnerContent(requestId); }
-    });
+    const rewrite = new HTMLRewriter()
+      .on('[data-request-id]', {
+        element(element) { element.setInnerContent(requestId); }
+      })
+      .on('[data-report-problem]', {
+        element(element) { element.setAttribute('href', reportProblemHref(requestId)); }
+      });
     const token = env.CF_WEB_ANALYTICS_TOKEN;
     if (token && /^[a-f\d]{32}$/i.test(token)) {
       rewrite.on('body', {

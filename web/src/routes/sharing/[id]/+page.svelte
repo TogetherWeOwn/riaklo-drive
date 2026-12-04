@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RequestReference from '$lib/RequestReference.svelte';
   import type { PageProps } from './$types';
   let { data, form }: PageProps = $props();
 </script>
@@ -8,7 +9,7 @@
 <main class="share-page">
   <a href="/">My files</a>
   <h1>Share {data.name}</h1>
-  {#if form?.message}<p role="alert">{form.message} Request ID <code>{form.requestId}</code></p>{/if}
+  {#if form?.message}<p role="alert">{form.message} <RequestReference requestId={form.requestId} /></p>{/if}
   {#if data.expiresAt}
     <p>Expires <time datetime={new Date(data.expiresAt).toISOString()}>{new Date(data.expiresAt).toUTCString()}</time>.</p>
     {#if form?.link}

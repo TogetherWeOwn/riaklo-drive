@@ -38,6 +38,8 @@ export interface WorkerEnv {
   DRIVE_ABUSE_NOTIFY_KEY?: string;
   DRIVE_UPLOADS?: DurableObjectNamespace<TransferUpload>;
   PREVIEW_WORKSPACES?: DurableObjectNamespace<PreviewWorkspace>;
+  SUPPORT_DB?: D1Database;
+  SUPPORT_RATE_LIMIT?: RateLimit;
 }
 
 export function sessionCookie(url: URL) {

@@ -19,5 +19,8 @@
     "typescript": "5.9.3",
     "vite": "7.3.8",
     "wrangler": "4.171.0"
+  },
+  "dependencies": {
+    "suite-web-shell": "github:TogetherWeOwn/riaklo#91d46a9ea5d9af613ac1b05c5f168a2b53fbba6a"
   }
 }

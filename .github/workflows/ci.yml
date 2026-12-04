@@ -72,10 +72,37 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci --no-audit --no-fund
+      - name: Install locked web dependencies
+        env:
+          CORE_S3_READ_TOKEN: ${{ secrets.CORE_S3_READ_TOKEN }}
+        run: |
+          test -n "$CORE_S3_READ_TOKEN"
+          core_shell_sha="$(node -p "require('./package.json').dependencies['suite-web-shell'].split('#')[1]")"
+          [[ "$core_shell_sha" =~ ^[0-9a-f]{40}$ ]]
+          core_shell_git="$(mktemp -d)"
+          trap 'rm -rf -- "$core_shell_git"' EXIT
+          git init --quiet --bare --initial-branch=main "$core_shell_git"
+          authorization="$(printf 'x-access-token:%s' "$CORE_S3_READ_TOKEN" | base64 -w0)"
+          printf '::add-mask::%s\n' "$authorization"
+          unset CORE_S3_READ_TOKEN
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=http.https://github.com/TogetherWeOwn/riaklo.git.extraHeader \
+            GIT_CONFIG_VALUE_0="Authorization: Basic $authorization" \
+            git --git-dir="$core_shell_git" fetch --quiet --depth=1 https://github.com/TogetherWeOwn/riaklo.git "$core_shell_sha:refs/heads/main"
+          unset authorization
+          GIT_CONFIG_COUNT=2 \
+            GIT_CONFIG_KEY_0="url.file://$core_shell_git.insteadOf" \
+            GIT_CONFIG_VALUE_0=ssh://git@github.com/TogetherWeOwn/riaklo.git \
+            GIT_CONFIG_KEY_1="url.file://$core_shell_git.insteadOf" \
+            GIT_CONFIG_VALUE_1=https://github.com/TogetherWeOwn/riaklo.git \
+            npm ci --no-audit --no-fund
       - run: npm run check
       - run: npm test
       - run: npm run build
+      - name: Support smoke on a local Worker
+        run: |
+          npx --no-install wrangler deploy --env support --dry-run --outdir .svelte-kit/support-worker
+          node tests/support_local.mjs
       - run: npx --no-install wrangler deploy --env test --dry-run
       - run: npx --no-install wrangler deploy --env library --dry-run
       - run: npx --no-install wrangler deploy --env transfers --dry-run --outdir .svelte-kit/transfer-worker
