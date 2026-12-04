@@ -5,7 +5,7 @@ export type Entry = {
   parent: FolderId;
   name: string;
   modifiedAt: number;
-} & ({ kind: 'folder' } | { kind: 'file'; size: number });
+} & ({ kind: 'folder' } | { kind: 'file'; size: number; stored?: true });
 
 export type Listing = {
   entries: Entry[];
@@ -21,7 +21,7 @@ export type PreviewListing = Listing & {
 };
 
 export type UploadInput = { id: string; parent: FolderId; name: string; size: number };
-export type Upload = { id: string; partBytes: number };
+export type Upload = { id: string; partBytes: number; acceptedPartDigests?: string[] };
 export type Download = { url: string; expiresAt: number };
 // Only the core session adapter supplies this opaque account identifier.
 export type Member = { accountId: string; name: string };
@@ -36,9 +36,11 @@ export const problems = {
   folderCycle: [409, 'Choose a destination outside the folder you are moving.'],
   notEmpty: [409, 'Empty this folder before deleting it.'],
   incomplete: [409, 'The upload is incomplete. Retry the upload.'],
+  partMismatch: [409, 'Choose the original file to resume this upload.'],
   tooLarge: [413, 'The file exceeds the upload limit.'],
   quota: [409, 'There is insufficient space in your storage quota.'],
   workspaceFull: [409, 'This preview has reached its item limit.'],
+  pendingUploadsFull: [409, 'Finish or discard a pending upload before starting another.'],
   expired: [410, 'This download link expired. Open a new link from your files.'],
   unavailable: [503, 'Drive is unavailable. Try again later.']
 } as const;

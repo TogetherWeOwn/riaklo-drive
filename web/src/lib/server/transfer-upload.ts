@@ -1,0 +1,161 @@
+import { DurableObject } from 'cloudflare:workers';
+import { ok, problem, type UploadInput } from '../drive';
+import { partDigest } from '../part-digest';
+import { MAX_TRANSFER_BYTES, PART_BYTES } from '../transfer-limits';
+import { nameOf } from './entry-input';
+import { Library } from './library';
+import { Storage } from './storage';
+
+const UPLOAD_LIFETIME = 24 * 60 * 60 * 1000;
+
+type Binding = { DRIVE_LIBRARY: D1Database; DRIVE_STORAGE: Fetcher };
+type Owner = { accountId: string; id: string };
+type UploadState = {
+  owner: Owner;
+  uploadId?: string;
+  parts: { digest: string; etag?: string }[];
+  // Persist deletion intent before the first destructive S3 call.
+  discarding?: boolean;
+};
+
+export class TransferUpload extends DurableObject<Binding> {
+  private queue = Promise.resolve();
+
+  // An S3 request yields to other RPCs. Keep state transitions for this account
+  // and file in order across interleaved calls and alarm delivery.
+  private run<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(operation);
+    this.queue = result.then(() => {}, () => {});
+    return result;
+  }
+
+  private library(owner: Owner) {
+    return new Library(this.env.DRIVE_LIBRARY, owner.accountId);
+  }
+
+  private storage() {
+    return new Storage(this.env.DRIVE_STORAGE);
+  }
+
+  private save(state: UploadState) {
+    return this.ctx.storage.put('upload', state);
+  }
+
+  begin(accountId: string, input: UploadInput) {
+    return this.run(async () => {
+      const name = nameOf(input.name);
+      if (!name || input.size < 0) return problem('invalid');
+      if (input.size > MAX_TRANSFER_BYTES) return problem('tooLarge');
+      const owner = { accountId, id: input.id };
+      const library = this.library(owner);
+      let row = await library.transfer(input.id);
+      if (row && row.pendingSize === null) return problem('duplicate');
+      if (await this.ctx.storage.get('discarded')) return problem('expired');
+      const state = await this.ctx.storage.get<UploadState>('upload') ?? { owner, parts: [] };
+      if (state.discarding) return problem('expired');
+      if (row) {
+        if (row.name !== name || row.parent !== input.parent || row.pendingSize !== input.size) {
+          return problem('duplicate');
+        }
+        await this.ctx.storage.setAlarm(Date.now() + UPLOAD_LIFETIME);
+      } else {
+        await this.ctx.storage.setAlarm(Date.now() + UPLOAD_LIFETIME);
+        await this.save(state);
+        const reserved = await library.reserve({ ...input, name }, crypto.randomUUID());
+        if (!reserved.ok) return reserved;
+        row = await library.transfer(input.id);
+        if (!row) throw new Error('Missing upload reservation');
+      }
+      if (!state.uploadId && input.size > 0) {
+        state.uploadId = await this.storage().request<string>(row.objectKey, 'POST');
+        await this.save(state);
+      }
+      return ok({
+        id: input.id,
+        partBytes: PART_BYTES,
+        acceptedPartDigests: state.parts.flatMap(({ digest, etag }) => etag ? [digest] : [])
+      });
+    });
+  }
+
+  put(owner: Owner, number: number, bytes: ArrayBuffer) {
+    return this.run(async () => {
+      const row = await this.library(owner).transfer(owner.id);
+      if (!row || row.pendingSize === null) return problem('missing');
+      const state = await this.ctx.storage.get<UploadState>('upload');
+      if (!state?.uploadId || state.discarding) return problem('incomplete');
+      const size = Math.min(row.pendingSize - (number - 1) * PART_BYTES, PART_BYTES);
+      if (size <= 0 || bytes.byteLength !== size) return problem('invalid');
+      if (number > state.parts.length + 1 || (number > 1 && !state.parts[number - 2]?.etag)) {
+        return problem('incomplete');
+      }
+      const digest = await partDigest(bytes);
+      const prior = state.parts[number - 1];
+      if (prior?.digest !== undefined && prior.digest !== digest) return problem('partMismatch');
+      if (prior?.etag) return ok(null);
+      const part = { digest, etag: undefined as string | undefined };
+      state.parts[number - 1] = part;
+      // Bind retries to these bytes even if S3 accepts the part and its reply is lost.
+      await this.save(state);
+      part.etag = await this.storage().request<string>(row.objectKey, 'PUT', {
+        uploadId: state.uploadId, part: number, body: bytes
+      });
+      await this.save(state);
+      return ok(null);
+    });
+  }
+
+  complete(owner: Owner) {
+    return this.run(async () => {
+      const library = this.library(owner);
+      const row = await library.transfer(owner.id);
+      if (!row) return problem('missing');
+      if (row.pendingSize === null) return library.find(owner.id);
+      const state = await this.ctx.storage.get<UploadState>('upload');
+      if (!state || state.discarding) return problem('incomplete');
+      const size = row.pendingSize;
+      if (size === 0) {
+        await this.storage().request<null>(row.objectKey, 'PUT');
+      } else {
+        const parts = state.parts.flatMap(({ etag }, index) => etag ? [{ etag, number: index + 1 }] : []);
+        if (!state.uploadId || parts.length !== Math.ceil(size / PART_BYTES)) return problem('incomplete');
+        await this.storage().request<null>(row.objectKey, 'POST', {
+          uploadId: state.uploadId, body: JSON.stringify({ size, parts })
+        });
+      }
+      const result = await library.publish(owner.id);
+      if (result.ok) await this.ctx.storage.delete('upload');
+      return result;
+    });
+  }
+
+  abort(owner: Owner) {
+    return this.run(() => this.discard(owner));
+  }
+
+  private async discard(owner: Owner) {
+    const library = this.library(owner);
+    const row = await library.transfer(owner.id);
+    if (!row || row.pendingSize === null) {
+      return await this.ctx.storage.get('discarded') ? ok(null) : problem('missing');
+    }
+    const state = await this.ctx.storage.get<UploadState>('upload') ?? { owner, parts: [] };
+    state.discarding = true;
+    await this.save(state);
+    if (state.uploadId) await this.storage().request<null>(row.objectKey, 'DELETE', { uploadId: state.uploadId });
+    // Completion may have succeeded at S3 before publication failed at D1.
+    await this.storage().request<null>(row.objectKey, 'DELETE');
+    await this.ctx.storage.put('discarded', true);
+    await library.discard(owner.id);
+    await this.ctx.storage.delete('upload');
+    return ok(null);
+  }
+
+  override async alarm() {
+    await this.run(async () => {
+      const state = await this.ctx.storage.get<UploadState>('upload');
+      if (state) await this.discard(state.owner);
+      await this.ctx.storage.deleteAll();
+    });
+  }
+}

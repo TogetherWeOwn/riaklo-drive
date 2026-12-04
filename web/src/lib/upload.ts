@@ -1,4 +1,5 @@
-import type { Entry, FolderId, Problem, Upload } from './drive';
+import { problems, type Entry, type FolderId, type Problem, type Upload } from './drive.ts';
+import { partDigest } from './part-digest.ts';
 
 export type UploadAttempt = {
   file: File;
@@ -45,7 +46,21 @@ function command<T>(body: object, fetcher: typeof fetch) {
 
 export async function uploadFile(attempt: UploadAttempt, onProgress: (sent: number) => void, fetcher = fetch) {
   const { file, id, parent } = attempt;
-  attempt.ticket ??= await command<Upload>({ operation: 'start', id, parent, name: file.name, size: file.size }, fetcher);
+  if (!attempt.ticket) {
+    const ticket = await command<Upload>({ operation: 'start', id, parent, name: file.name, size: file.size }, fetcher);
+    let verified = 0;
+    for (const digest of ticket.acceptedPartDigests ?? []) {
+      const end = Math.min(file.size, verified + ticket.partBytes);
+      if (await partDigest(await file.slice(verified, end).arrayBuffer()) !== digest) {
+        const [status, message] = problems.partMismatch;
+        throw new UploadError(message, null, status, 'partMismatch');
+      }
+      verified = end;
+    }
+    attempt.ticket = ticket;
+    attempt.sent = verified;
+    onProgress(verified);
+  }
   const { id: uploadId, partBytes } = attempt.ticket;
   while (attempt.sent < file.size) {
     const part = Math.floor(attempt.sent / partBytes) + 1;

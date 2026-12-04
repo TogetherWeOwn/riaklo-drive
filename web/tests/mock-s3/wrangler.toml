@@ -1,0 +1,21 @@
+name = "ts-riaklo-drivetransfers-s3"
+main = "worker.mjs"
+compatibility_date = "2026-12-04"
+workers_dev = true
+preview_urls = false
+routes = []
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+[[durable_objects.bindings]]
+name = "FIXTURES"
+class_name = "Fixture"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Fixture"]

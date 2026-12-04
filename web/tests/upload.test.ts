@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { uploadFile, UploadError, type UploadAttempt } from '../src/lib/upload.ts';
 
@@ -26,4 +27,28 @@ test('retry resumes at the first unacknowledged part', async () => {
   assert.equal(attempt.sent, 2);
   assert.equal((await uploadFile(attempt, () => {}, fetcher)).name, 'fixture.txt');
   assert.deepEqual(requests, ['start', '/api/upload/key/1', '/api/upload/key/2', '/api/upload/key/2', '/api/upload/key/3', 'complete']);
+});
+
+test('a resumed file verifies accepted chunks locally and sends only missing parts', async () => {
+  const acceptedPartDigests = [createHash('sha256').update('ab').digest('base64')];
+  const requests: string[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    if (init?.method === 'POST') {
+      const { operation } = JSON.parse(String(init.body));
+      requests.push(operation);
+      return Response.json(operation === 'start'
+        ? { id: 'key', partBytes: 2, acceptedPartDigests }
+        : { name: 'fixture.txt' });
+    }
+    requests.push(String(input));
+    return Response.json(null);
+  };
+  const attempt = { id: 'key', parent: null, sent: 0 };
+  await assert.rejects(uploadFile({ ...attempt, file: new File(['axcde'], 'fixture.txt') }, () => {}, fetcher),
+    (error) => error instanceof UploadError && error.problem === 'partMismatch');
+  assert.deepEqual(requests.splice(0), ['start']);
+  const progress: number[] = [];
+  await uploadFile({ ...attempt, file: new File(['abcde'], 'fixture.txt') }, (sent) => progress.push(sent), fetcher);
+  assert.deepEqual(requests, ['start', '/api/upload/key/2', '/api/upload/key/3', 'complete']);
+  assert.deepEqual(progress, [2, 4, 5]);
 });

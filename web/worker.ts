@@ -2,6 +2,7 @@ import type { WorkerEnv } from './src/lib/server/core';
 // The Cloudflare adapter generates this module during the SvelteKit build.
 // @ts-expect-error Generated JavaScript module has no declaration file.
 import app from './.svelte-kit/cloudflare-tmp/sveltekit.js';
+export { TransferUpload } from './src/lib/server/transfer-upload';
 export { PreviewWorkspace } from './src/lib/server/preview-workspace';
 
 export default {
