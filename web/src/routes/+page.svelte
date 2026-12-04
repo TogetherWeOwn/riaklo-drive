@@ -225,15 +225,32 @@
   {/if}
 {/snippet}
 
+{#snippet plan(active: 'drive' | 'bundle' | null)}
+  <section class="storage" aria-labelledby="plan-heading">
+    <h2 id="plan-heading">Plan</h2>
+    <p>{active === 'bundle' ? 'Suite bundle' : active === 'drive' ? 'Drive plan' : 'No active Drive plan'}</p>
+    {#if !active}
+      <form method="POST" action="?/upgrade">
+        <button type="submit" class="secondary">Upgrade</button>
+      </form>
+    {/if}
+  </section>
+{/snippet}
+
 {#if data.workspace && listing}
   <div class="workspace">
     <aside class="sidebar">
       <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>{data.appName}</a>
       <nav aria-label="Workspace">
         <a class="sidebar-link" href="/" aria-current={folder ? undefined : 'page'}><span class="folder-icon" aria-hidden="true"></span>My files</a>
-        {#if library?.lifecycle}<a class="sidebar-link" href="/data">Trash and export</a>{/if}
+        {#if library?.lifecycle}
+          <a class="sidebar-link" href="/data">{library.canExport ? 'Trash and export' : 'Trash'}</a>
+        {/if}
         {#if library?.shares}<a class="sidebar-link" href="/links">Share links</a>{/if}
       </nav>
+      {#if data.billing}
+        {@render plan(data.billing.plan)}
+      {/if}
       <section class="storage" aria-labelledby="storage-heading">
         <h2 id="storage-heading">Storage</h2>
         {#if transfers}
@@ -241,7 +258,9 @@
           <p>{bytes(transfers.quota.used)} of {bytes(transfers.quota.limit)} used</p>
           {#if transfers.quota.reserved}<p>{bytes(transfers.quota.reserved)} reserved</p>{/if}
         {:else if library?.quota && remaining !== null}
-          <meter aria-labelledby="storage-heading" value={library.quota.limit - remaining} max={library.quota.limit}></meter>
+          {#if library.quota.limit > 0}
+            <meter aria-labelledby="storage-heading" value={library.quota.limit - remaining} max={library.quota.limit}></meter>
+          {/if}
           <p data-storage-bytes={library.quota.used}>{bytes(library.quota.used, 1000)} used</p>
           <p role="status" data-storage-remaining={remaining}>{bytes(remaining, 1000)} of {bytes(library.quota.limit, 1000)} available</p>
         {:else if library}
@@ -261,7 +280,7 @@
     <main class="files">
       {#if data.preview}<p class="preview-note">Test workspace · Use synthetic files only</p>{/if}
       {#if data.readOnly}
-        <p class="notice">This workspace is read-only. You can still download files{library?.lifecycle ? ' and export your workspace' : ''}.</p>
+        <p class="notice">This workspace is read-only. You can still download files{library?.lifecycle && library.canExport ? ' and export your workspace' : ''}.</p>
       {/if}
       {#if listing.path.length}
         <nav class="crumbs" aria-label="Folder path">
@@ -438,6 +457,26 @@
       </form>
     </dialog>
   {/if}
+{:else if data.billing}
+  <main class="welcome">
+    <section class="sign-in" aria-labelledby="pilot-title">
+      <h1 id="pilot-title">{data.appName || 'Files'}</h1>
+      {@render plan(data.billing.plan)}
+      {#if data.billing.plan}
+        <form method="POST" action="?/enroll">
+          <button type="submit" class="primary">Open workspace</button>
+        </form>
+      {:else}
+        <p>Upgrade to open a workspace in this test pilot.</p>
+      {/if}
+      {#if form?.requestId}
+        <p class="notice error" role="alert">{form.message} <small><RequestReference requestId={form.requestId} /></small></p>
+      {/if}
+      <form method="POST" action="?/signOut">
+        <button type="submit" class="plain">Sign out</button>
+      </form>
+    </section>
+  </main>
 {:else}
   <main class="welcome">
     <section class="sign-in" aria-labelledby="sign-in-title">

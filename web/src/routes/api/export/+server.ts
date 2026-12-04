@@ -10,6 +10,7 @@ import type { RequestHandler } from './$types';
 export const GET: RequestHandler = async (event) => {
   const session = await activeSession(event);
   if (!session) return unwrap(problem('unauthorized'), event);
+  if (session.paid && !session.paid.canExport) return unwrap(problem('exportUnavailable'), event);
   const secret = exportKey(event);
   if (session.mode !== 'library' || !session.lifecycle || !secret) return unwrap(problem('unavailable'), event);
   const after = event.url.searchParams.get('after') ?? '';

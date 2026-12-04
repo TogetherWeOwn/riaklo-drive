@@ -1,11 +1,12 @@
+import type { DriveEntitlement } from './paid-pilot';
 import type { RequestEvent } from '@sveltejs/kit';
 
 export function enrollmentPaused(event: RequestEvent) {
   return event.platform?.env.DRIVE_ENROLLMENT_PAUSED === 'true';
 }
 
-export function driveReadOnly(event: RequestEvent) {
-  return event.platform?.env.DRIVE_READ_ONLY === 'true';
+export function driveReadOnly(event: RequestEvent, paid?: Pick<DriveEntitlement, 'plan'> | null) {
+  return event.platform?.env.DRIVE_READ_ONLY === 'true' || paid?.plan === null;
 }
 
 // Called after the preview adapter authenticates a stable account ID.
