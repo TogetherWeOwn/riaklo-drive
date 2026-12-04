@@ -1,6 +1,7 @@
 """Deploy the CI artifact to an isolated Drive site or the protected release target."""
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -36,7 +37,6 @@ def configs(bundle, sha):
         config = tomllib.loads((ROOT / relative / "wrangler.toml").read_text())
         settings = config.pop("env")["production"]
         config.pop("build", None)
-        config.pop("triggers", None)
         config.update(settings)
         if config["routes"] or config["workers_dev"] or config["preview_urls"]:
             raise RuntimeError(f"The dormant release must have no public routes ({role})")
@@ -118,6 +118,7 @@ def stage(config, sha, site_key, rum_token):
         # Analytics Engine is not needed for this proof. Avoid creating a dataset.
         settings.pop("analytics_engine_datasets", None)
         settings.pop("tail_consumers", None)
+        settings.pop("triggers", None)
     config["web"]["workers_dev"] = config["api"]["workers_dev"] = True
     web, api = config["web"], config["api"]
     web["services"][0]["service"] = api["name"]
@@ -134,7 +135,12 @@ def stage(config, sha, site_key, rum_token):
         raise RuntimeError("The Cloudflare account needs a workers.dev subdomain")
     _, created = cf("POST", "d1/database", {"name": database["database_name"]}, statuses=(200, 201))
     database_id = database["database_id"] = str(uuid.UUID(created["uuid"]))
-    try:
+    with ExitStack() as cleanup:
+        delete_statuses = (200, 204, 404)
+        cleanup.callback(cf, "DELETE", f"d1/database/{database_id}", statuses=delete_statuses)
+        # Reverse dependency order at exit. Keep cleaning up if one deletion fails.
+        cleanup.callback(cf, "DELETE", scripts["api"], statuses=delete_statuses)
+        cleanup.callback(cf, "DELETE", scripts["web"], statuses=delete_statuses)
         deploy(api)
         deploy(web, rum_token=rum_token)
         headers, body = smoke_request(f"https://{api['name']}.{subdomain}.workers.dev", "/not-found", 404)
@@ -142,12 +148,6 @@ def stage(config, sha, site_key, rum_token):
         if f"request ID {api_request_id}".encode() not in body:
             raise RuntimeError("Storage Worker errors must show a request ID")
         smoke(f"https://{web['name']}.{subdomain}.workers.dev", sha, rum_token)
-    finally:
-        try:
-            for script in scripts.values():
-                cf("DELETE", script, statuses=(200, 204, 404))
-        finally:
-            cf("DELETE", f"d1/database/{database_id}", statuses=(200, 204, 404))
     print(f"Deleted the isolated Workers and D1 database for {site}.", flush=True)
 
 

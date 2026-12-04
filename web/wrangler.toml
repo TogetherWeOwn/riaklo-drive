@@ -62,6 +62,7 @@ GIT_SHA = "dev"
 DRIVE_LIFECYCLE_ENABLED = "false"
 DRIVE_ENROLLMENT_PAUSED = "false"
 DRIVE_READ_ONLY = "false"
+DRIVE_ABUSE_ENABLED = "false"
 
 [[env.production.analytics_engine_datasets]]
 binding = "DRIVE_SIGNALS"
