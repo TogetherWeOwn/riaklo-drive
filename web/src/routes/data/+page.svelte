@@ -27,7 +27,8 @@
       {#if data.expired}
         The download window for this workspace has ended.
       {:else}
-        This workspace is closed. Export your files by {date.format(data.closure.deleteAfter)} UTC.
+        This workspace is closed. Export your files before
+        <time datetime={new Date(data.closure.deleteAfter).toISOString()}>{date.format(data.closure.deleteAfter)} UTC</time>.
       {/if}
     </p>
   {/if}
@@ -38,7 +39,10 @@
       <p>Trashed items are permanently deleted after 30 days. Closing the workspace keeps the remaining items available for export until the download window ends.</p>
       {#each data.trash.entries as item (item.id)}
         <div class="transfer">
-          <span>{item.name}</span>
+          <strong>{item.name}</strong>
+          <p>Deletion date
+            <time datetime={new Date(item.deleteAfter).toISOString()}>{date.format(item.deleteAfter)} UTC</time>.
+          </p>
           {#if !data.closure}
             <form method="POST" action="?/restore" aria-label={'Restore ' + item.name}>
               <input type="hidden" name="id" value={item.id} />

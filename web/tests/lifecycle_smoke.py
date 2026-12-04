@@ -1,4 +1,5 @@
 """Probe the deployed lifecycle routes with synthetic files before and after the clock shift."""
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -14,7 +15,9 @@ NAMESPACE = uuid.UUID("93221c57-d1a6-4672-bea7-10d373e01068")
 SAME = str(uuid.uuid5(NAMESPACE, "same"))
 TRASH = str(uuid.uuid5(NAMESPACE, "trash"))
 ACTIVE = str(uuid.uuid5(NAMESPACE, "active"))
+RETENTION = timedelta(days=30)
 PAYLOAD = b"a" * (5 * 1024 * 1024) + b"b" * 31
+OTHER = {SAME: b"", TRASH: PAYLOAD}
 
 
 def sign_in(key):
@@ -50,6 +53,12 @@ def manifest(request):
     return entries
 
 
+def deadlines(request):
+    page, _ = request("/data", html=True)
+    stamps = re.findall(rb'<time datetime="([^"]+)">[^<]+ UTC</time>', page)
+    return [datetime.fromisoformat(stamp.decode()) for stamp in stamps]
+
+
 def check_exports(request, expected):
     grants = {}
     for id, entry in manifest(request).items():
@@ -82,7 +91,8 @@ if phase == "prepare":
     page, _ = a("/", html=True)
     folder = re.search(rb'/\?folder=([a-f0-9-]{36})">Export subtree</a>', page)[1].decode()
     upload(a, SAME, "Shared ID A.txt", PAYLOAD, folder)
-    upload(b, SAME, "Shared ID B.txt", b"")
+    upload(b, SAME, "Shared ID B.txt", OTHER[SAME])
+    upload(b, TRASH, "Shared Trash ID B.txt", OTHER[TRASH])
     upload(a, TRASH, "Age out.txt", b"")
     upload(a, ACTIVE, "Keep until close.txt", PAYLOAD)
     b_form("/?/trash", 404, id=folder)
@@ -94,29 +104,51 @@ if phase == "prepare":
     check_exports(a, {SAME: PAYLOAD, TRASH: b"", ACTIVE: PAYLOAD})
     a_form("/data?/restore", id=folder)
     assert hashlib.sha256(a(f"/api/download/{SAME}")[0]).digest() == hashlib.sha256(PAYLOAD).digest()
+    before = datetime.now(timezone.utc)
     a_form("/?/trash", id=TRASH)
+    expiry, = deadlines(a)
+    assert before + RETENTION - timedelta(milliseconds=1) <= expiry <= datetime.now(timezone.utc) + RETENTION
     print("Trash and restore round-tripped; export hashes match active and trashed files.")
 elif phase == "aged":
     a_form("/data?/restore", 404, id=TRASH)
     assert b"Age out.txt" not in a("/data", html=True)[0]
     assert TRASH not in manifest(a)
+    assert b(f"/api/download/{TRASH}")[0] == OTHER[TRASH]
+    check_exports(b, OTHER)
 elif phase == "close":
     a_form("/data?/restore", 404, id=TRASH)
     assert b"Age out.txt" not in a("/data", html=True)[0]
     a_form("/data?/close", 400)
     a_form("/?/trash", id=SAME)
+    before = datetime.now(timezone.utc)
     a_form("/data?/close", 303, confirm="close")
+    expiry, trash_expiry = deadlines(a)
+    assert before + RETENTION - timedelta(milliseconds=1) <= expiry <= datetime.now(timezone.utc) + RETENTION
+    assert expiry == trash_expiry
     a_form("/data?/close", 303, confirm="close")
+    assert deadlines(a) == [expiry, expiry]
     a_form("/?/folder", 409, name="Closed folder", folder="")
     check_exports(a, {SAME: PAYLOAD, ACTIVE: PAYLOAD})
-    check_exports(b, {SAME: b""})
-    print("Closed member can export active and trashed files throughout the grace window.")
-elif phase == "removed":
+    check_exports(b, OTHER)
+    assert a(f"/api/download/{ACTIVE}")[0] == PAYLOAD
+    print("Closure shows the deletion deadline and keeps active files and Trash available for export.")
+elif phase == "grace":
+    expiry, trash_expiry = deadlines(a)
+    assert expiry == trash_expiry
+    expires_ms = int(expiry.timestamp() * 1000)
+    for link in check_exports(a, {SAME: PAYLOAD, ACTIVE: PAYLOAD}).values():
+        params = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(link).query))
+        assert int(params["expires"]) == expires_ms
+    assert a(f"/api/download/{ACTIVE}")[0] == PAYLOAD
+    print("Full export remains available near the closure deadline, including Trash older than 30 days.")
+elif phase in {"expired", "removed"}:
     a("/api/export", 410)
     a(f"/api/download/{ACTIVE}", 404)
     assert b"The download window for this workspace has ended." in a("/data", html=True)[0]
-    check_exports(b, {SAME: b""})
-    assert b(f"/api/download/{SAME}")[0] == b""
-    print("Expired member lost access; the other member's same-ID object still matches its original hash.")
+    if BASE.startswith("http:"):
+        a(f"/api/download/{ACTIVE}?fixtureLifecycleOff=1", 404)
+    check_exports(b, OTHER)
+    assert b(f"/api/download/{SAME}")[0] == OTHER[SAME]
+    print("Expired member lost access; the other member's same-ID objects still match their original hashes.")
 else:
     raise SystemExit("Unknown phase")
