@@ -116,7 +116,6 @@ Drive migrations to their separate databases. Register the Drive web origin
 plus `/auth/callback` as a core OIDC public client with `allow_refresh: true`.
 Set the Drive web Worker's `DRIVE_CORE_ISSUER`, `DRIVE_CORE_APP_ORIGIN`, and
 `DRIVE_CORE_CLIENT_ID` to those exact origins and client ID. Bind
-`DRIVE_CORE_API` to the isolated core account Worker for server-side requests and
 `DRIVE_CORE_SESSIONS` to the `CoreSession` Durable Object and set
 `DRIVE_CORE_CLOSURE_KEY` to the client-specific consumer key from core's closure
 key secret. Enable `DRIVE_CORE_SSO_ENABLED` and `DRIVE_LIFECYCLE_ENABLED`.

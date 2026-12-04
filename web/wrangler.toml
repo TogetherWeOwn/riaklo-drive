@@ -99,10 +99,6 @@ migrations_dir = "migrations"
 binding = "DRIVE_STORAGE"
 service = "riaklo-drive"
 
-[[env.production.services]]
-binding = "DRIVE_CORE_API"
-service = "riaklo-core-api"
-
 [env.test]
 name = "ts-riaklo-drivemvp-web"
 workers_dev = true

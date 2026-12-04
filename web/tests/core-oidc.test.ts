@@ -20,7 +20,6 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
       DRIVE_CORE_SSO_ENABLED: 'true', DRIVE_LIFECYCLE_ENABLED: 'true',
       DRIVE_CORE_ISSUER: issuer, DRIVE_CORE_APP_ORIGIN: origin,
       DRIVE_CORE_CLIENT_ID: client, DRIVE_CORE_CLOSURE_KEY: token(), DRIVE_LIBRARY: {},
-      DRIVE_CORE_API: { fetch: (...args: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...args) },
       DRIVE_CORE_SESSIONS: { getByName: () => ({ open(grant: Grant) { grants.push(grant); } }) }
     } },
     cookies: {
@@ -56,6 +55,7 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
     const url = new URL(input instanceof Request ? input.url : input);
     assert.equal(url.origin, issuer);
     if (url.pathname === '/token') {
+      assert.equal(init?.redirect, 'manual');
       assert.deepEqual(Object.fromEntries(init?.body as URLSearchParams), {
         grant_type: 'authorization_code', client_id: client, redirect_uri: callback.origin + callback.pathname,
         code, code_verifier: verifier

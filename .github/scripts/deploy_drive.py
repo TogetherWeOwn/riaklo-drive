@@ -121,8 +121,7 @@ def stage(config, sha, site_key, rum_token):
         settings.pop("triggers", None)
     config["web"]["workers_dev"] = config["api"]["workers_dev"] = True
     web, api = config["web"], config["api"]
-    # This generic flag-off smoke has no account issuer.
-    web["services"] = [{"binding": "DRIVE_STORAGE", "service": api["name"]}]
+    web["services"][0]["service"] = api["name"]
     database = web["d1_databases"][0]
     database["database_name"] = f"{site}-db"
     scripts = {role: f"workers/scripts/{config[role]['name']}" for role in ("web", "api")}

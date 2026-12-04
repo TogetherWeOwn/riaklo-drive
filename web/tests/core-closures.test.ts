@@ -53,8 +53,7 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
 
   const env = {
     DRIVE_CORE_SSO_ENABLED: 'false', DRIVE_LIFECYCLE_ENABLED: 'true',
-    DRIVE_CORE_ISSUER: 'https://account.example.test', DRIVE_CORE_CLOSURE_KEY: 'k'.repeat(43),
-    DRIVE_CORE_API: { fetch: (...args: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...args) }
+    DRIVE_CORE_ISSUER: 'https://account.example.test', DRIVE_CORE_CLOSURE_KEY: 'k'.repeat(43)
   } as WorkerEnv;
   const delivery = { id: 'e'.repeat(43), account_id: account, delete_after: cutoff, phase: 'window' };
   const acknowledgments: string[] = [];
