@@ -1,6 +1,6 @@
 <script lang="ts">
   import { enhance } from '$app/forms';
-  import { page } from '$app/state';
+  import { navigating, page } from '$app/state';
   import type { SubmitFunction } from '@sveltejs/kit';
   import { tick } from 'svelte';
   import { invalidateAll } from '$app/navigation';
@@ -75,7 +75,7 @@
           dialogError = { message: result.data.message, requestId: result.data.requestId };
         }
         await update({ reset: false });
-        if (result.type === 'success') dialog?.close();
+        if (result.type === 'success' || result.type === 'redirect') dialog?.close();
       } finally {
         submitting = false;
       }
@@ -210,7 +210,7 @@
           <input type="hidden" name="folder" value={folder ?? ''} />
           <div class="actions">
             <a class="plain" href={folderUrl(moving.parent, null)}>Cancel</a>
-            <button type="submit" class="primary">Move here</button>
+            <button type="submit" class="primary" disabled={navigating.to !== null}>Move here</button>
           </div>
         </form>
       {/if}
@@ -257,7 +257,7 @@
                   <th scope="row">
                     <div class="entry-name">
                       <span class:folder-icon={entry.kind === 'folder'} class:file-icon={entry.kind === 'file'} aria-hidden="true"></span>
-                      {#if entry.kind === 'folder'}<a href={folderUrl(entry.id)}>{entry.name}</a>{:else}<span>{entry.name}</span>{/if}
+                      {#if entry.kind === 'folder' && entry.id !== moving?.id}<a href={folderUrl(entry.id)}>{entry.name}</a>{:else}<span>{entry.name}</span>{/if}
                     </div>
                   </th>
                   <td><time datetime={new Date(entry.modifiedAt).toISOString()}>{date.format(entry.modifiedAt)}</time></td>

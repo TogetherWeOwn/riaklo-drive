@@ -60,7 +60,11 @@ async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'move' | 
       return actionError(event, 'invalid', action);
     }
     const result = await session.files.createFolder(folder || null, name);
-    return result.ok ? { action, message: 'Folder created.' } : actionError(event, result.problem, action);
+    if (!result.ok) return actionError(event, result.problem, action);
+    if (session.mode === 'library' && (event.url.searchParams.has('before') || event.url.searchParams.has('after'))) {
+      redirect(303, folder ? `/?folder=${encodeURIComponent(folder)}` : '/');
+    }
+    return { action, message: 'Folder created.' };
   }
   if (typeof id !== 'string' || !validId(id)) return actionError(event, 'invalid', action);
   if (action === 'move') {
