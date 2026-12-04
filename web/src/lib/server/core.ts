@@ -3,6 +3,7 @@ import { validId } from './entry-input';
 import { Library } from './library';
 import { Lifecycle } from './lifecycle';
 import { Transfers } from './transfers';
+import { Signals } from './signals';
 import type { TransferUpload } from './transfer-upload';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { PreviewWorkspace } from './preview-workspace';
@@ -26,6 +27,7 @@ export interface WorkerEnv {
   DRIVE_STORAGE?: Fetcher;
   DRIVE_EXPORT_KEY?: string;
   DRIVE_LIFECYCLE_ENABLED?: string;
+  DRIVE_SIGNALS?: AnalyticsEngineDataset;
   DRIVE_UPLOADS?: DurableObjectNamespace<TransferUpload>;
   PREVIEW_WORKSPACES?: DurableObjectNamespace<PreviewWorkspace>;
   SUPPORT_DB?: D1Database;
@@ -128,14 +130,19 @@ export async function activeSession(event: RequestEvent) {
     event.cookies.delete(cookie, { path: '/' });
     return null;
   }
+  if (!event.locals.signedIn) {
+    event.locals.signedIn = true;
+    event.setHeaders({ 'x-drive-signed-in': 'true' });
+  }
   const config = previewConfig(event);
   if (config?.library) {
-    const files = new Library(config.library.db, member.accountId);
     const env = event.platform?.env;
+    const signals = new Signals(env?.DRIVE_SIGNALS);
+    const files = new Library(config.library.db, member.accountId, signals);
     const uploads = env?.DRIVE_UPLOADS && env.DRIVE_STORAGE
       ? new Transfers(member.accountId, files, env.DRIVE_UPLOADS, env.DRIVE_STORAGE)
       : undefined;
-    const lifecycle = env?.DRIVE_LIFECYCLE_ENABLED === 'true' && uploads ? new Lifecycle(config.library.db, member.accountId) : undefined;
+    const lifecycle = env?.DRIVE_LIFECYCLE_ENABLED === 'true' && uploads ? new Lifecycle(config.library.db, member.accountId, signals) : undefined;
     return { mode: 'library' as const, member, files, uploads, lifecycle };
   }
   const files = previewWorkspace(event);

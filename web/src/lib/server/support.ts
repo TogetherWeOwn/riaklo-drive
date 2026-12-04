@@ -69,7 +69,6 @@ export async function submitSupport(event: RequestEvent, kind: Kind): Promise<Ac
     `).bind(submissionId, kind, requestId, reportedRequestId || null, replyEmail || null, message, Date.now()).run();
     if (!result.success) throw new Error('Support write failed');
   } catch {
-    console.error({ event: 'support_submission_failed', requestId });
     return fail(503, { error: unavailable, requestId, values });
   }
   return { saved: true };
