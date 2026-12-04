@@ -9,5 +9,6 @@ dist/
 *.bak
 
 /workers/*/build/
+/workers/kofra-smoke/target/
 .svelte-kit/
 __pycache__/

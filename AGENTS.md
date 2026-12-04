@@ -10,6 +10,7 @@
 - **Environments:** a single workers.dev deployment for now; preview URLs off; no custom domain. [`workers/api/wrangler.toml:4`] `workers_dev = true` [`workers/api/wrangler.toml:5`] `preview_urls = false`
 - **Observability:** Workers Logs on at full sampling. [`workers/api/wrangler.toml:8`] `enabled = true`
 - **Deploy path:** CI runs fmt, clippy, tests and the wasm32 build on PRs and main pushes; no deploy job yet. [`.github/workflows/ci.yml:6`] `branches: [main]`
+- **Storage verification:** the isolated test Worker uses the tagged shared Kofra S3 client and declares the S3 credential bindings as Worker secrets. [`workers/kofra-smoke/Cargo.toml:14`] `kofra-s3 = { git = "https://github.com/TogetherWeOwn/riaklo.git", tag = "kofra-s3-v0.1.0", features = ["workers"] }` [`workers/kofra-smoke/wrangler.toml:22`] `required = ["KOFRA_ACCESS_KEY_ID", "KOFRA_SECRET_ACCESS_KEY", "SMOKE_TOKEN"]`
 
 ## What this project is
 Riaklo Drive at drive.riaklo.com: file storage, sync and sharing on Kofra S3, built on the Riaklo shared core (TogetherWeOwn/riaklo). It replaces the retired standalone Drive (qerith), which stays reference-only: read it for ideas, never copy it wholesale. Owner approved the Riaklo suite 2026-11-29: Rust + SvelteKit on a shared core, per-app repos, bundles plus à la carte plans and pay-as-you-go storage, all on Kofra S3. Operator: TWO Gaming LLC. Rows: `/home/ubuntu/t3-handoff/progress/riaklo.queue.md`.
