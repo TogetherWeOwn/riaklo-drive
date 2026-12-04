@@ -22,7 +22,7 @@ test('retry resumes at the first unacknowledged part', async () => {
     return Response.json(null);
   };
   await assert.rejects(uploadFile(attempt, () => {}, fetcher), (error) =>
-    error instanceof UploadError && error.requestId === 'test-request'
+    error instanceof UploadError && error.step === 'transfer' && error.requestId === 'test-request'
   );
   assert.equal(attempt.sent, 2);
   assert.equal((await uploadFile(attempt, () => {}, fetcher)).name, 'fixture.txt');
@@ -51,4 +51,22 @@ test('a resumed file verifies accepted chunks locally and sends only missing par
   await uploadFile({ ...attempt, file: new File(['abcde'], 'fixture.txt') }, (sent) => progress.push(sent), fetcher);
   assert.deepEqual(requests, ['start', '/api/upload/key/2', '/api/upload/key/3', 'complete']);
   assert.deepEqual(progress, [2, 4, 5]);
+});
+
+
+test('a connection failure names the upload step and retries with the same ticket', async () => {
+  const attempt = { file: new File([], 'empty.txt'), id: 'key', parent: null, sent: 0 };
+  const requests: string[] = [];
+  const fetcher: typeof fetch = async (_url, init) => {
+    const { operation } = JSON.parse(String(init?.body));
+    requests.push(operation);
+    if (operation === 'start') return Response.json({ id: 'key', partBytes: 2 });
+    if (requests.length === 2) throw new TypeError('Connection lost');
+    return Response.json({ name: 'empty.txt' });
+  };
+  await assert.rejects(uploadFile(attempt, () => {}, fetcher), (error) =>
+    error instanceof UploadError && error.step === 'finish' && error.requestId === null
+  );
+  assert.equal((await uploadFile(attempt, () => {}, fetcher)).name, 'empty.txt');
+  assert.deepEqual(requests, ['start', 'complete', 'complete']);
 });

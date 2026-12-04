@@ -7,5 +7,10 @@
 <section class="support-page">
   <h1>{page.error?.message ?? 'Request failed'}</h1>
   <p>Request ID <code data-request-id>{page.error?.requestId}</code></p>
-  <a href="/">Go to files</a>
+  {#if page.error?.retryFiles}
+    <p>Reload to try opening your files again.</p>
+    <a href={page.url.pathname + page.url.search} data-sveltekit-reload>Retry opening files</a>
+  {:else}
+    <a href="/">Go to files</a>
+  {/if}
 </section>
