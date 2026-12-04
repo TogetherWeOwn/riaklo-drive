@@ -87,3 +87,24 @@ node tests/transfers_local.mjs --lifecycle
 ```
 
 On an isolated site, run `python3 tests/lifecycle_smoke.py prepare`, set only the synthetic Trash entry's timestamp more than 30 days in the past, then verify the scheduled handler removes its row and mock object. Run the `close` phase and verify the closure deadline is 30 days ahead. Backdate that deadline and wait for the cron to remove the closed member's entries and mock objects. Run the `removed` phase to verify the other member's export still matches its source. Delete the Workers, D1 database, and analytics registration afterwards.
+
+## Share link safety
+
+The `shares` environment enables `DRIVE_BETA_SHARES_ENABLED` only for the isolated synthetic library site. Apply all D1 migrations to a fresh test database. Use the same setup as transfers with the `driveshares` row slug, an isolated D1 database and mock S3 namespace, and the private Rust API Worker named `ts-riaklo-driveshares-api`. Set the exact test hostname, revision, preview keys and Web Analytics token. Set `DRIVE_ABUSE_OPERATOR_KEY` to a separate random 32-byte URL-safe secret. Delete the site and its resources after recording proof.
+
+Members choose 1 hour, 24 hours, 7 days or 30 days when creating a link. The default is 24 hours. Copy the full URL at creation. Opening it exchanges the key for an HTTP-only cookie and redirects to a key-free URL before rendering HTML and Web Analytics. A folder link follows its current subtree. Moving a file out removes access through that folder link. Trash revokes links to the trashed entries. Workspace closure blocks public access. Owners can revoke current links from **Share links**, including links marked **Disabled by moderation**.
+
+Moderators use the [abuse inbox and operator endpoint](drive-abuse-runbook.md) for both file and folder links. One `POST /api/operator/abuse` with `{"target":"share","reportId":"<request-id>","disabled":true}` disables the reported link. Use `"target":"file"` for reports about a file to disable it across public shares, private downloads and exports. For reports about a folder itself, disable its share link. Child safety reports have a separate per-link hourly allowance. The response includes the request ID and the per-member count of distinct items with a past disable. Reports, repeated requests and re-enabling an item do not increase that count. Requests recheck the grant before opening an attachment and after S3 responds. Copies already delivered or downloads already streaming can remain with recipients.
+
+Read-only mode pauses creation of new links. Existing links remain accessible until they expire, the owner revokes them, or a moderator disables them. Owners can still revoke links, visitors can still report them, and moderators can still disable them during rollback.
+
+Run the shared local acceptance with the built Rust Worker from `workers/api/` and the SvelteKit bundle from `web/`.
+
+```sh
+npx --no-install wrangler deploy --env shares --dry-run --outdir .svelte-kit/share-worker
+node tests/transfers_local.mjs --shares
+```
+
+On workers.dev, use `python3 tests/share_smoke.py prepare` with the transfer smoke environment and the moderator secret. The smoke writes an isolated expiry fixture to the ignored `.svelte-kit/` directory. Backdate that synthetic link's `created_at` and `expires_at` in the lane D1, then run `python3 tests/share_smoke.py expired` with the same environment. Remove the local fixture files with the test site.
+
+Privacy & Legal must review the share data, anonymous reports, moderation retention and observability before live member data enters the feature. Keep the release and production flag off until that gate.

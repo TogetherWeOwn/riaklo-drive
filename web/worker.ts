@@ -96,12 +96,8 @@ export default {
     } catch {
       response = requestFailure('Request failed', 500);
     }
-    if (publicShare) response.headers.set('x-robots-tag', 'noindex, nofollow');
-    if (publicShare || pathname.startsWith('/sharing/') || pathname === '/api/operator/abuse') {
-      response.headers.set('cache-control', 'private, no-store');
-    }
-    const contentType = response.headers.get('content-type');
-    if (response.status >= 400 && (!contentType || contentType.startsWith('text/plain')) &&
+    const originalType = response.headers.get('content-type');
+    if (response.status >= 400 && (!originalType || originalType.startsWith('text/plain')) &&
         request.headers.get('accept')?.includes('text/html')) {
       const errorHeaders = new Headers(response.headers);
       errorHeaders.set('content-type', 'text/html; charset=utf-8');
@@ -121,11 +117,33 @@ export default {
       const log = ctx.exports?.RequestLog as unknown as Service<RequestLog>;
       if (log) ctx.waitUntil(log.write({ requestId, route, status, duration_ms: duration }).catch(() => {}));
     }
+    // A failed bearer exchange must also remove the key before rendering HTML.
+    if (publicShare && url.searchParams.has('key') && response.headers.get('content-type')?.startsWith('text/html')) {
+      await response.body?.cancel();
+      response = new Response(null, { status: 303, headers: { location: url.pathname } });
+    }
     response.headers.set('x-request-id', requestId);
     if (env.GIT_SHA) response.headers.set('x-app-revision', env.GIT_SHA);
     response.headers.set('referrer-policy', 'no-referrer');
     response.headers.set('x-content-type-options', 'nosniff');
-    if (!response.body || !response.headers.get('content-type')?.startsWith('text/html')) return response;
+    if (publicShare) response.headers.set('x-robots-tag', 'noindex, nofollow');
+    if (publicShare || pathname === '/links' || pathname.startsWith('/sharing/') || pathname === '/api/operator/abuse') {
+      response.headers.set('cache-control', 'private, no-store');
+    }
+    if (!response.body) return response;
+    const contentType = response.headers.get('content-type');
+    if (pathname === '/links' && status >= 400 && contentType?.startsWith('text/plain')) {
+      // SvelteKit can reject a form before the request hook has run.
+      const message = (await response.text()) + '\nRequest ID ' + requestId;
+      response.headers.delete('content-length');
+      return new Response(message, response);
+    }
+    if (pathname === '/links' && response.status === 403 && contentType?.startsWith('application/json')) {
+      const body = await response.json<{ message: string; requestId?: string }>();
+      response.headers.delete('content-length');
+      return Response.json({ ...body, requestId }, response);
+    }
+    if (!contentType?.startsWith('text/html')) return response;
 
     response.headers.delete('etag');
     const rewrite = new HTMLRewriter()
@@ -135,6 +153,11 @@ export default {
       .on('[data-report-problem]', {
         element(element) { element.setAttribute('href', reportProblemHref(requestId)); }
       });
+    if (publicShare) {
+      rewrite.on('head', {
+        element(element) { element.append('<meta name="robots" content="noindex, nofollow">', { html: true }); }
+      });
+    }
     const token = env.CF_WEB_ANALYTICS_TOKEN;
     if (token && /^[a-f\d]{32}$/i.test(token)) {
       rewrite.on('body', {
