@@ -14,8 +14,6 @@ export const GET: RequestHandler = async (event) => {
   const grant = event.url.searchParams.get('grant');
   if (session.mode === 'library') {
     if (!session.uploads) return unwrap(problem('unavailable'), event);
-    const closure = await session.lifecycle?.state();
-    if (closure && closure.deleteAfter <= Date.now()) return unwrap(problem('missing'), event);
     if (grant !== null) return unwrap(problem('missing'), event);
     return storageAttachment(await session.uploads.download(id), event, start, 'file');
   }

@@ -67,7 +67,7 @@ export class Lifecycle {
       WHERE account_id = ? AND id > ? AND trash_root = id AND trashed_at > ? AND purge_attempt_at IS NULL
       ORDER BY id LIMIT ?
     `).bind(this.accountId, after, cutoff, PAGE_SIZE + 1)
-      .all<Pick<ManifestEntry, 'id' | 'name' | 'kind' | 'trashedAt'>>();
+      .all<Pick<ManifestEntry, 'id' | 'name' | 'kind'> & { trashedAt: number }>();
     this.signals.d1(meta);
     const entries = results.slice(0, PAGE_SIZE);
     return { entries, next: results.length > PAGE_SIZE ? entries.at(-1)?.id : null };
@@ -132,6 +132,7 @@ export async function purgeExpired(
 ) {
   // Select whole-account expiry by the persisted closure, never by caller-supplied entry IDs.
   // Already-claimed entries stay claimed and can be retried after any interruption.
+  // Alternate fresh work and retries so either group can make progress under load.
   const { results, meta } = await db.prepare(`
     WITH eligible AS (
       SELECT account_id, id, purge_attempt_at FROM drive_entries WHERE purge_attempt_at IS NOT NULL
@@ -148,7 +149,10 @@ export async function purgeExpired(
       SELECT e.account_id, e.id FROM eligible e
       WHERE NOT EXISTS (SELECT 1 FROM drive_entries child WHERE child.account_id = e.account_id
         AND child.parent_id = e.id)
-      ORDER BY coalesce(e.purge_attempt_at, 0), e.account_id, e.id LIMIT ?3
+      ORDER BY row_number() OVER (
+        PARTITION BY e.purge_attempt_at IS NULL
+        ORDER BY e.purge_attempt_at, e.account_id, e.id
+      ), e.purge_attempt_at IS NOT NULL LIMIT ?3
     )
     UPDATE drive_entries SET purge_attempt_at = ?1
     WHERE (account_id, id) IN (SELECT account_id, id FROM candidates)
@@ -167,21 +171,24 @@ export async function purgeExpired(
         continue;
       }
       if (objectKey !== null) await storage.request<null>(objectKey, 'DELETE');
-      const deleted = await db.batch([
-        db.prepare(`
-          DELETE FROM drive_entries WHERE account_id = ?1 AND id = ?2 AND object_key IS ?3
-            AND pending_size IS NULL AND purge_attempt_at IS NOT NULL
-        `).bind(accountId, id, objectKey),
-        db.prepare(`
-          DELETE FROM drive_usage WHERE account_id = ?1
-            AND NOT EXISTS (SELECT 1 FROM drive_entries WHERE account_id = ?1)
-            AND EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?1)
-        `).bind(accountId)
-      ]);
-      for (const statement of deleted) signals.d1(statement.meta);
+      const { meta } = await db.prepare(`
+        DELETE FROM drive_entries WHERE account_id = ?1 AND id = ?2 AND object_key IS ?3
+          AND pending_size IS NULL AND purge_attempt_at IS NOT NULL
+      `).bind(accountId, id, objectKey).run();
+      signals.d1(meta);
     } catch {
       failures++;
     }
   }
-  return { processed: results.length, failures };
+  // Empty workspaces can still have a usage row, including after a pending upload is discarded.
+  const usage = await db.prepare(`
+    DELETE FROM drive_usage WHERE account_id IN (
+      SELECT c.account_id FROM drive_closures c JOIN drive_usage u ON u.account_id = c.account_id
+      WHERE c.delete_after <= ?1
+        AND NOT EXISTS (SELECT 1 FROM drive_entries e WHERE e.account_id = c.account_id)
+      ORDER BY c.delete_after, c.account_id LIMIT ?2
+    )
+  `).bind(now, PURGE_LIMIT).run();
+  signals.d1(usage.meta);
+  return { processed: results.length, failures, usageRowsRemoved: usage.meta.changes };
 }

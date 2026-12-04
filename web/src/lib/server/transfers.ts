@@ -57,8 +57,8 @@ export class Transfers {
   }
 
   async download(id: string) {
-    const row = await this.library.transfer(id);
-    if (!row || row.pendingSize !== null || row.trashRoot !== null) return problem('missing');
+    const row = await this.library.downloadable(id, Date.now());
+    if (!row) return problem('missing');
     return new Storage(this.service).download(row);
   }
 }
