@@ -62,7 +62,13 @@ export default {
     headers.set('x-request-id', requestId);
     headers.set('cache-control', 'no-cache');
     const url = new URL(request.url);
-    const publicShare = url.pathname === '/share' || url.pathname.startsWith('/share/');
+    let pathname = url.pathname;
+    try {
+      pathname = decodeURI(pathname);
+    } catch {
+      // SvelteKit handles malformed paths.
+    }
+    const publicShare = pathname === '/share' || pathname.startsWith('/share/');
     let response: Response;
     try {
       if (publicShare && request.method === 'POST' && request.headers.get('origin') !== url.origin) {
@@ -75,7 +81,7 @@ export default {
       response = requestFailure('Request failed', 500);
     }
     if (publicShare) response.headers.set('x-robots-tag', 'noindex, nofollow');
-    if (publicShare || url.pathname.startsWith('/sharing/') || url.pathname === '/api/operator/abuse') {
+    if (publicShare || pathname.startsWith('/sharing/') || pathname === '/api/operator/abuse') {
       response.headers.set('cache-control', 'private, no-store');
     }
     const route = routeLabel(request);

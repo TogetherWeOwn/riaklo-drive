@@ -61,6 +61,12 @@ payload, headers = guest(share + "/download")
 assert payload == b"" and headers["Content-Disposition"].startswith("attachment;")
 assert headers["Location"] is None and "noindex" in headers["X-Robots-Tag"]
 
+encoded_share = share.replace("/share/", "/%73hare/", 1)
+_, alias_redirect = guest(encoded_share + "?" + link.query, 303, html=True)
+assert "noindex" in alias_redirect["X-Robots-Tag"]
+_, alias_page = guest(alias_redirect["Location"], html=True)
+assert "noindex" in alias_page["X-Robots-Tag"]
+
 guest(share + "?/report", 403, method="POST", body=b"reason=child-safety", html=True,
       content="application/x-www-form-urlencoded", origin="https://elsewhere.test")
 report(share + "?/report", 400, reason="bad")
