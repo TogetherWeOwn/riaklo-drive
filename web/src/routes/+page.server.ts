@@ -2,7 +2,6 @@ import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { problem, type Problem } from '$lib/drive';
 import { abuseFor, activeSession, coreClient, isPreview, sessionCookie } from '$lib/server/core';
 import { describe, readForm, unwrap } from '$lib/server/http';
-import { MAX_TRANSFER_BYTES } from '$lib/transfer-limits';
 import { validId } from '$lib/server/entry-input';
 import { Signals } from '$lib/server/signals';
 import { driveReadOnly } from '$lib/server/release-controls';
@@ -33,7 +32,7 @@ export const load: PageServerLoad = async (event) => {
   if (moving !== null && !validId(moving)) unwrap(problem('missing'), event);
   const page = unwrap(parseLibraryPage(event.url.searchParams), event);
   const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
-  const [listing, source, pendingUploads] = await Promise.all([
+  const [listing, source, pendingUploads, quota] = await Promise.all([
     session.files.list(folder, page, moving !== null).then(
       (result) => {
         signals.listing(result.ok ? 'ok' : 'error', Date.now() - start);
@@ -45,11 +44,14 @@ export const load: PageServerLoad = async (event) => {
       }
     ),
     moving ? session.files.find(moving) : null,
-    session.uploads && !moving && !readOnly ? session.files.pending(folder) : []
+    session.uploads && !moving && !readOnly ? session.files.pending(folder) : [],
+    session.uploads?.quota()
   ]).catch(() => filesUnavailable(event));
   return { preview, readOnly, workspace: {
     mode: session.mode, member, sharing: !!abuseFor(event), lifecycle: !!session.lifecycle, closure: closure ?? null, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
-    uploads: session.uploads ? { pendingUploads, maxUploadBytes: MAX_TRANSFER_BYTES } : null
+    uploads: session.uploads ? { pendingUploads, maxUploadBytes: session.uploads.maxUploadBytes } : null,
+    quota: quota?.ok ? quota.value : null,
+    quotaErrorId: quota?.ok === false ? event.locals.requestId : null
   } };
 };
 

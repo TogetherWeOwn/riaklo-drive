@@ -43,7 +43,8 @@ def browser(base):
         except urllib.error.HTTPError as error:
             response = error
         with response:
-            assert response.status == status, (path.split("?")[0], response.status, status)
+            expected = status if isinstance(status, tuple) else (status,)
+            assert response.status in expected, (path.split("?")[0], response.status, expected)
             request_id = response.headers.get("x-request-id")
             assert request_id and re.fullmatch(r"[a-f\d-]{36}", request_id)
             if measure:
@@ -59,9 +60,9 @@ def browser(base):
                 assert size == expected_size and digest.digest() == expected_digest
                 return first_byte
             payload = response.read()
-            if html and status != 303:
+            if html and response.status != 303:
                 assert payload.count(b"static.cloudflareinsights.com/beacon.min.js") == 1
-            if html and status >= 400:
+            if html and response.status >= 400:
                 assert request_id.encode() in payload
             return payload, response.headers
 

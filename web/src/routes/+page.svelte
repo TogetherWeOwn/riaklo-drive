@@ -32,6 +32,8 @@
   const transfers = $derived(data.workspace?.mode === 'transfers' ? data.workspace.listing : null);
   const library = $derived(data.workspace?.mode === 'library' ? data.workspace : null);
   const uploads = $derived(transfers ?? library?.uploads);
+  const remaining = $derived(library?.quota
+    ? Math.max(0, library.quota.limit - library.quota.used - library.quota.reserved) : null);
   const moving = $derived(library?.moving);
   const writable = $derived(!data.readOnly && !library?.closure);
   const folder = $derived(listing?.path.at(-1)?.id ?? null);
@@ -53,13 +55,13 @@
   }
   const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
 
-  function bytes(size: number) {
-    if (size < 1024) return `${size} B`;
+  function bytes(size: number, base = 1024) {
+    if (size < base) return `${size} B`;
     const units = ['KB', 'MB', 'GB', 'TB'];
-    let value = size / 1024;
+    let value = size / base;
     let unit = 0;
-    while (value >= 1024 && unit < units.length - 1) {
-      value /= 1024;
+    while (value >= base && unit < units.length - 1) {
+      value /= base;
       unit++;
     }
     return `${new Intl.NumberFormat('en', { maximumFractionDigits: 1 }).format(value)} ${units[unit]}`;
@@ -136,7 +138,14 @@
     status = '';
     uploadProblem = undefined;
     try {
-      const file = await uploadFile(current, (count) => { sent = count; });
+      let refreshReservation = !!library?.quota && !current.ticket;
+      const file = await uploadFile(current, (count) => {
+        sent = count;
+        if (refreshReservation) {
+          refreshReservation = false;
+          void invalidateAll().catch(() => {});
+        }
+      });
       attempt = undefined;
       transfer = 'idle';
       status = `Uploaded ${file.name}.`;
@@ -152,7 +161,8 @@
       transfer = attempt ? 'failed' : 'idle';
       showUploadError(error, 'transfer');
     }
-    if (!attempt) await invalidateAll();
+    if (library?.quota) await invalidateAll().catch(() => {});
+    else if (!attempt) await invalidateAll();
   }
 
   function chooseFile(pending?: typeof resume) {
@@ -229,8 +239,15 @@
           <meter aria-labelledby="storage-heading" value={transfers.quota.used + transfers.quota.reserved} max={transfers.quota.limit}></meter>
           <p>{bytes(transfers.quota.used)} of {bytes(transfers.quota.limit)} used</p>
           {#if transfers.quota.reserved}<p>{bytes(transfers.quota.reserved)} reserved</p>{/if}
+        {:else if library?.quota && remaining !== null}
+          <meter aria-labelledby="storage-heading" value={library.quota.limit - remaining} max={library.quota.limit}></meter>
+          <p data-storage-bytes={library.quota.used}>{bytes(library.quota.used, 1000)} used</p>
+          <p role="status" data-storage-remaining={remaining}>{bytes(remaining, 1000)} of {bytes(library.quota.limit, 1000)} available</p>
         {:else if library}
           <p data-storage-bytes={library.listing.used}>{bytes(library.listing.used)} used</p>
+          {#if library.quotaErrorId}
+            <p role="status">Storage availability could not be loaded. Request ID <code>{library.quotaErrorId}</code></p>
+          {/if}
         {/if}
       </section>
       <form class="account" method="POST" action="?/signOut" use:enhance>

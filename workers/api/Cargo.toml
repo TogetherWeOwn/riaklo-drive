@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 drive-core = { path = "../../crates/core" }
 uuid = { version = "1", features = ["v4", "js"] }
 worker = "0.9"
+suite-core = { git = "https://github.com/TogetherWeOwn/riaklo.git", tag = "suite-core-v0.1.0" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 futures-util = "0.3"

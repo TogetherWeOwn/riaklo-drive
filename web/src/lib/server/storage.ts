@@ -5,6 +5,14 @@ const serviceUrl = 'https://storage.internal/objects/';
 export class Storage {
   constructor(private readonly service: Fetcher) {}
 
+  async evaluationLimit(): Promise<number> {
+    const response = await this.service.fetch('https://storage.internal/beta/evaluation');
+    if (!response.ok) throw new Error('Evaluation allowance unavailable');
+    const limit = await response.json<number>();
+    if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('Invalid evaluation allowance');
+    return limit;
+  }
+
   async request<T>(
     object: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     options: { uploadId?: string; part?: number; body?: BodyInit } = {}

@@ -54,9 +54,20 @@ npx --no-install wrangler deploy --env transfers --dry-run --outdir .svelte-kit/
 node tests/transfers_local.mjs
 ```
 
-This runs both Worker bundles, D1 and the synthetic S3 double in local workerd. GitHub CI fetches the locked private dependency with the `CORE_S3_READ_TOKEN` Actions secret. Its GitHub credential needs only contents read on the core repository.
+This runs both Worker bundles, D1 and the synthetic S3 double in local workerd. GitHub CI uses the `CORE_S3_READ_TOKEN` Actions secret to fetch the locked private dependencies. The GitHub App installation token is scoped to read-only contents access on the shared core repository and expires after one hour.
 
 For a workers.dev smoke, deploy `workers/telemetry/wrangler.toml` with `--env transfers` first. Create the lane's D1 database, apply its migrations, deploy the fixture S3 Worker in `tests/mock-s3/`, and deploy the API and web Workers with their `transfers` environment. The private fixture Rust Worker enables `KOFRA_TENANT_ENABLED` for this environment. Use `drive-fixtures` as `KOFRA_BUCKET`, the mock HTTPS origin as `KOFRA_ENDPOINT` and `test` as `KOFRA_REGION`. Give the fixture Worker a random `MOCK_ACCESS_ID` secret and set the same value as `KOFRA_ACCESS_KEY_ID` in the private Rust Worker's secrets. Use a throwaway `KOFRA_SECRET_ACCESS_KEY`. Configure preview keys, build revision and Web Analytics as for the library site above. Run `python3 tests/transfers_smoke.py` with `TRANSFER_TEST_URL`, `PREVIEW_KEY`, `PREVIEW_SECOND_KEY` and `TRANSFER_TEST_SHA` (the deployed `GIT_SHA`) in the environment. After recording proof, delete the web and API Workers before the Tail Worker, then delete the fixture Worker, the lane database and its Web Analytics registration.
+
+
+## Synthetic beta limits
+
+`BETA_LIMITS_ENABLED` defaults to false. The beta proof enables it on both Workers in the isolated library preview. The web Worker reads `BETA_INVITE_CAP` and `BETA_MAX_FILE_BYTES`. The private Rust Worker resolves the free evaluation from `BETA_BILLING_CATALOG` using the tagged shared billing API. The launch plan starts at 20 invitations and 5 decimal GB per member. The smoke uses one seat to exercise concurrent enrollment and a configurable file cap of 250,000,000 bytes.
+
+A redeemed preview invitation consumes one seat for the account across sessions. Pending bytes reduce available storage as soon as the upload starts. Publishing moves the reservation into retained bytes in the same D1 write. Failed initiation releases the reservation immediately. Interrupted parts remain resumable for 24 hours, and an abort or expiry returns the space once storage deletion succeeds. Cleanup retries after a storage or database failure.
+
+CI runs the beta smoke in local workerd. Run `node tests/transfers_local.mjs --beta` from `web/` after building the local transfer bundles. The test seeds synthetic retained bytes near 5 GB so it can prove quota saturation without sending gigabytes of fixture data.
+
+For workers.dev acceptance, build both Workers from the exact PR head. Pick a fresh `TEST_SITE_KEY` beginning with `drivebetalimit` and register Web Analytics for `ts-riaklo-<TEST_SITE_KEY>-web.<WORKERS_DEV_SUBDOMAIN>.workers.dev`. Run `python3 .github/scripts/test_drive_beta_site.py` from the repository root with the staging Cloudflare credentials, those two variables, the commit SHA in `TEST_HEAD_SHA`, and the registration's beacon token in `CF_WEB_ANALYTICS_TOKEN`. The harness exercises the site and deletes its Workers and D1 database. Delete the Web Analytics registration after the test.
 
 ## Trash, export and closed workspaces
 

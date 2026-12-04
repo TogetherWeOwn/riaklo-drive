@@ -33,6 +33,7 @@ jobs:
           GIT_CONFIG_COUNT=1 \
             GIT_CONFIG_KEY_0=http.https://github.com/TogetherWeOwn/riaklo.git.extraHeader \
             GIT_CONFIG_VALUE_0="Authorization: Basic $authorization" \
+            GIT_TERMINAL_PROMPT=0 \
             CARGO_NET_GIT_FETCH_WITH_CLI=true cargo +stable fetch --locked
       - name: Format
         run: cargo +stable fmt --all --check
@@ -119,6 +120,9 @@ jobs:
         run: |
           npx --no-install wrangler deploy --env lifecycle --dry-run --outdir .svelte-kit/lifecycle-worker
           node tests/transfers_local.mjs --lifecycle
+      - name: Beta limits smoke on local Workers
+        if: ${{ needs.rust.result == 'success' }}
+        run: node tests/transfers_local.mjs --beta
       - name: Abuse controls smoke on local Workers
         if: ${{ needs.rust.result == 'success' }}
         run: node tests/transfers_local.mjs --abuse

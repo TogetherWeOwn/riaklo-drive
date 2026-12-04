@@ -4,9 +4,17 @@ import { Signals } from './signals.ts';
 
 const PAGE_SIZE = 50;
 const columns = 'id, parent_id AS parent, name, kind, size, added_at AS addedAt, modified_at AS modifiedAt, object_key IS NOT NULL AS stored';
+// Limit the count and byte sum to the account's pending uploads.
+const storageUsage = `
+  SELECT coalesce((SELECT bytes FROM drive_usage WHERE account_id = ?1), 0) AS used,
+    coalesce(sum(pending_size), 0) AS reserved, count(*) AS pending
+  FROM drive_entries INDEXED BY drive_pending_uploads
+  WHERE account_id = ?1 AND pending_size IS NOT NULL
+`;
 
 type Row = Omit<Entry, 'kind' | 'stored'> & { kind: 'folder' | 'file'; size: number; addedAt: number; stored: 0 | 1 };
 type TransferRow = Row & { objectKey: string; pendingSize: number | null };
+type ReservationFailure = 'duplicate' | 'quota' | 'pendingUploadsFull';
 type Position = { addedAt: number; id: string };
 export type LibraryPage = Position & { direction: 'after' | 'before' };
 
@@ -57,6 +65,30 @@ export class Library {
     const result = await statement.all<T>();
     this.signals.d1(result.meta);
     return result.results[0] ?? null;
+  }
+
+  async enroll(cap: number) {
+    // Authentication happens before this write. A returning account consumes the same seat.
+    return !!await this.first<{ account_id: string }>(this.db.prepare(`
+      INSERT INTO drive_beta_members (account_id)
+      SELECT ?1 WHERE EXISTS (SELECT 1 FROM drive_beta_members WHERE account_id = ?1)
+        OR (SELECT count(*) FROM drive_beta_members) < ?2
+      ON CONFLICT (account_id) DO UPDATE SET account_id = excluded.account_id
+      RETURNING account_id
+    `).bind(this.accountId, cap));
+  }
+
+  async enrolled() {
+    return !!await this.first(this.db.prepare('SELECT 1 FROM drive_beta_members WHERE account_id = ?')
+      .bind(this.accountId));
+  }
+
+  async storageUsage() {
+    const usage = await this.first<{ used: number; reserved: number }>(
+      this.db.prepare(storageUsage).bind(this.accountId)
+    );
+    if (!usage) throw new Error('Missing storage totals');
+    return { used: usage.used, reserved: usage.reserved };
   }
 
   async find(id: string): Promise<Result<Entry>> {
@@ -156,22 +188,36 @@ export class Library {
     return results;
   }
 
-  async reserve(input: UploadInput, objectKey: string) {
+  async reserve(input: UploadInput, objectKey: string, storageLimit: number | null = null) {
     const now = Date.now();
-    // Keep the reservation count proportional to pending uploads as the library grows.
-    return this.write(this.db.prepare(`
+    // D1 serializes writes. Read retained and pending bytes inside the insert so
+    // different upload Durable Objects cannot both spend the same headroom.
+    const reserve = this.db.prepare(`
+      WITH usage AS (${storageUsage})
       INSERT INTO drive_entries (account_id, id, parent_id, name, kind, size, added_at, modified_at, object_key, pending_size)
-      SELECT ?, ?, ?, ?, 'file', 0, ?, ?, ?, ?
-      WHERE NOT EXISTS (SELECT 1 FROM drive_entries WHERE account_id = ? AND id = ?)
-        AND (
-          SELECT count(*) FROM drive_entries INDEXED BY drive_pending_uploads
-          WHERE account_id = ? AND pending_size IS NOT NULL
-        ) < 16
+      SELECT ?1, ?2, ?3, ?4, 'file', 0, ?5, ?5, ?6, ?7
+      WHERE NOT EXISTS (SELECT 1 FROM drive_entries WHERE account_id = ?1 AND id = ?2)
+        AND (SELECT pending FROM usage) < 16
+        AND (?8 IS NULL OR (SELECT used + reserved FROM usage) + ?7 <= ?8)
       RETURNING ${columns}
-    `).bind(this.accountId, input.id, input.parent, input.name, now, now, objectKey, input.size,
-      this.accountId, input.id, this.accountId), async () => {
-      const prior = await this.find(input.id);
-      return problem(prior.ok ? 'duplicate' : 'pendingUploadsFull');
+    `).bind(this.accountId, input.id, input.parent, input.name, now, objectKey, input.size, storageLimit);
+    const rejection = this.db.prepare(`
+      WITH usage AS (${storageUsage})
+      SELECT CASE
+        WHEN EXISTS (SELECT 1 FROM drive_entries WHERE account_id = ?1 AND id = ?2) THEN 'duplicate'
+        WHEN ?3 IS NOT NULL AND used + reserved + ?4 > ?3 THEN 'quota'
+        ELSE 'pendingUploadsFull'
+      END AS reason FROM usage
+    `).bind(this.accountId, input.id, storageLimit, input.size);
+    return this.writeEntry(async () => {
+      const [inserted, rejected] = await this.db.batch<Row | { reason: ReservationFailure }>([reserve, rejection]);
+      this.signals.d1(inserted.meta);
+      this.signals.d1(rejected.meta);
+      const row = inserted.results[0];
+      if (row && 'id' in row) return ok(entry(row));
+      const failure = rejected.results[0];
+      if (!failure || !('reason' in failure)) throw new Error('Missing reservation outcome');
+      return problem(failure.reason);
     });
   }
 
@@ -225,10 +271,16 @@ export class Library {
     `).bind(parent, parent, Date.now(), this.accountId, id));
   }
 
-  private async write(statement: D1PreparedStatement, noRow = async (): Promise<Result<Entry>> => problem('missing')) {
-    try {
+  private write(statement: D1PreparedStatement, noRow = async (): Promise<Result<Entry>> => problem('missing')) {
+    return this.writeEntry(async () => {
       const row = await this.first<Row>(statement);
       return row ? ok(entry(row)) : noRow();
+    });
+  }
+
+  private async writeEntry(write: () => Promise<Result<Entry>>) {
+    try {
+      return await write();
     } catch (error) {
       return writeProblem(error);
     }

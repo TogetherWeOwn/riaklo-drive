@@ -23,6 +23,14 @@ function validBaselinePart(bytes, part) {
 }
 
 export class Fixture extends DurableObject {
+  failOnce(operation) {
+    return this.ctx.storage.transactionSync(() => {
+      const { sql } = this.ctx.storage;
+      sql.exec('CREATE TABLE IF NOT EXISTS failures (operation TEXT PRIMARY KEY)');
+      return sql.exec('INSERT OR IGNORE INTO failures VALUES (?) RETURNING operation', operation).toArray().length === 1;
+    });
+  }
+
   async fetch(request) {
     const query = new URL(request.url).searchParams;
     if (request.method === 'POST' && query.has('uploads')) {
@@ -118,6 +126,15 @@ export default {
       searchParams.get('X-Amz-Expires') !== '60' ||
       !/^[a-f0-9]{64}$/.test(searchParams.get('X-Amz-Signature') ?? '')
     )) return s3error(403, 'AccessDenied');
+    if (env.MOCK_BETA_FAILURES === 'true') {
+      const failures = env.FIXTURES.getByName('failure-fixtures');
+      if (request.method === 'POST' && searchParams.has('uploads') && await failures.failOnce('start')) {
+        return s3error(503, 'ServiceUnavailable');
+      }
+      if (request.method === 'DELETE' && searchParams.has('uploadId') && await failures.failOnce('abort')) {
+        return s3error(503, 'ServiceUnavailable');
+      }
+    }
     return env.FIXTURES.getByName(key).fetch(request);
   }
 };

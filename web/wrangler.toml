@@ -36,6 +36,7 @@ crons = ["7 * * * *"]
 [vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
 DRIVE_LIFECYCLE_ENABLED = "false"
 DRIVE_ENROLLMENT_PAUSED = "false"
 DRIVE_READ_ONLY = "false"
@@ -50,6 +51,7 @@ routes = []
 [env.test.vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
 DRIVE_ABUSE_ENABLED = "false"
 DRIVE_LIFECYCLE_ENABLED = "false"
 DRIVE_ENROLLMENT_PAUSED = "false"
@@ -72,6 +74,7 @@ routes = []
 [env.library.vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
 DRIVE_ABUSE_ENABLED = "false"
 DRIVE_LIFECYCLE_ENABLED = "false"
 DRIVE_ENROLLMENT_PAUSED = "false"
@@ -113,6 +116,7 @@ run_worker_first = ["/", "/health", "/api/*"]
 [env.transfers.vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
 DRIVE_ABUSE_ENABLED = "false"
 DRIVE_LIFECYCLE_ENABLED = "false"
 DRIVE_ENROLLMENT_PAUSED = "false"
@@ -162,6 +166,7 @@ run_worker_first = true
 [env.lifecycle.vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
 DRIVE_ABUSE_ENABLED = "false"
 PREVIEW_MODE = "library"
 DRIVE_LIFECYCLE_ENABLED = "true"
@@ -212,6 +217,7 @@ run_worker_first = true
 [env.support.vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
 
 [[env.support.d1_databases]]
 binding = "SUPPORT_DB"

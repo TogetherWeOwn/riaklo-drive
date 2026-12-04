@@ -15,6 +15,8 @@ const abuse = process.argv.includes('--abuse');
 const lifecycle = abuse || process.argv.includes('--lifecycle');
 const operatorKey = randomBytes(32).toString('hex');
 const alertKey = randomBytes(32).toString('hex');
+const beta = process.argv.includes('--beta');
+const catalog = await readFile('tests/fixtures/beta-catalog.json', 'utf8');
 
 const api = {
   compatibilityDate,
@@ -26,15 +28,16 @@ const api = {
 };
 
 const webBundle = lifecycle ? '.svelte-kit/lifecycle-worker' : '.svelte-kit/transfer-worker';
-if (lifecycle) {
-  // Local-only entry point for driving the real scheduled handler deterministically.
-  await writeFile(webBundle + '/schedule-test.mjs', `
+if (lifecycle || beta) {
+  // Local-only entry point for invoking scheduled work and toggling a release control.
+  await writeFile(webBundle + '/fixture-worker.mjs', `
     import app from './worker.js';
     export * from './worker.js';
     export default {
       fetch(request, env, ctx) {
         const url = new URL(request.url);
         if (url.searchParams.has('fixtureLifecycleOff')) env = { ...env, DRIVE_LIFECYCLE_ENABLED: 'false' };
+        if (url.searchParams.has('fixtureEnrollmentPaused')) env = { ...env, DRIVE_ENROLLMENT_PAUSED: 'true' };
         if (url.pathname !== '/__scheduled') return app.fetch(request, env, ctx);
         if (url.searchParams.has('fixtureStorageUnavailable')) {
           env = { ...env, DRIVE_STORAGE: { fetch: () => new Response(null, { status: 503 }) } };
@@ -59,7 +62,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       name: 'web', compatibilityDate,
       modulesRoot: webBundle,
       modules: [
-        ...(lifecycle ? [{ type: 'ESModule', path: webBundle + '/schedule-test.mjs' }] : []),
+        ...(lifecycle || beta ? [{ type: 'ESModule', path: webBundle + '/fixture-worker.mjs' }] : []),
         { type: 'ESModule', path: webBundle + '/worker.js' },
         ...(await readdir(webBundle)).filter((name) => name.endsWith('.html'))
           .map((name) => ({ type: 'Text', path: webBundle + '/' + name }))
@@ -67,6 +70,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       bindings: {
         PREVIEW_HOST: '127.0.0.1', PREVIEW_MODE: 'library', PREVIEW_KEY: previewKey, PREVIEW_SECOND_KEY: secondKey,
         ...(lifecycle ? { DRIVE_LIFECYCLE_ENABLED: 'true', DRIVE_EXPORT_KEY: crypto.randomUUID() + crypto.randomUUID() } : {}),
+        BETA_LIMITS_ENABLED: String(beta), BETA_INVITE_CAP: '1', BETA_MAX_FILE_BYTES: '250000000',
         DRIVE_ABUSE_ENABLED: String(abuse), DRIVE_ABUSE_OPERATOR_KEY: operatorKey,
         ...(abuse ? { DRIVE_ABUSE_NOTIFY_URL: 'https://fixtures.invalid/abuse-alert', DRIVE_ABUSE_NOTIFY_KEY: alertKey } : {}),
         CF_WEB_ANALYTICS_TOKEN: '00000000000000000000000000000000'
@@ -81,14 +85,15 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       bindings: {
         KOFRA_TENANT_ENABLED: 'true', KOFRA_ENDPOINT: 'https://fixtures.invalid', KOFRA_REGION: 'test',
         KOFRA_BUCKET: 'drive-fixtures', KOFRA_S3_PREFIX: 'lanes/drivetransfers',
-        KOFRA_ACCESS_KEY_ID: access, KOFRA_SECRET_ACCESS_KEY: crypto.randomUUID()
+        KOFRA_ACCESS_KEY_ID: access, KOFRA_SECRET_ACCESS_KEY: crypto.randomUUID(),
+        BETA_LIMITS_ENABLED: String(beta), BETA_BILLING_CATALOG: catalog
       },
       outboundService: 'mock'
     },
     { ...api, name: 'disabled-api', bindings: { KOFRA_TENANT_ENABLED: 'false' } },
     {
       name: 'mock', compatibilityDate, modules: true, scriptPath: 'tests/mock-s3/worker.mjs',
-      bindings: { MOCK_ACCESS_ID: access, MOCK_ABUSE_NOTIFY_KEY: alertKey },
+      bindings: { MOCK_ACCESS_ID: access, MOCK_BETA_FAILURES: String(beta), MOCK_ABUSE_NOTIFY_KEY: alertKey },
       durableObjects: { FIXTURES: { className: 'Fixture', useSQLite: true } }
     }
   ]
@@ -144,6 +149,28 @@ try {
   } else if (lifecycle) {
     await smoke('tests/abuse_smoke.py', 'off');
     await proveLifecycle({ db, runtime, url, access, smoke });
+  } else if (beta) {
+    async function signInWhilePaused(key) {
+      const response = await fetch(new URL('/?/signIn&fixtureEnrollmentPaused', url), {
+        method: 'POST',
+        headers: { origin: url.origin, accept: 'text/html' },
+        body: new URLSearchParams({ previewKey: key }),
+        redirect: 'manual'
+      });
+      if (response.status === 503) {
+        assert.equal(response.headers.get('set-cookie'), null);
+        assert.match(await response.text(), /New enrollment is paused/);
+      }
+      return response.status;
+    }
+
+    assert.equal(await signInWhilePaused(previewKey), 503);
+    assert.equal(await db.prepare('SELECT count(*) FROM drive_beta_members').first('count(*)'), 0);
+    const seed = unstable_splitSqlQuery(await readFile('tests/fixtures/beta-usage.sql', 'utf8'));
+    await db.batch(seed.map((statement) => db.prepare(statement)));
+    await smoke('tests/beta_smoke.py');
+    const pausedStatuses = await Promise.all([previewKey, secondKey].map(signInWhilePaused));
+    assert.deepEqual(pausedStatuses.sort(), [303, 503]);
   } else {
     await smoke('tests/transfers_smoke.py');
   }
