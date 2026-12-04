@@ -4,7 +4,7 @@
 
 <svelte:head><title>{page.error?.message ?? 'Request failed'}</title></svelte:head>
 
-<main class="error-page">
+<section class="support-page">
   <h1>{page.error?.message ?? 'Request failed'}</h1>
   <p>Request ID <code data-request-id>{page.error?.requestId}</code></p>
   {#if page.error?.retryFiles}
@@ -13,4 +13,4 @@
   {:else}
     <a href="/">Go to files</a>
   {/if}
-</main>
+</section>

@@ -3,13 +3,19 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Request failed</title>
+  <title data-error-title>Request failed</title>
 </head>
 <body>
   <main>
-    <h1>Request failed</h1>
+    <h1 data-error-title>Request failed</h1>
     <p>Request ID <code data-request-id></code></p>
     <a href="/">Go to files</a>
+    <nav aria-label="Support">
+      <a href="/support">Help and FAQs</a>
+      <a href="/support/export">How to export your files</a>
+      <a href="/support/report" data-report-problem>Report a problem</a>
+      <a href="/support/contact">Contact support</a>
+    </nav>
   </main>
 </body>
 </html>

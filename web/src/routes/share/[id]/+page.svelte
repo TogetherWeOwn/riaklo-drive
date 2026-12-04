@@ -1,5 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
+  import RequestReference from '$lib/RequestReference.svelte';
   import type { PageProps } from './$types';
   let { data, form }: PageProps = $props();
 </script>
@@ -19,7 +20,7 @@
     {#if form?.reported}
       <p role="status">Report received. Request ID <code>{form.requestId}</code></p>
     {:else}
-      {#if form?.message}<p role="alert">{form.message} Request ID <code>{form.requestId}</code></p>{/if}
+      {#if form?.message}<p role="alert">{form.message} <RequestReference requestId={form.requestId} /></p>{/if}
       <form method="POST" action="?/report" aria-labelledby="report-title">
         <label for="reason">Reason (required)</label>
         <select id="reason" name="reason" required>

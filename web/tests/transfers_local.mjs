@@ -60,10 +60,13 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
   workers: [
     {
       name: 'web', compatibilityDate,
-      ...(lifecycle || beta ? {
-        modulesRoot: webBundle,
-        modules: ['fixture-worker.mjs', 'worker.js'].map((name) => ({ type: 'ESModule', path: webBundle + '/' + name }))
-      } : { modules: true, scriptPath: webBundle + '/worker.js' }),
+      modulesRoot: webBundle,
+      modules: [
+        ...(lifecycle || beta ? [{ type: 'ESModule', path: webBundle + '/fixture-worker.mjs' }] : []),
+        { type: 'ESModule', path: webBundle + '/worker.js' },
+        ...(await readdir(webBundle)).filter((name) => name.endsWith('.html'))
+          .map((name) => ({ type: 'Text', path: webBundle + '/' + name }))
+      ],
       bindings: {
         PREVIEW_HOST: '127.0.0.1', PREVIEW_MODE: 'library', PREVIEW_KEY: previewKey, PREVIEW_SECOND_KEY: secondKey,
         ...(lifecycle ? { DRIVE_LIFECYCLE_ENABLED: 'true', DRIVE_EXPORT_KEY: crypto.randomUUID() + crypto.randomUUID() } : {}),
