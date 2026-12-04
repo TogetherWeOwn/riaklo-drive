@@ -3,7 +3,7 @@ import { problem, type Problem } from '$lib/drive';
 import { activeSession } from '$lib/server/core';
 import { validId } from '$lib/server/entry-input';
 import { boundedBody, describe, unwrap } from '$lib/server/http';
-import { trashCutoff } from '$lib/server/lifecycle';
+import { RETENTION_MS, trashCutoff } from '$lib/server/lifecycle';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
 async function workspace(event: RequestEvent) {
@@ -21,7 +21,16 @@ export const load: PageServerLoad = async (event) => {
   const now = Date.now();
   const expired = !!closure && closure.deleteAfter <= now;
   const trash = expired ? null : await lifecycle.trashed(after, trashCutoff(now, closure?.deleteAfter));
-  return { closure, expired, trash };
+  return {
+    closure, expired,
+    trash: trash && {
+      next: trash.next,
+      entries: trash.entries.map((item) => ({
+        ...item,
+        deleteAfter: closure?.deleteAfter ?? item.trashedAt + RETENTION_MS
+      }))
+    }
+  };
 };
 
 function actionError(event: RequestEvent, code: Problem) {
