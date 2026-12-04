@@ -1,11 +1,11 @@
-name = "riaklo-drive-web"
+name = "riaklo-drive-web-local"
 main = "worker.ts"
 compatibility_date = "2026-12-04"
 compatibility_flags = ["enable_ctx_exports"]
 workers_dev = false
 preview_urls = false
 routes = []
-tail_consumers = [{ service = "riaklo-drive-telemetry" }]
+tail_consumers = [{ service = "riaklo-drive-telemetry-local" }]
 
 [assets]
 directory = ".svelte-kit/cloudflare"
@@ -42,6 +42,53 @@ DRIVE_ENROLLMENT_PAUSED = "false"
 DRIVE_READ_ONLY = "false"
 DRIVE_ABUSE_ENABLED = "false"
 DRIVE_PAID_PILOT_ENABLED = "false"
+
+[env.production]
+name = "riaklo-drive-web"
+workers_dev = false
+preview_urls = false
+routes = []
+# Activate only in the live beta release.
+# routes = [{ pattern = "drive.riaklo.com", custom_domain = true }]
+tail_consumers = [{ service = "riaklo-drive-telemetry" }]
+
+[env.production.assets]
+directory = ".svelte-kit/cloudflare"
+binding = "ASSETS"
+run_worker_first = true
+
+[env.production.vars]
+APP_NAME = "Riaklo Drive"
+GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
+DRIVE_LIFECYCLE_ENABLED = "false"
+DRIVE_ENROLLMENT_PAUSED = "false"
+DRIVE_READ_ONLY = "false"
+DRIVE_ABUSE_ENABLED = "false"
+DRIVE_PAID_PILOT_ENABLED = "false"
+
+[[env.production.analytics_engine_datasets]]
+binding = "DRIVE_SIGNALS"
+dataset = "drive_beta_signals"
+
+[[env.production.durable_objects.bindings]]
+name = "DRIVE_UPLOADS"
+class_name = "TransferUpload"
+
+[[env.production.migrations]]
+tag = "v1"
+new_sqlite_classes = ["TransferUpload"]
+
+[[env.production.d1_databases]]
+binding = "DRIVE_LIBRARY"
+database_name = "riaklo-drive-library"
+# The protected environment supplies the ID at release time.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[env.production.services]]
+binding = "DRIVE_STORAGE"
+service = "riaklo-drive"
 
 [env.test]
 name = "ts-riaklo-drivemvp-web"

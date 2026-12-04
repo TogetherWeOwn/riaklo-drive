@@ -116,15 +116,18 @@ export default {
     response.headers.delete('x-drive-signed-in');
     new Signals(env.DRIVE_SIGNALS).request(route, signedIn, status, duration);
     if (status >= 400) {
+      response.headers.set('cache-control', 'private, no-store');
       // Loopback logs keep the inbound URL out of the structured log metadata.
       const log = ctx.exports?.RequestLog as unknown as Service<RequestLog>;
       if (log) ctx.waitUntil(log.write({ requestId, route, status, duration_ms: duration }).catch(() => {}));
     }
     response.headers.set('x-request-id', requestId);
+    if (env.GIT_SHA) response.headers.set('x-app-revision', env.GIT_SHA);
     response.headers.set('referrer-policy', 'no-referrer');
     response.headers.set('x-content-type-options', 'nosniff');
-    if (!response.headers.get('content-type')?.startsWith('text/html')) return response;
+    if (!response.body || !response.headers.get('content-type')?.startsWith('text/html')) return response;
 
+    response.headers.delete('etag');
     const rewrite = new HTMLRewriter()
       .on('[data-request-id]', {
         element(element) { element.setInnerContent(requestId); }
@@ -136,7 +139,7 @@ export default {
     if (token && /^[a-f\d]{32}$/i.test(token)) {
       rewrite.on('body', {
         element(element) {
-          element.append(`<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"${token}"}'></script>`, { html: true });
+          element.append(`<script defer fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"${token}"}'></script>`, { html: true });
         }
       });
     }
