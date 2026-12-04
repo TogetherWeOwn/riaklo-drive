@@ -30,7 +30,9 @@ export const load: PageServerLoad = async (event) => {
   ]);
   return { preview, workspace: {
     mode: session.mode, member, lifecycle: !!session.lifecycle, closure: closure ?? null, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
-    uploads: session.uploads ? { pendingUploads, maxUploadBytes: session.uploads.maxUploadBytes } : null, quota: quota ?? null
+    uploads: session.uploads ? { pendingUploads, maxUploadBytes: session.uploads.maxUploadBytes } : null,
+    quota: quota?.ok ? quota.value : null,
+    quotaErrorId: quota?.ok === false ? event.locals.requestId : null
   } };
 };
 

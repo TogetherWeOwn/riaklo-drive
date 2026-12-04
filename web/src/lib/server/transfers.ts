@@ -1,4 +1,4 @@
-import { problem, type Result, type Upload, type UploadInput } from '../drive';
+import { ok, problem, type Result, type Upload, type UploadInput } from '../drive';
 import { MAX_TRANSFER_BYTES } from '../transfer-limits';
 import type { Library } from './library';
 import { Storage } from './storage';
@@ -23,10 +23,14 @@ export class Transfers {
 
   async quota() {
     if (this.betaMaxFileBytes === undefined) return null;
-    const [limit, usage] = await Promise.all([
-      new Storage(this.service).evaluationLimit(), this.library.storageUsage()
-    ]);
-    return { ...usage, limit };
+    try {
+      const [limit, usage] = await Promise.all([
+        new Storage(this.service).evaluationLimit(), this.library.storageUsage()
+      ]);
+      return ok({ ...usage, limit });
+    } catch {
+      return problem('unavailable');
+    }
   }
 
   async beginUpload(input: UploadInput): Promise<Result<Upload>> {

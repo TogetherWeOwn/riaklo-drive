@@ -15,6 +15,7 @@ type UploadState = {
   owner: Owner;
   uploadId?: string;
   parts: { digest: string; etag?: string }[];
+  startFailed?: boolean;
   // Persist deletion intent before the first destructive S3 call.
   discarding?: boolean;
 };
@@ -54,6 +55,7 @@ export class TransferUpload extends DurableObject<Binding> {
       if (await this.ctx.storage.get('discarded')) return problem('expired');
       const state = await this.ctx.storage.get<UploadState>('upload') ?? { owner, parts: [] };
       if (state.discarding) return problem('expired');
+      if (state.startFailed) return problem('unavailable');
       if (row) {
         if (row.name !== name || row.parent !== input.parent || row.pendingSize !== input.size) {
           return problem('duplicate');
@@ -71,10 +73,12 @@ export class TransferUpload extends DurableObject<Binding> {
         try {
           state.uploadId = await this.storage().request<string>(row.objectKey, 'POST');
         } catch {
-          // No part can be written before we have an upload ID. An S3 lifecycle
-          // rule reclaims a multipart session if its initiation reply was lost.
-          await library.discard(input.id);
-          await this.ctx.storage.delete('upload');
+          // No part can be sent before initiation succeeds. Set the retry alarm
+          // before D1 cleanup so an interrupted request can release the reservation.
+          state.startFailed = true;
+          await this.save(state);
+          await this.ctx.storage.setAlarm(Date.now() + CLEANUP_RETRY);
+          await this.discardWithRetry(owner);
           return problem('unavailable');
         }
         await this.save(state);
@@ -158,12 +162,14 @@ export class TransferUpload extends DurableObject<Binding> {
       return await this.ctx.storage.get('discarded') ? ok(null) : problem('missing');
     }
     const state = await this.ctx.storage.get<UploadState>('upload') ?? { owner, parts: [] };
-    state.discarding = true;
-    await this.save(state);
-    if (state.uploadId) await this.storage().request<null>(row.objectKey, 'DELETE', { uploadId: state.uploadId });
-    // Completion may have succeeded at S3 before publication failed at D1.
-    await this.storage().request<null>(row.objectKey, 'DELETE');
-    await this.ctx.storage.put('discarded', true);
+    if (!state.startFailed) {
+      state.discarding = true;
+      await this.save(state);
+      if (state.uploadId) await this.storage().request<null>(row.objectKey, 'DELETE', { uploadId: state.uploadId });
+      // Completion may have succeeded at S3 before publication failed at D1.
+      await this.storage().request<null>(row.objectKey, 'DELETE');
+      await this.ctx.storage.put('discarded', true);
+    }
     await library.discard(owner.id);
     await this.ctx.storage.delete('upload');
     return ok(null);

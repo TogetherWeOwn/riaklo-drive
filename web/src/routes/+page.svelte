@@ -199,6 +199,9 @@
           <p role="status" data-storage-remaining={remaining}>{bytes(remaining, 1000)} of {bytes(library.quota.limit, 1000)} available</p>
         {:else if library}
           <p data-storage-bytes={library.listing.used}>{bytes(library.listing.used)} used</p>
+          {#if library.quotaErrorId}
+            <p role="status">Storage availability could not be loaded. Request ID <code>{library.quotaErrorId}</code></p>
+          {/if}
         {/if}
       </section>
       <form class="account" method="POST" action="?/signOut" use:enhance>

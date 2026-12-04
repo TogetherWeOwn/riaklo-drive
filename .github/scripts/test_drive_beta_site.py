@@ -142,7 +142,7 @@ def cleanup(resources):
             cloudflare("DELETE", path)
             if read_back:
                 cloudflare("GET", read_back, status=404)
-        except RuntimeError as error:
+        except (RuntimeError, OSError) as error:
             failed.append(str(error))
     if failed:
         raise RuntimeError(f"Test site cleanup failed: {', '.join(failed)}")
