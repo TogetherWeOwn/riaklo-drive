@@ -38,6 +38,8 @@ export const problems = {
   incomplete: [409, 'The upload is incomplete. Retry the upload.'],
   partMismatch: [409, 'Choose the original file to resume this upload.'],
   tooLarge: [413, 'The file exceeds the upload limit.'],
+  accountClosed: [409, 'This workspace is closed.'],
+  pendingInTrash: [409, 'Finish or discard uploads in this item before moving it to Trash.'],
   quota: [409, 'There is insufficient space in your storage quota.'],
   workspaceFull: [409, 'This preview has reached its item limit.'],
   pendingUploadsFull: [409, 'Finish or discard a pending upload before starting another.'],

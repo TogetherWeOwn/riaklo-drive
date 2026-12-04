@@ -11,6 +11,7 @@ export const PUT: RequestHandler = async (event) => {
   const session = await activeSession(event);
   if (!session) return reply(problem('unauthorized'), event);
   if (!session.uploads) return reply(problem('unavailable'), event);
+  if (session.mode === 'library' && await session.lifecycle?.state()) return reply(problem('accountClosed'), event);
   const { id, part } = event.params;
   if (!validId(id) || !/^[1-9]\d{0,3}$/.test(part)) return reply(problem('invalid'), event);
   const bytes = await boundedBody(event.request, session.mode === 'library' ? PART_BYTES : PREVIEW_PART_BYTES);

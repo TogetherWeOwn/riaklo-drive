@@ -1,0 +1,49 @@
+import { fail, redirect } from '@sveltejs/kit';
+import { problem, type Problem } from '$lib/drive';
+import { activeSession } from '$lib/server/core';
+import { validId } from '$lib/server/entry-input';
+import { boundedBody, describe, unwrap } from '$lib/server/http';
+import { trashCutoff } from '$lib/server/lifecycle';
+import type { Actions, PageServerLoad, RequestEvent } from './$types';
+
+async function workspace(event: RequestEvent) {
+  const session = await activeSession(event);
+  if (!session) return unwrap(problem('unauthorized'), event);
+  if (session.mode !== 'library' || !session.lifecycle) return unwrap(problem('unavailable'), event);
+  return session.lifecycle;
+}
+
+export const load: PageServerLoad = async (event) => {
+  const lifecycle = await workspace(event);
+  const after = event.url.searchParams.get('after') ?? '';
+  if (after && !validId(after)) return unwrap(problem('invalid'), event);
+  const closure = await lifecycle.state();
+  const now = Date.now();
+  const expired = !!closure && closure.deleteAfter <= now;
+  const trash = expired ? null : await lifecycle.trashed(after, trashCutoff(now, closure?.deleteAfter));
+  return { closure, expired, trash };
+};
+
+function actionError(event: RequestEvent, code: Problem) {
+  const { status, ...data } = describe(code, event.locals.requestId);
+  return fail(status, data);
+}
+
+export const actions: Actions = {
+  restore: async (event) => {
+    const lifecycle = await workspace(event);
+    const body = await boundedBody(event.request, 128);
+    const id = body && new URLSearchParams(new TextDecoder().decode(body)).get('id');
+    if (!id || !validId(id)) return actionError(event, 'invalid');
+    const result = await lifecycle.restore(id);
+    return result.ok ? { message: 'Item restored.' } : actionError(event, result.problem);
+  },
+  close: async (event) => {
+    const lifecycle = await workspace(event);
+    const body = await boundedBody(event.request, 128);
+    const confirm = body && new URLSearchParams(new TextDecoder().decode(body)).get('confirm');
+    if (confirm !== 'close') return actionError(event, 'invalid');
+    await lifecycle.close();
+    redirect(303, '/data');
+  }
+};

@@ -18,8 +18,9 @@ export const POST: RequestHandler = async (event) => {
     return reply(problem('invalid'), event);
   }
   if (!input || typeof input.id !== 'string' || !validId(input.id)) return reply(problem('invalid'), event);
-  if (input.operation === 'complete') return reply(await session.uploads.completeUpload(input.id), event);
   if (input.operation === 'abort') return reply(await session.uploads.abortUpload(input.id), event);
+  if (session.mode === 'library' && await session.lifecycle?.state()) return reply(problem('accountClosed'), event);
+  if (input.operation === 'complete') return reply(await session.uploads.completeUpload(input.id), event);
   if (input.operation !== 'start' || typeof input.name !== 'string' || !Number.isSafeInteger(input.size) ||
       (input.parent !== null && (typeof input.parent !== 'string' || !validId(input.parent)))) {
     return reply(problem('invalid'), event);

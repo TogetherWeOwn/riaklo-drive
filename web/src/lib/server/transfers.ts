@@ -1,4 +1,4 @@
-import { ok, problem, type UploadInput } from '../drive';
+import { problem, type UploadInput } from '../drive';
 import type { Library } from './library';
 import { Storage } from './storage';
 import type { TransferUpload } from './transfer-upload';
@@ -33,18 +33,7 @@ export class Transfers {
 
   async download(id: string) {
     const row = await this.library.transfer(id);
-    if (!row || row.pendingSize !== null) return problem('missing');
-    try {
-      const url = await new Storage(this.service).request<string>(row.objectKey, 'GET');
-      // Keep the short-lived bearer URL and storage location inside the Worker.
-      const file = await fetch(url, { redirect: 'manual', cache: 'no-store' });
-      if (file.status !== 200 || file.headers.get('content-length') !== String(row.size)) {
-        await file.body?.cancel();
-        return problem('unavailable');
-      }
-      return ok({ name: row.name, body: file.body, size: row.size });
-    } catch {
-      return problem('unavailable');
-    }
+    if (!row || row.pendingSize !== null || row.trashRoot !== null) return problem('missing');
+    return new Storage(this.service).download(row);
   }
 }

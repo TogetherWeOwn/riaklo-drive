@@ -1,3 +1,5 @@
+import { ok, problem } from '../drive';
+
 const serviceUrl = 'https://storage.internal/objects/';
 
 export class Storage {
@@ -13,5 +15,20 @@ export class Storage {
     const response = await this.service.fetch(url, { method, body: options.body });
     if (!response.ok) throw new Error('Storage request failed');
     return response.json<T>();
+  }
+
+  async download(row: { objectKey: string; name: string; size: number }) {
+    try {
+      const url = await this.request<string>(row.objectKey, 'GET');
+      // Keep the upstream bearer URL and object location inside the Worker.
+      const file = await fetch(url, { redirect: 'manual', cache: 'no-store' });
+      if (file.status !== 200 || file.headers.get('content-length') !== String(row.size)) {
+        await file.body?.cancel();
+        return problem('unavailable');
+      }
+      return ok({ name: row.name, body: file.body, size: row.size });
+    } catch {
+      return problem('unavailable');
+    }
   }
 }

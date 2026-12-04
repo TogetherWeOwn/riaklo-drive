@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
+import { proveLifecycle } from './lifecycle_local.mjs';
 
 const compatibilityDate = '2026-12-04';
 const previewKey = crypto.randomUUID();
 const secondKey = crypto.randomUUID();
 const access = crypto.randomUUID();
+const lifecycle = process.argv.includes('--lifecycle');
 
 const api = {
   compatibilityDate,
@@ -19,14 +21,33 @@ const api = {
   ]
 };
 
+const webBundle = lifecycle ? '.svelte-kit/lifecycle-worker' : '.svelte-kit/transfer-worker';
+if (lifecycle) {
+  // Local-only entry point for driving the real scheduled handler deterministically.
+  await writeFile(webBundle + '/schedule-test.mjs', `
+    import app from './worker.js';
+    export * from './worker.js';
+    export default {
+      fetch(request, env, ctx) {
+        if (new URL(request.url).pathname !== '/__scheduled') return app.fetch(request, env, ctx);
+        return app.scheduled({ scheduledTime: Date.now() }, env, ctx).then(() => new Response(null, { status: 204 }));
+      }
+    };
+  `);
+}
 const runtime = new Miniflare(convertV4MiniflareOptions({
   host: '127.0.0.1',
   port: 0,
   workers: [
     {
-      name: 'web', compatibilityDate, modules: true, scriptPath: '.svelte-kit/transfer-worker/worker.js',
+      name: 'web', compatibilityDate,
+      ...(lifecycle ? {
+        modulesRoot: webBundle,
+        modules: ['schedule-test.mjs', 'worker.js'].map((name) => ({ type: 'ESModule', path: webBundle + '/' + name }))
+      } : { modules: true, scriptPath: webBundle + '/worker.js' }),
       bindings: {
         PREVIEW_HOST: '127.0.0.1', PREVIEW_MODE: 'library', PREVIEW_KEY: previewKey, PREVIEW_SECOND_KEY: secondKey,
+        ...(lifecycle ? { DRIVE_LIFECYCLE_ENABLED: 'true', DRIVE_EXPORT_KEY: crypto.randomUUID() + crypto.randomUUID() } : {}),
         CF_WEB_ANALYTICS_TOKEN: '00000000000000000000000000000000'
       },
       serviceBindings: { DRIVE_STORAGE: 'api', ASSETS: () => new Response(null, { status: 404 }) },
@@ -62,12 +83,20 @@ try {
     const statements = unstable_splitSqlQuery(await readFile(`migrations/${migration}`, 'utf8'));
     await db.batch(statements.map((statement) => db.prepare(statement)));
   }
-  const smoke = spawn('python3', ['tests/transfers_smoke.py'], {
-    env: { ...process.env, TRANSFER_TEST_URL: url.origin, PREVIEW_KEY: previewKey, PREVIEW_SECOND_KEY: secondKey },
-    stdio: 'inherit'
-  });
-  const [code] = await once(smoke, 'exit');
-  process.exitCode = code ?? 1;
+  async function smoke(file, ...args) {
+    const child = spawn('python3', [file, ...args], {
+      env: { ...process.env, TRANSFER_TEST_URL: url.origin, PREVIEW_KEY: previewKey, PREVIEW_SECOND_KEY: secondKey },
+      stdio: 'inherit'
+    });
+    const [code] = await once(child, 'exit');
+    if (code !== 0) throw new Error('Integration smoke failed');
+  }
+
+  if (lifecycle) {
+    await proveLifecycle({ db, runtime, url, access, smoke });
+  } else {
+    await smoke('tests/transfers_smoke.py');
+  }
 } finally {
   await runtime.dispose();
 }

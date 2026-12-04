@@ -6,7 +6,7 @@ import { Library, parseLibraryPage } from '../src/lib/server/library.ts';
 import { type Result } from '../src/lib/drive.ts';
 
 const fixture = readFileSync(new URL('./fixtures/library.sql', import.meta.url), 'utf8');
-const schema = ['0001_library', '0002_transfers'].map((migration) =>
+const schema = ['0001_library', '0002_transfers', '0003_lifecycle'].map((migration) =>
   readFileSync(new URL(`../migrations/${migration}.sql`, import.meta.url), 'utf8')
 ).join('\n');
 const memberA = '4fb28b99-fb58-4396-8ca6-cc8450dee650';

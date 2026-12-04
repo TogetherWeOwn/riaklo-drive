@@ -38,3 +38,14 @@ export async function boundedBody(request: Request, limit: number) {
     reader.releaseLock();
   }
 }
+
+export function attachment(name: string, body: BodyInit | null, size?: number) {
+  const filename = encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16));
+  const headers = new Headers({
+    'content-disposition': `attachment; filename*=UTF-8''${filename}`,
+    'content-type': 'application/octet-stream',
+    'content-security-policy': "default-src 'none'; sandbox"
+  });
+  if (size !== undefined) headers.set('content-length', String(size));
+  return new Response(body, { headers });
+}

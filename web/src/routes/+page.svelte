@@ -175,6 +175,7 @@
       <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>{data.appName}</a>
       <nav aria-label="Workspace">
         <a class="sidebar-link" href="/" aria-current={folder ? undefined : 'page'}><span class="folder-icon" aria-hidden="true"></span>My files</a>
+        {#if library?.lifecycle}<a class="sidebar-link" href="/data">Trash and export</a>{/if}
       </nav>
       <section class="storage" aria-labelledby="storage-heading">
         <h2 id="storage-heading">Storage</h2>
@@ -209,7 +210,9 @@
           <h1 bind:this={heading} tabindex="-1">{title}</h1>
           {#if transfers}<p>{transfers.entries.length} {transfers.entries.length === 1 ? 'item' : 'items'}</p>{/if}
         </div>
-        {#if !moving}
+        {#if library?.closure}
+          <a href="/data">Export files from this closed workspace</a>
+        {:else if !moving}
           <div class="actions">
             <button type="button" class="secondary" onclick={() => show('folder')}>New folder</button>
             {#if uploads}
@@ -255,7 +258,7 @@
       {:else if form?.requestId && form.requestId !== handledDialogErrorId}
         <p class="notice error" role="alert">{form.message} <small>Request ID <code>{form.requestId}</code></small></p>
       {/if}
-      {#each (uploads?.pendingUploads ?? []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
+      {#each (library?.closure ? [] : uploads?.pendingUploads ?? []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
         <form class="transfer pending" method="POST" action={actionUrl('discard')} use:enhance>
           <div><strong>{pending.name}</strong><p>Upload pending · {bytes(pending.size)} reserved</p></div>
           <input type="hidden" name="id" value={pending.id} />
@@ -289,11 +292,19 @@
                       {#if entry.kind === 'file' && (transfers || (library?.uploads && entry.stored))}
                         <a class="plain" aria-label={'Download ' + entry.name} href={'/api/download/' + entry.id} data-sveltekit-reload>Download</a>
                       {/if}
-                      <button type="button" class="plain" aria-label={'Rename ' + entry.name} onclick={() => show('rename', entry)}>Rename</button>
+                      {#if !library?.closure}
+                        <button type="button" class="plain" aria-label={'Rename ' + entry.name} onclick={() => show('rename', entry)}>Rename</button>
+                      {/if}
                       {#if transfers}
                         <button type="button" class="plain" aria-label={'Delete ' + entry.name} onclick={() => show('delete', entry)}>Delete</button>
-                      {:else}
+                      {:else if !library?.closure}
                         <a class="plain" aria-label={'Move ' + entry.name} href={folderUrl(folder, entry.id)}>Move</a>
+                        {#if library?.lifecycle}
+                          <form method="POST" action={actionUrl('trash')} use:enhance aria-label={'Move ' + entry.name + ' to Trash'}>
+                            <input type="hidden" name="id" value={entry.id} />
+                            <button type="submit" class="plain">Move to Trash</button>
+                          </form>
+                        {/if}
                       {/if}
                     </div>
                   </td>{/if}

@@ -1,6 +1,7 @@
 import { ok, problem, type CoreClient } from '$lib/drive';
 import { validId } from './entry-input';
 import { Library } from './library';
+import { Lifecycle } from './lifecycle';
 import { Transfers } from './transfers';
 import type { TransferUpload } from './transfer-upload';
 import type { RequestEvent } from '@sveltejs/kit';
@@ -23,6 +24,8 @@ export interface WorkerEnv {
   PREVIEW_MODE?: string;
   DRIVE_LIBRARY?: D1Database;
   DRIVE_STORAGE?: Fetcher;
+  DRIVE_EXPORT_KEY?: string;
+  DRIVE_LIFECYCLE_ENABLED?: string;
   DRIVE_UPLOADS?: DurableObjectNamespace<TransferUpload>;
   PREVIEW_WORKSPACES?: DurableObjectNamespace<PreviewWorkspace>;
 }
@@ -130,8 +133,15 @@ export async function activeSession(event: RequestEvent) {
     const uploads = env?.DRIVE_UPLOADS && env.DRIVE_STORAGE
       ? new Transfers(member.accountId, files, env.DRIVE_UPLOADS, env.DRIVE_STORAGE)
       : undefined;
-    return { mode: 'library' as const, member, files, uploads };
+    const lifecycle = env?.DRIVE_LIFECYCLE_ENABLED === 'true' && uploads ? new Lifecycle(config.library.db, member.accountId) : undefined;
+    return { mode: 'library' as const, member, files, uploads, lifecycle };
   }
   const files = previewWorkspace(event);
   return files ? { mode: 'transfers' as const, member, files, uploads: files } : null;
+}
+
+export function exportKey(event: RequestEvent) {
+  const env = event.platform?.env;
+  const key = env?.DRIVE_EXPORT_KEY;
+  if (env?.DRIVE_LIFECYCLE_ENABLED === 'true' && previewConfig(event)?.library && key && /^[A-Za-z0-9_-]{43,128}$/.test(key)) return key;
 }

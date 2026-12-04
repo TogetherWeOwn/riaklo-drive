@@ -89,8 +89,9 @@ export class Fixture extends DurableObject {
 export default {
   fetch(request, env) {
     const { pathname, searchParams } = new URL(request.url);
-    const match = /^\/drive-fixtures\/lanes\/drivetransfers\/([a-f0-9-]{36})$/.exec(pathname);
-    if (!match) return s3error(404, 'NoSuchKey');
+    const prefix = '/drive-fixtures/lanes/' + (env.MOCK_LANE ?? 'drivetransfers') + '/';
+    const key = pathname.slice(prefix.length);
+    if (!pathname.startsWith(prefix) || !/^[a-f0-9-]{36}$/.test(key)) return s3error(404, 'NoSuchKey');
     const credential = request.method === 'GET'
       ? searchParams.get('X-Amz-Credential')?.split('/')[0]
       : /(?:^| )Credential=([^/]+)\//.exec(request.headers.get('authorization') ?? '')?.[1];
@@ -102,6 +103,6 @@ export default {
       searchParams.get('X-Amz-Expires') !== '60' ||
       !/^[a-f0-9]{64}$/.test(searchParams.get('X-Amz-Signature') ?? '')
     )) return s3error(403, 'AccessDenied');
-    return env.FIXTURES.getByName(match[1]).fetch(request);
+    return env.FIXTURES.getByName(key).fetch(request);
   }
 };

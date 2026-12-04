@@ -57,3 +57,22 @@ node tests/transfers_local.mjs
 This runs both Worker bundles, D1 and the synthetic S3 double in local workerd. GitHub CI fetches the locked private dependency with the `CORE_S3_READ_TOKEN` Actions secret. Its GitHub credential needs only contents read on the core repository.
 
 For a workers.dev smoke, create the lane's D1 database, deploy the fixture S3 Worker in `tests/mock-s3/`, and deploy both Workers with their `transfers` environment. Apply both D1 migrations. The private fixture Rust Worker enables `KOFRA_TENANT_ENABLED` for this environment. Use `drive-fixtures` as `KOFRA_BUCKET`, the mock HTTPS origin as `KOFRA_ENDPOINT` and `test` as `KOFRA_REGION`. Give the fixture Worker a random `MOCK_ACCESS_ID` secret and set the same value as `KOFRA_ACCESS_KEY_ID` in the private Rust Worker's secrets. Use a throwaway `KOFRA_SECRET_ACCESS_KEY`. Configure preview keys, build revision and Web Analytics as for the library site above. Run `python3 tests/transfers_smoke.py` with `TRANSFER_TEST_URL`, `PREVIEW_KEY`, `PREVIEW_SECOND_KEY` and `TRANSFER_TEST_SHA` (the deployed `GIT_SHA`) in the environment. Delete all three Workers, the lane database and its Web Analytics registration after proof.
+
+## Trash, export and closed workspaces
+
+The synthetic `lifecycle` environment uses the same private storage service and adds a scheduled retention sweep. Apply all D1 migrations and set a random URL-safe 32-byte `DRIVE_EXPORT_KEY` as a Worker secret. Configure the exact workers.dev test hostname, preview keys and Web Analytics as above. The lifecycle mock uses `MOCK_LANE=drivetrashexport` and its own Worker and Durable Objects.
+
+Trash keeps the folder tree and storage usage until permanent deletion. Restore puts a selected root back under its original parent if available, or in My files if its parent is unavailable. A conflicting name must be resolved before restore. An unfinished upload must be completed or discarded before its containing folder can go to Trash.
+
+The JSON export uses entry IDs and parent IDs to describe the tree. Follow `next` while signed in for every page and resolve each `download` path against the manifest's `origin`. These links grant access to one file each for up to 15 minutes. A fresh export issues new links. The manifest includes retained Trash and omits uncommitted uploads.
+
+Closing a synthetic workspace is permanent and stops edits and uploads. The signed-in member can still export retained files including Trash for 30 days. At the deadline the scheduled handler deletes entries in bounded batches, confirming each object deletion before removing its metadata. A minimal closure record preserves the write block while the identity still exists. Live closure must be connected to the shared account lifecycle and reviewed by Privacy & Legal.
+
+After building both Workers as for transfers, run the focused integration proof from `web/`.
+
+```sh
+npx --no-install wrangler deploy --env lifecycle --dry-run --outdir .svelte-kit/lifecycle-worker
+node tests/transfers_local.mjs --lifecycle
+```
+
+On an isolated site, run `python3 tests/lifecycle_smoke.py prepare`, set only the synthetic Trash entry's timestamp more than 30 days in the past, then verify the scheduled handler removes its row and mock object. Run the `close` phase and verify the closure deadline is 30 days ahead. Backdate that deadline and wait for the cron to remove the closed member's entries and mock objects. Run the `removed` phase to verify the other member's export still matches its source. Delete the Workers, D1 database, and analytics registration afterwards.
