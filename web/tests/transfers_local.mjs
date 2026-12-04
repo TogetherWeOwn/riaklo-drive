@@ -24,15 +24,16 @@ const api = {
 };
 
 const webBundle = lifecycle ? '.svelte-kit/lifecycle-worker' : '.svelte-kit/transfer-worker';
-if (lifecycle) {
-  // Local-only entry point for driving the real scheduled handler deterministically.
-  await writeFile(webBundle + '/schedule-test.mjs', `
+if (lifecycle || beta) {
+  // Local-only entry point for invoking scheduled work and toggling a release control.
+  await writeFile(webBundle + '/fixture-worker.mjs', `
     import app from './worker.js';
     export * from './worker.js';
     export default {
       fetch(request, env, ctx) {
         const url = new URL(request.url);
         if (url.searchParams.has('fixtureLifecycleOff')) env = { ...env, DRIVE_LIFECYCLE_ENABLED: 'false' };
+        if (url.searchParams.has('fixtureEnrollmentPaused')) env = { ...env, DRIVE_ENROLLMENT_PAUSED: 'true' };
         if (url.pathname !== '/__scheduled') return app.fetch(request, env, ctx);
         if (url.searchParams.has('fixtureStorageUnavailable')) {
           env = { ...env, DRIVE_STORAGE: { fetch: () => new Response(null, { status: 503 }) } };
@@ -51,9 +52,9 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
   workers: [
     {
       name: 'web', compatibilityDate,
-      ...(lifecycle ? {
+      ...(lifecycle || beta ? {
         modulesRoot: webBundle,
-        modules: ['schedule-test.mjs', 'worker.js'].map((name) => ({ type: 'ESModule', path: webBundle + '/' + name }))
+        modules: ['fixture-worker.mjs', 'worker.js'].map((name) => ({ type: 'ESModule', path: webBundle + '/' + name }))
       } : { modules: true, scriptPath: webBundle + '/worker.js' }),
       bindings: {
         PREVIEW_HOST: '127.0.0.1', PREVIEW_MODE: 'library', PREVIEW_KEY: previewKey, PREVIEW_SECOND_KEY: secondKey,
@@ -107,9 +108,27 @@ try {
   if (lifecycle) {
     await proveLifecycle({ db, runtime, url, access, smoke });
   } else if (beta) {
+    async function signInWhilePaused(key) {
+      const response = await fetch(new URL('/?/signIn&fixtureEnrollmentPaused', url), {
+        method: 'POST',
+        headers: { origin: url.origin, accept: 'text/html' },
+        body: new URLSearchParams({ previewKey: key }),
+        redirect: 'manual'
+      });
+      if (response.status === 503) {
+        assert.equal(response.headers.get('set-cookie'), null);
+        assert.match(await response.text(), /New enrollment is paused/);
+      }
+      return response.status;
+    }
+
+    assert.equal(await signInWhilePaused(previewKey), 503);
+    assert.equal(await db.prepare('SELECT count(*) FROM drive_beta_members').first('count(*)'), 0);
     const seed = unstable_splitSqlQuery(await readFile('tests/fixtures/beta-usage.sql', 'utf8'));
     await db.batch(seed.map((statement) => db.prepare(statement)));
     await smoke('tests/beta_smoke.py');
+    const pausedStatuses = await Promise.all([previewKey, secondKey].map(signInWhilePaused));
+    assert.deepEqual(pausedStatuses.sort(), [303, 503]);
   } else {
     await smoke('tests/transfers_smoke.py');
   }

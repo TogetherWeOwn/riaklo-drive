@@ -4,6 +4,7 @@ import { activeSession } from '$lib/server/core';
 import { validId } from '$lib/server/entry-input';
 import { boundedBody, describe, unwrap } from '$lib/server/http';
 import { RETENTION_MS, trashCutoff } from '$lib/server/lifecycle';
+import { driveReadOnly } from '$lib/server/release-controls';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
 async function workspace(event: RequestEvent) {
@@ -22,7 +23,7 @@ export const load: PageServerLoad = async (event) => {
   const expired = !!closure && closure.deleteAfter <= now;
   const trash = expired ? null : await lifecycle.trashed(after, trashCutoff(now, closure?.deleteAfter));
   return {
-    closure, expired,
+    closure, expired, readOnly: driveReadOnly(event),
     trash: trash && {
       next: trash.next,
       entries: trash.entries.map((item) => ({
@@ -41,6 +42,7 @@ function actionError(event: RequestEvent, code: Problem) {
 export const actions: Actions = {
   restore: async (event) => {
     const lifecycle = await workspace(event);
+    if (driveReadOnly(event)) return actionError(event, 'readOnly');
     const body = await boundedBody(event.request, 128);
     const id = body && new URLSearchParams(new TextDecoder().decode(body)).get('id');
     if (!id || !validId(id)) return actionError(event, 'invalid');
@@ -49,6 +51,7 @@ export const actions: Actions = {
   },
   close: async (event) => {
     const lifecycle = await workspace(event);
+    if (driveReadOnly(event)) return actionError(event, 'readOnly');
     const body = await boundedBody(event.request, 128);
     const confirm = body && new URLSearchParams(new TextDecoder().decode(body)).get('confirm');
     if (confirm !== 'close') return actionError(event, 'invalid');

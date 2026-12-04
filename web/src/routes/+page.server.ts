@@ -1,27 +1,34 @@
-import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
+import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { problem, type Problem } from '$lib/drive';
 import { activeSession, coreClient, isPreview, sessionCookie } from '$lib/server/core';
 import { boundedBody, describe, unwrap } from '$lib/server/http';
 import { validId } from '$lib/server/entry-input';
 import { Signals } from '$lib/server/signals';
+import { driveReadOnly } from '$lib/server/release-controls';
 import { parseLibraryPage } from '$lib/server/library';
 import { PREVIEW_SESSION_SECONDS } from '$lib/server/preview-files';
 import type { Actions, PageServerLoad } from './$types';
 
+function filesUnavailable(event: RequestEvent): never {
+  error(503, { message: 'Your files could not be opened.', requestId: event.locals.requestId, retryFiles: true });
+}
+
 export const load: PageServerLoad = async (event) => {
   const start = Date.now();
   const preview = isPreview(event);
-  const session = await activeSession(event);
+  const session = await activeSession(event).catch(() => filesUnavailable(event));
+  const readOnly = driveReadOnly(event);
   const folder = event.url.searchParams.get('folder') || null;
-  if (!session) return { preview, workspace: null };
+  if (!session) return { preview, readOnly, workspace: null };
   if (folder && !validId(folder)) unwrap(problem('missing'), event);
   const member = { name: session.member.name };
   if (session.mode === 'transfers') {
-    return { preview, workspace: { mode: session.mode, member, listing: unwrap(await session.files.list(folder), event) } };
+    const listing = await session.files.list(folder).catch(() => filesUnavailable(event));
+    return { preview, readOnly, workspace: { mode: session.mode, member, listing: unwrap(listing, event) } };
   }
-  const closure = await session.lifecycle?.state();
+  const closure = await session.lifecycle?.state().catch(() => filesUnavailable(event));
   if (closure && closure.deleteAfter <= Date.now()) redirect(303, '/data');
-  const moving = closure ? null : event.url.searchParams.get('move');
+  const moving = closure || readOnly ? null : event.url.searchParams.get('move');
   if (moving !== null && !validId(moving)) unwrap(problem('missing'), event);
   const page = unwrap(parseLibraryPage(event.url.searchParams), event);
   const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
@@ -37,10 +44,10 @@ export const load: PageServerLoad = async (event) => {
       }
     ),
     moving ? session.files.find(moving) : null,
-    session.uploads && !moving ? session.files.pending(folder) : [],
+    session.uploads && !moving && !readOnly ? session.files.pending(folder) : [],
     session.uploads?.quota()
-  ]);
-  return { preview, workspace: {
+  ]).catch(() => filesUnavailable(event));
+  return { preview, readOnly, workspace: {
     mode: session.mode, member, lifecycle: !!session.lifecycle, closure: closure ?? null, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
     uploads: session.uploads ? { pendingUploads, maxUploadBytes: session.uploads.maxUploadBytes } : null,
     quota: quota?.ok ? quota.value : null,
@@ -50,7 +57,16 @@ export const load: PageServerLoad = async (event) => {
 
 function actionError(event: RequestEvent, code: Problem, action: string) {
   const { status, message, requestId } = describe(code, event.locals.requestId);
-  return fail(status, { message, requestId, action });
+  if (action !== 'signIn') return fail(status, { message, requestId, action });
+  const signInMessage = {
+    forbidden: 'The preview key could not be verified. Check it and try again.',
+    invalid: 'Sign-in details could not be read. Enter them again and retry.',
+    unavailable: 'Sign-in could not open your workspace. Try again in a moment.'
+  };
+  return fail(status, {
+    message: code in signInMessage ? signInMessage[code as keyof typeof signInMessage] : message,
+    requestId, action, problem: code
+  });
 }
 
 async function readForm(request: Request) {
@@ -68,6 +84,7 @@ async function readForm(request: Request) {
 async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'move' | 'delete' | 'discard' | 'trash') {
   const session = await activeSession(event);
   if (!session) return actionError(event, 'unauthorized', action);
+  if (driveReadOnly(event)) return actionError(event, 'readOnly', action);
   const form = await readForm(event.request);
   if (!form) return actionError(event, 'invalid', action);
   const name = form.get('name');
@@ -117,16 +134,19 @@ export const actions: Actions = {
   signIn: async (event) => {
     const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
     signals.signIn('attempt');
-    const form = await readForm(event.request);
+    const form = await readForm(event.request).catch(() => undefined);
     if (!form) return actionError(event, 'invalid', 'signIn');
     const key = form.get('previewKey');
     const core = coreClient(event);
     const credential = event.cookies.get(sessionCookie(event.url));
-    if (credential && await core.session(credential)) {
+    const member = credential ? await core.session(credential).catch(() => undefined) : null;
+    if (member === undefined) return actionError(event, 'unavailable', 'signIn');
+    if (member) {
       signals.signIn('existing');
       redirect(303, '/');
     }
-    const result = await core.signIn({ returnTo: event.url.origin, previewKey: typeof key === 'string' ? key : undefined });
+    const result = await core.signIn({ returnTo: event.url.origin, previewKey: typeof key === 'string' ? key : undefined })
+      .catch(() => problem('unavailable'));
     if (!result.ok) return actionError(event, result.problem, 'signIn');
     if (result.value.kind === 'redirect') {
       signals.signIn('redirect');

@@ -39,6 +39,8 @@ export const problems = {
   incomplete: [409, 'The upload is incomplete. Retry the upload.'],
   partMismatch: [409, 'Choose the original file to resume this upload.'],
   tooLarge: [413, 'The file exceeds the upload limit.'],
+  enrollmentPaused: [503, 'New enrollment is paused. If you have not enrolled yet, try again when enrollment reopens.'],
+  readOnly: [503, 'The workspace is read-only. You can still download and export files. Try making changes again later.'],
   accountClosed: [409, 'This workspace is closed.'],
   pendingInTrash: [409, 'Finish or discard uploads in this item before moving it to Trash.'],
   quota: [409, 'There is insufficient space in your storage quota.'],
