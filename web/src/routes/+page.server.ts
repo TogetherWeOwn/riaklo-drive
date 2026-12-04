@@ -4,11 +4,13 @@ import { activeSession, coreClient, isPreview, sessionCookie } from '$lib/server
 import { boundedBody, describe, unwrap } from '$lib/server/http';
 import { MAX_TRANSFER_BYTES } from '$lib/transfer-limits';
 import { validId } from '$lib/server/entry-input';
+import { Signals } from '$lib/server/signals';
 import { parseLibraryPage } from '$lib/server/library';
 import { PREVIEW_SESSION_SECONDS } from '$lib/server/preview-files';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
+  const start = Date.now();
   const preview = isPreview(event);
   const session = await activeSession(event);
   const folder = event.url.searchParams.get('folder') || null;
@@ -23,8 +25,18 @@ export const load: PageServerLoad = async (event) => {
   const moving = closure ? null : event.url.searchParams.get('move');
   if (moving !== null && !validId(moving)) unwrap(problem('missing'), event);
   const page = unwrap(parseLibraryPage(event.url.searchParams), event);
+  const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
   const [listing, source, pendingUploads] = await Promise.all([
-    session.files.list(folder, page, moving !== null),
+    session.files.list(folder, page, moving !== null).then(
+      (result) => {
+        signals.listing(result.ok ? 'ok' : 'error', Date.now() - start);
+        return result;
+      },
+      (error: unknown) => {
+        signals.listing('error', Date.now() - start);
+        throw error;
+      }
+    ),
     moving ? session.files.find(moving) : null,
     session.uploads && !moving ? session.files.pending(folder) : []
   ]);
@@ -101,18 +113,27 @@ async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'move' | 
 
 export const actions: Actions = {
   signIn: async (event) => {
+    const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
+    signals.signIn('attempt');
     const form = await readForm(event.request);
     if (!form) return actionError(event, 'invalid', 'signIn');
     const key = form.get('previewKey');
     const core = coreClient(event);
     const credential = event.cookies.get(sessionCookie(event.url));
-    if (credential && await core.session(credential)) redirect(303, '/');
+    if (credential && await core.session(credential)) {
+      signals.signIn('existing');
+      redirect(303, '/');
+    }
     const result = await core.signIn({ returnTo: event.url.origin, previewKey: typeof key === 'string' ? key : undefined });
     if (!result.ok) return actionError(event, result.problem, 'signIn');
-    if (result.value.kind === 'redirect') redirect(303, result.value.url);
+    if (result.value.kind === 'redirect') {
+      signals.signIn('redirect');
+      redirect(303, result.value.url);
+    }
     event.cookies.set(sessionCookie(event.url), result.value.credential, {
       path: '/', httpOnly: true, secure: event.url.protocol === 'https:', sameSite: 'lax', maxAge: PREVIEW_SESSION_SECONDS
     });
+    signals.signIn('session');
     redirect(303, '/');
   },
   signOut: async (event) => {

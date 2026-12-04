@@ -1,5 +1,6 @@
 import { error, json, type RequestEvent } from '@sveltejs/kit';
 import { problems, type Problem, type Result } from '$lib/drive';
+import { measuredDownload, Signals } from './signals';
 
 export function describe(problem: Problem, requestId: string) {
   const [status, message] = problems[problem];
@@ -48,4 +49,22 @@ export function attachment(name: string, body: BodyInit | null, size?: number) {
   });
   if (size !== undefined) headers.set('content-length', String(size));
   return new Response(body, { headers });
+}
+
+export function storageAttachment(
+  result: Result<{ name: string; body: ReadableStream<Uint8Array> | null; size: number }>,
+  event: RequestEvent, start: number, kind: 'file' | 'export'
+) {
+  const dataset = event.platform?.env.DRIVE_SIGNALS;
+  const signals = new Signals(dataset);
+  if (!result.ok) signals.download(kind, 'error', 0, -1, Date.now() - start);
+  const file = unwrap(result, event);
+  if (!dataset) return attachment(file.name, file.body, file.size);
+  const measured = measuredDownload(file.body, file.size, start, signals, kind);
+  if (!measured) return attachment(file.name, null, file.size);
+  const { readable, writable } = new FixedLengthStream(file.size);
+  void measured.pipeTo(writable).catch(() => {
+    // The response stream surfaces the error, and the meter records the outcome.
+  });
+  return attachment(file.name, readable, file.size);
 }
