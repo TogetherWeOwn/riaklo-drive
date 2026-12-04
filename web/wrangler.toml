@@ -59,6 +59,7 @@ run_worker_first = true
 [env.production.vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+BETA_LIMITS_ENABLED = "false"
 DRIVE_LIFECYCLE_ENABLED = "false"
 DRIVE_ENROLLMENT_PAUSED = "false"
 DRIVE_READ_ONLY = "false"

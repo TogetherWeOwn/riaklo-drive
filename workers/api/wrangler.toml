@@ -40,6 +40,7 @@ tail_consumers = [{ service = "riaklo-drive-telemetry" }]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
 KOFRA_TENANT_ENABLED = "false"
+BETA_LIMITS_ENABLED = "false"
 
 [env.transfers]
 # Signed HTTPS requests to the fixture Worker use public routing on the same zone.
