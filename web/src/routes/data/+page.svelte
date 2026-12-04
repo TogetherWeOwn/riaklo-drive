@@ -67,7 +67,9 @@
     </section>
   {/if}
 
-  {#if !data.closure && !data.readOnly}
+  {#if !data.closure && !data.readOnly && data.coreCloseUrl}
+    <p><a href={data.coreCloseUrl}>Close your account</a></p>
+  {:else if !data.closure && !data.readOnly}
     <section aria-labelledby="close-heading">
       <h2 id="close-heading">Close workspace</h2>
       <p>Closing is permanent and ends editing and uploads. You have 30 days to export your files before they are permanently deleted.</p>

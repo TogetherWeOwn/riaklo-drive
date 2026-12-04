@@ -39,6 +39,14 @@ export class Lifecycle {
     this.signals.d1(meta);
   }
 
+  async recordCoreClosure(deleteAfter: number) {
+    const { meta } = await this.db.prepare(`
+      INSERT INTO drive_closures (account_id, delete_after) VALUES (?, ?)
+      ON CONFLICT(account_id) DO UPDATE SET delete_after = min(delete_after, excluded.delete_after)
+    `).bind(this.accountId, deleteAfter).run();
+    this.signals.d1(meta);
+  }
+
   async trash(id: string): Promise<Result<null>> {
     const result = await this.db.prepare(`
       WITH RECURSIVE items(id, pending_size) AS (

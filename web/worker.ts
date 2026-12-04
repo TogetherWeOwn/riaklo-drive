@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { Abuse } from './src/lib/server/abuse';
 import { routeLabel, Signals } from './src/lib/server/signals';
 import { purgeExpired } from './src/lib/server/lifecycle';
+import { receiveCoreClosures } from './src/lib/server/core-closures';
 import { Storage } from './src/lib/server/storage';
 import type { WorkerEnv } from './src/lib/server/core';
 import { reportProblemHref } from './src/lib/support';
@@ -9,6 +10,7 @@ import errorPage from './src/error.html';
 // The Cloudflare adapter generates this module during the SvelteKit build.
 // @ts-expect-error Generated JavaScript module has no declaration file.
 import app from './.svelte-kit/cloudflare-tmp/sveltekit.js';
+export { CoreSession } from './src/lib/server/core-session';
 export { TransferUpload } from './src/lib/server/transfer-upload';
 export { PreviewWorkspace } from './src/lib/server/preview-workspace';
 
@@ -47,16 +49,24 @@ export default {
     if (env.DRIVE_LIFECYCLE_ENABLED === 'true') {
       const log = { event: 'drive_retention_sweep', requestId: crypto.randomUUID(), scheduledTime: event.scheduledTime };
       const failure = `Retention sweep failed (${log.requestId})`;
-      if (!env.DRIVE_LIBRARY || !env.DRIVE_STORAGE || !env.DRIVE_UPLOADS) {
+      const { DRIVE_LIBRARY: db, DRIVE_STORAGE: storage, DRIVE_UPLOADS: uploads } = env;
+      if (!db || !storage || !uploads) {
         console.error({ ...log, error: 'bindings_unavailable' });
         throw new Error(failure);
       }
-      const summary = await purgeExpired(env.DRIVE_LIBRARY, new Storage(env.DRIVE_STORAGE),
-        env.DRIVE_UPLOADS, event.scheduledTime, signals).catch((error: unknown) => {
-        console.error({ ...log, error: 'sweep_failed', errorType: error instanceof Error ? error.name : 'unknown' });
+      const [summary, closures] = await (async () => {
+        const closures = await receiveCoreClosures(env, db, signals).catch(() => {
+          console.error({ ...log, error: 'closure_poll_failed' });
+          return false as const;
+        });
+        const summary = await purgeExpired(db, new Storage(storage), uploads, event.scheduledTime, signals);
+        if (closures) await closures();
+        return [summary, closures] as const;
+      })().catch(() => {
+        console.error({ ...log, error: 'sweep_failed' });
         throw new Error(failure);
       });
-      if (summary.failures) {
+      if (summary.failures || closures === false) {
         console.error({ ...log, ...summary });
         throw new Error(failure);
       }
@@ -127,7 +137,7 @@ export default {
     response.headers.set('referrer-policy', 'no-referrer');
     response.headers.set('x-content-type-options', 'nosniff');
     if (publicShare) response.headers.set('x-robots-tag', 'noindex, nofollow');
-    if (publicShare || pathname === '/links' || pathname.startsWith('/sharing/') || pathname === '/api/operator/abuse') {
+    if (pathname.startsWith('/auth/') || publicShare || pathname === '/links' || pathname.startsWith('/sharing/') || pathname === '/api/operator/abuse') {
       response.headers.set('cache-control', 'private, no-store');
     }
     if (!response.body) return response;
