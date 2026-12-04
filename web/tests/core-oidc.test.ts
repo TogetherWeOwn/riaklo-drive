@@ -28,6 +28,10 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
       delete(name: string) { cookie.delete(name); }
     }
   } as unknown as RequestEvent;
+  event.platform!.env.DRIVE_PAID_PILOT_ENABLED = 'true';
+  assert.deepEqual(await beginCoreSignIn(event), { ok: false, problem: 'unavailable' });
+  assert.equal(cookie.size, 0);
+  event.platform!.env.DRIVE_PAID_PILOT_ENABLED = 'false';
   const flow = await beginCoreSignIn(event);
   assert.ok(flow.ok);
   const authorization = new URL(flow.value.url);

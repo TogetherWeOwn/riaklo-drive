@@ -46,7 +46,12 @@ export class TransferUpload extends DurableObject<Binding> {
     return this.ctx.storage.put('upload', state);
   }
 
-  begin(accountId: string, input: UploadInput, storageLimit: number | null = null) {
+  private async overAllowance(library: Library, allowance: number) {
+    const { used, reserved } = await library.storageUsage();
+    return used + reserved > allowance;
+  }
+
+  begin(accountId: string, input: UploadInput, storageLimit: number | null = null, checkExisting = false) {
     return this.run(async () => {
       const name = nameOf(input.name);
       if (!name || input.size < 0) return problem('invalid');
@@ -62,6 +67,9 @@ export class TransferUpload extends DurableObject<Binding> {
       if (row) {
         if (row.name !== name || row.parent !== input.parent || row.pendingSize !== input.size) {
           return problem('duplicate');
+        }
+        if (checkExisting && storageLimit !== null && await this.overAllowance(library, storageLimit)) {
+          return problem('quota');
         }
         await this.ctx.storage.setAlarm(Date.now() + UPLOAD_LIFETIME);
       } else {
@@ -95,10 +103,12 @@ export class TransferUpload extends DurableObject<Binding> {
     });
   }
 
-  put(owner: Owner, number: number, bytes: ArrayBuffer) {
+  put(owner: Owner, number: number, bytes: ArrayBuffer, allowance?: number) {
     return this.run(async () => {
-      const row = await this.library(owner).transfer(owner.id);
+      const library = this.library(owner);
+      const row = await library.transfer(owner.id);
       if (!row || row.pendingSize === null) return problem('missing');
+      if (allowance !== undefined && await this.overAllowance(library, allowance)) return problem('quota');
       const state = await this.ctx.storage.get<UploadState>('upload');
       if (!state?.uploadId || state.discarding) return problem('incomplete');
       const size = Math.min(row.pendingSize - (number - 1) * PART_BYTES, PART_BYTES);
@@ -122,12 +132,13 @@ export class TransferUpload extends DurableObject<Binding> {
     });
   }
 
-  complete(owner: Owner) {
+  complete(owner: Owner, allowance?: number) {
     return this.run(async () => {
       const library = this.library(owner);
       const row = await library.transfer(owner.id);
       if (!row) return problem('missing');
       if (row.pendingSize === null) return library.find(owner.id);
+      if (allowance !== undefined && await this.overAllowance(library, allowance)) return problem('quota');
       const state = await this.ctx.storage.get<UploadState>('upload');
       if (!state || state.discarding) return problem('incomplete');
       const size = row.pendingSize;

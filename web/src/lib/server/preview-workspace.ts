@@ -1,10 +1,13 @@
 import { DurableObject } from 'cloudflare:workers';
 import { problem, type CoreFilesClient, type FolderId, type Member, type Result, type UploadInput } from '../drive';
+import type { PilotSlot } from './paid-pilot';
 import { PREVIEW_SESSION_SECONDS, PreviewFiles, seedWorkspace, type PreviewState } from './preview-files';
 
 
+export type PreviewMember = Member & { pilotSlot?: PilotSlot };
+
 export class PreviewWorkspace extends DurableObject implements CoreFilesClient {
-  async open(secret: string, member?: Member) {
+  async open(secret: string, member?: PreviewMember) {
     const expiresAt = Date.now() + PREVIEW_SESSION_SECONDS * 1000;
     await this.ctx.storage.setAlarm(expiresAt);
     this.ctx.storage.transactionSync(() => {
@@ -23,10 +26,10 @@ export class PreviewWorkspace extends DurableObject implements CoreFilesClient {
     return subtle.timingSafeEqual(encoder.encode(secret), encoder.encode(expected));
   }
 
-  async session(secret: string, libraryMode: boolean) {
+  async session(secret: string, libraryMode: boolean): Promise<PreviewMember | null> {
     if (!this.matchesSession(secret)) return null;
     if (libraryMode) {
-      const session = this.ctx.storage.kv.get<{ member: Member; expiresAt: number }>('library-session');
+      const session = this.ctx.storage.kv.get<{ member: PreviewMember; expiresAt: number }>('library-session');
       return session && session.expiresAt > Date.now() ? session.member : null;
     }
     const state = this.ctx.storage.kv.get<PreviewState>('state');

@@ -21,7 +21,7 @@ export function deadline(value: unknown): value is number {
 }
 
 export function coreIssuer(env: WorkerEnv | undefined) {
-  if (env?.DRIVE_CORE_SSO_ENABLED === 'true') return configuredCoreIssuer(env);
+  if (env?.DRIVE_CORE_SSO_ENABLED === 'true' && env.DRIVE_PAID_PILOT_ENABLED !== 'true') return configuredCoreIssuer(env);
 }
 
 export function configuredCoreIssuer(env: WorkerEnv | undefined) {

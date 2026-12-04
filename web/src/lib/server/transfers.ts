@@ -10,7 +10,8 @@ export class Transfers {
     private readonly library: Library,
     private readonly uploads: DurableObjectNamespace<TransferUpload>,
     private readonly service: Fetcher,
-    private readonly betaMaxFileBytes?: number
+    private readonly betaMaxFileBytes?: number,
+    private readonly pilotLimit?: number
   ) {}
 
   private upload(id: string) {
@@ -21,11 +22,15 @@ export class Transfers {
     return this.betaMaxFileBytes ?? MAX_TRANSFER_BYTES;
   }
 
+  private storageLimit() {
+    return this.pilotLimit ?? new Storage(this.service).evaluationLimit();
+  }
+
   async quota() {
     if (this.betaMaxFileBytes === undefined) return null;
     try {
       const [limit, usage] = await Promise.all([
-        new Storage(this.service).evaluationLimit(), this.library.storageUsage()
+        this.storageLimit(), this.library.storageUsage()
       ]);
       return ok({ ...usage, limit });
     } catch {
@@ -37,19 +42,19 @@ export class Transfers {
     if (input.size > this.maxUploadBytes) return problem('tooLarge');
     let limit: number | null;
     try {
-      limit = this.betaMaxFileBytes === undefined ? null : await new Storage(this.service).evaluationLimit();
+      limit = this.betaMaxFileBytes === undefined ? null : await this.storageLimit();
     } catch {
       return problem('unavailable');
     }
-    return this.upload(input.id).begin(this.accountId, input, limit);
+    return this.upload(input.id).begin(this.accountId, input, limit, this.pilotLimit !== undefined);
   }
 
   putPart(id: string, part: number, bytes: ArrayBuffer) {
-    return this.upload(id).put({ accountId: this.accountId, id }, part, bytes);
+    return this.upload(id).put({ accountId: this.accountId, id }, part, bytes, this.pilotLimit);
   }
 
   completeUpload(id: string) {
-    return this.upload(id).complete({ accountId: this.accountId, id });
+    return this.upload(id).complete({ accountId: this.accountId, id }, this.pilotLimit);
   }
 
   abortUpload(id: string) {

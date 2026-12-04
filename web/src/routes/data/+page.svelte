@@ -7,12 +7,12 @@
 </script>
 
 <svelte:head>
-  <title>Trash and export{data.appName ? ' · ' + data.appName : ''}</title>
+  <title>{data.canExport ? 'Trash and export' : 'Trash'}{data.appName ? ' · ' + data.appName : ''}</title>
 </svelte:head>
 
 <main class="files">
   <nav aria-label="Workspace"><a href="/">My files</a></nav>
-  <h1>Trash and export</h1>
+  <h1>{data.canExport ? 'Trash and export' : 'Trash'}</h1>
   <form method="POST" action="/?/signOut" aria-label="Session">
     <button type="submit" class="plain">Sign out</button>
   </form>
@@ -59,12 +59,14 @@
       {/each}
       {#if data.trash.next}<a href={'?after=' + data.trash.next}>More trashed items</a>{/if}
     </section>
-    <section aria-labelledby="export-heading">
-      <h2 id="export-heading">Export files</h2>
-      <p>The JSON manifest lists folders and files, including Trash, with download links that are valid for up to 15 minutes. Follow each manifest’s next link while signed in to retrieve the remaining pages.</p>
-      <a href="/api/export" data-sveltekit-reload>Download export manifest</a>
-      <a href="/support/export">How to export your files</a>
-    </section>
+    {#if data.canExport}
+      <section aria-labelledby="export-heading">
+        <h2 id="export-heading">Export files</h2>
+        <p>The JSON manifest lists folders and files, including Trash, with download links that are valid for up to 15 minutes. Follow each manifest’s next link while signed in to retrieve the remaining pages.</p>
+        <a href="/api/export" data-sveltekit-reload>Download export manifest</a>
+        <a href="/support/export">How to export your files</a>
+      </section>
+    {/if}
   {/if}
 
   {#if !data.closure && !data.readOnly && data.coreCloseUrl}

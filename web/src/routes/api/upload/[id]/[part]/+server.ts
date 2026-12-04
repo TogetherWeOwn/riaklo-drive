@@ -11,7 +11,7 @@ export const PUT: RequestHandler = async (event) => {
   if (event.request.headers.get('origin') !== event.url.origin) return reply(problem('origin'), event);
   const session = await activeSession(event);
   if (!session) return reply(problem('unauthorized'), event);
-  if (driveReadOnly(event)) return reply(problem('readOnly'), event);
+  if (driveReadOnly(event, session.paid)) return reply(problem('readOnly'), event);
   if (!session.uploads) return reply(problem('unavailable'), event);
   if (session.mode === 'library' && await session.lifecycle?.state()) return reply(problem('accountClosed'), event);
   const { id, part } = event.params;

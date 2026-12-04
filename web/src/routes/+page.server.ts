@@ -1,6 +1,6 @@
-import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit';
+import { error, fail, isHttpError, redirect, type RequestEvent } from '@sveltejs/kit';
 import { problem, type Problem } from '$lib/drive';
-import { abuseFor, activeSession, coreClient, isPreview, sessionCookie, shareConfig } from '$lib/server/core';
+import { abuseFor, activeSession, coreClient, driveSession, isPreview, sessionCookie, shareConfig } from '$lib/server/core';
 import { describe, readForm, unwrap } from '$lib/server/http';
 import { validId } from '$lib/server/entry-input';
 import { Signals } from '$lib/server/signals';
@@ -16,15 +16,19 @@ function filesUnavailable(event: RequestEvent): never {
 export const load: PageServerLoad = async (event) => {
   const start = Date.now();
   const preview = isPreview(event);
-  const session = await activeSession(event).catch(() => filesUnavailable(event));
-  const readOnly = driveReadOnly(event);
+  const session = await driveSession(event).catch((failure: unknown) => {
+    if (isHttpError(failure)) throw failure;
+    return filesUnavailable(event);
+  });
+  const billing = session?.paid ? { plan: session.paid.plan } : null;
+  const readOnly = driveReadOnly(event, session?.paid);
   const folder = event.url.searchParams.get('folder') || null;
-  if (!session) return { preview, readOnly, workspace: null };
+  if (!session || session.mode === 'billing') return { preview, readOnly, billing, workspace: null };
   if (folder && !validId(folder)) unwrap(problem('missing'), event);
   const member = { name: session.member.name };
   if (session.mode === 'transfers') {
     const listing = await session.files.list(folder).catch(() => filesUnavailable(event));
-    return { preview, readOnly, workspace: { mode: session.mode, member, listing: unwrap(listing, event) } };
+    return { preview, readOnly, billing, workspace: { mode: session.mode, member, listing: unwrap(listing, event) } };
   }
   const closure = await session.lifecycle?.state().catch(() => filesUnavailable(event));
   if (closure && closure.deleteAfter <= Date.now()) redirect(303, '/data');
@@ -47,8 +51,8 @@ export const load: PageServerLoad = async (event) => {
     session.uploads && !moving && !readOnly ? session.files.pending(folder) : [],
     session.uploads?.quota()
   ]).catch(() => filesUnavailable(event));
-  return { preview, readOnly, workspace: {
-    mode: session.mode, member, shares: !!shareConfig(event), sharing: !!abuseFor(event), lifecycle: !!session.lifecycle, closure: closure ?? null, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
+  return { preview, readOnly, billing, workspace: {
+    mode: session.mode, member, shares: !!shareConfig(event), sharing: !!abuseFor(event), lifecycle: !!session.lifecycle, canExport: session.paid?.canExport ?? true, closure: closure ?? null, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
     uploads: session.uploads ? { pendingUploads, maxUploadBytes: session.uploads.maxUploadBytes } : null,
     quota: quota?.ok ? quota.value : null,
     quotaErrorId: quota?.ok === false ? event.locals.requestId : null
@@ -72,7 +76,7 @@ function actionError(event: RequestEvent, code: Problem, action: string) {
 async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'move' | 'delete' | 'discard' | 'trash') {
   const session = await activeSession(event);
   if (!session) return actionError(event, 'unauthorized', action);
-  if (driveReadOnly(event)) return actionError(event, 'readOnly', action);
+  if (driveReadOnly(event, session.paid)) return actionError(event, 'readOnly', action);
   const form = await readForm(event.request);
   if (!form) return actionError(event, 'invalid', action);
   const name = form.get('name');
@@ -148,6 +152,23 @@ export const actions: Actions = {
     });
     signals.signIn('session');
     redirect(303, '/');
+  },
+  enroll: async (event) => {
+    const session = await driveSession(event);
+    if (!session) return actionError(event, 'unauthorized', 'enroll');
+    if (session.mode !== 'billing') redirect(303, '/');
+    if (!session.paid.plan) return actionError(event, 'planRequired', 'enroll');
+    const result = await session.enroll();
+    if (!result.ok) return actionError(event, result.problem, 'enroll');
+    redirect(303, '/');
+  },
+  upgrade: async (event) => {
+    const session = await driveSession(event);
+    if (!session) return actionError(event, 'unauthorized', 'upgrade');
+    if (!session.paid || session.paid.plan) return actionError(event, 'checkoutUnavailable', 'upgrade');
+    const result = await session.paid.checkout();
+    if (!result.ok) return actionError(event, result.problem, 'upgrade');
+    redirect(303, result.value);
   },
   signOut: async (event) => {
     const credential = event.cookies.get(sessionCookie(event.url));
