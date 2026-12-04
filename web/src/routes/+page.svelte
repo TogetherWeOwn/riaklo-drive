@@ -5,7 +5,7 @@
   import { tick } from 'svelte';
   import { invalidateAll } from '$app/navigation';
   import type { Entry, UploadInput } from '$lib/drive';
-  import { cancelUpload, uploadFile, UploadError, type UploadAttempt } from '$lib/upload';
+  import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '$lib/upload';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -16,6 +16,9 @@
   let operation = $state<'folder' | 'rename' | 'delete'>('folder');
   let selected = $state<Entry>();
   let submitting = $state(false);
+  let signingIn = $state(false);
+  let previewKey = $state<HTMLInputElement>();
+  let signInError = $state<{ requestId: string; local: boolean }>();
   let attempt = $state.raw<UploadAttempt>();
   let transfer = $state<'idle' | 'uploading' | 'failed'>('idle');
   let sent = $state(0);
@@ -29,6 +32,7 @@
   const library = $derived(data.workspace?.mode === 'library' ? data.workspace : null);
   const uploads = $derived(transfers ?? library?.uploads);
   const moving = $derived(library?.moving);
+  const writable = $derived(!data.readOnly && !library?.closure);
   const folder = $derived(listing?.path.at(-1)?.id ?? null);
   const title = $derived(listing?.path.at(-1)?.name ?? 'My files');
   function folderUrl(id: string | null, moveId: string | null | undefined = moving?.id, page?: { key: 'before' | 'after'; value: string }) {
@@ -84,37 +88,70 @@
     };
   };
 
-  function showUploadError(error: unknown) {
+  const submitSignIn: SubmitFunction = ({ cancel }) => {
+    if (signingIn) {
+      cancel();
+      return;
+    }
+    signingIn = true;
+    signInError = undefined;
+    return async ({ result, update }) => {
+      try {
+        if (result.type === 'error') {
+          const requestId = result.error?.requestId;
+          signInError = { requestId: requestId ?? crypto.randomUUID(), local: !requestId };
+        } else {
+          await update({ reset: false });
+          if (result.type === 'failure' && result.data?.problem === 'forbidden') previewKey?.focus();
+        }
+      } finally {
+        signingIn = false;
+      }
+    };
+  };
+
+  const failedStep: Record<UploadStep, string> = {
+    prepare: 'Could not start the upload.',
+    verify: 'Could not verify the selected file.',
+    transfer: 'Could not send file data.',
+    finish: 'Could not finish saving the file.',
+    discard: 'Could not discard the upload.'
+  };
+
+  function showUploadError(error: unknown, fallback: UploadStep) {
     const response = error instanceof UploadError ? error : null;
+    const message = response?.message ?? 'Try again.';
     uploadProblem = {
-      message: response?.message ?? 'The connection was interrupted. Try again.',
+      message: failedStep[response?.step ?? fallback] + ' ' + message,
       requestId: response?.requestId ?? crypto.randomUUID(),
       local: !response?.requestId
     };
   }
 
   async function sendUpload() {
-    if (!attempt) return;
+    const current = attempt;
+    if (!current || !writable) return;
     transfer = 'uploading';
     status = '';
     uploadProblem = undefined;
     try {
-      const file = await uploadFile(attempt, (count) => { sent = count; });
+      const file = await uploadFile(current, (count) => { sent = count; });
       attempt = undefined;
       transfer = 'idle';
       status = `Uploaded ${file.name}.`;
-      await invalidateAll();
     } catch (error) {
       const response = error instanceof UploadError ? error : null;
-      canRetry = !response || response.status >= 500 || response.problem === 'incomplete';
-      if (response?.problem === 'partMismatch') {
+      canRetry = !response || response.status === 0 || response.problem === 'incomplete' ||
+        (response.status >= 500 && response.problem !== 'readOnly');
+      if (response?.problem === 'incomplete') current.ticket = undefined;
+      if (response?.problem === 'partMismatch' || response?.problem === 'readOnly' ||
+          response?.status === 401 || (!canRetry && !current.ticket)) {
         attempt = undefined;
-        await invalidateAll();
       }
-      if (response?.status === 401 || (!canRetry && !attempt?.ticket)) attempt = undefined;
       transfer = attempt ? 'failed' : 'idle';
-      showUploadError(error);
+      showUploadError(error, 'transfer');
     }
+    if (!attempt) await invalidateAll();
   }
 
   function chooseFile(pending?: typeof resume) {
@@ -128,18 +165,18 @@
     input.value = '';
     const pending = resume;
     resume = undefined;
-    if (!file || attempt || !uploads) return;
+    if (!file || attempt || !uploads || !writable) return;
     if (pending && (pending.name !== file.name.trim().normalize('NFC') || pending.size !== file.size)) {
-      uploadProblem = { message: 'Choose the original file to resume this upload.', requestId: crypto.randomUUID(), local: true };
+      showUploadError(new UploadError('verify', 'Choose Resume upload and select the original file.', null, 422), 'verify');
       return;
     }
     if (file.size > uploads.maxUploadBytes) {
-      uploadProblem = { message: `The maximum upload size is ${bytes(uploads.maxUploadBytes)}.`, requestId: crypto.randomUUID(), local: true };
+      showUploadError(new UploadError('prepare', `Choose a file up to ${bytes(uploads.maxUploadBytes)}.`, null, 413), 'prepare');
       return;
     }
     const quota = transfers?.quota;
     if (quota && file.size > quota.limit - quota.used - quota.reserved) {
-      uploadProblem = { message: 'There is insufficient space in your storage quota.', requestId: crypto.randomUUID(), local: true };
+      showUploadError(new UploadError('prepare', 'Choose a smaller file that fits in your remaining storage.', null, 409), 'prepare');
       return;
     }
     attempt = { file, parent: folder, id: pending?.id ?? crypto.randomUUID(), sent: 0 };
@@ -148,7 +185,7 @@
   }
 
   async function discardUpload() {
-    if (!attempt) return;
+    if (!attempt || !writable) return;
     transfer = 'uploading';
     try {
       await cancelUpload(attempt);
@@ -158,9 +195,9 @@
       status = 'Upload canceled.';
       await invalidateAll();
     } catch (error) {
-      if (error instanceof UploadError && error.status < 500) attempt = undefined;
+      if (error instanceof UploadError && error.status >= 400 && error.status < 500) attempt = undefined;
       transfer = attempt ? 'failed' : 'idle';
-      showUploadError(error);
+      showUploadError(error, 'discard');
     }
   }
 </script>
@@ -168,6 +205,14 @@
 <svelte:head>
   <title>{data.appName ? `${listing ? title + ' · ' : ''}${data.appName}` : title}</title>
 </svelte:head>
+
+{#snippet uploadNotice()}
+  {#if uploadProblem}
+    <p class="notice error" role="alert">{uploadProblem.message}
+      <small>{uploadProblem.local ? 'Client request ID' : 'Request ID'} <code>{uploadProblem.requestId}</code></small>
+    </p>
+  {/if}
+{/snippet}
 
 {#if data.workspace && listing}
   <div class="workspace">
@@ -196,6 +241,9 @@
 
     <main class="files">
       {#if data.preview}<p class="preview-note">Test workspace · Use synthetic files only</p>{/if}
+      {#if data.readOnly}
+        <p class="notice">This workspace is read-only. You can still download files{library?.lifecycle ? ' and export your workspace' : ''}.</p>
+      {/if}
       {#if listing.path.length}
         <nav class="crumbs" aria-label="Folder path">
           <a href={folderUrl(null)}>My files</a>
@@ -212,7 +260,7 @@
         </div>
         {#if library?.closure}
           <a href="/data">Export files from this closed workspace</a>
-        {:else if !moving}
+        {:else if !moving && writable}
           <div class="actions">
             <button type="button" class="secondary" onclick={() => show('folder')}>New folder</button>
             {#if uploads}
@@ -240,7 +288,7 @@
           <div><strong>{attempt.file.name}</strong><p>{bytes(sent)} of {bytes(attempt.file.size)}</p></div>
           {#if transfer === 'uploading'}
             <progress aria-label={'Uploading ' + attempt.file.name} max={Math.max(attempt.file.size, 1)} value={sent}></progress>
-          {:else if transfer === 'failed'}
+          {:else if transfer === 'failed' && writable}
             <div class="actions">
               <button type="button" class="secondary" onclick={discardUpload}>Discard upload</button>
               {#if canRetry}<button type="button" class="primary" onclick={sendUpload}>Retry upload</button>{/if}
@@ -249,16 +297,14 @@
         </section>
       {/if}
 
-      {#if uploadProblem}
-        <p class="notice error" role="alert">{uploadProblem.message} <small>{uploadProblem.local ? 'Client request ID' : 'Request ID'} <code>{uploadProblem.requestId}</code></small></p>
-      {/if}
+      {@render uploadNotice()}
       {#if status}<p class="notice" role="status">{status}</p>{/if}
       {#if form && form.action !== 'signIn' && !form.requestId}
         <p class="notice" role="status">{form.message}</p>
       {:else if form?.requestId && form.requestId !== handledDialogErrorId}
         <p class="notice error" role="alert">{form.message} <small>Request ID <code>{form.requestId}</code></small></p>
       {/if}
-      {#each (library?.closure ? [] : uploads?.pendingUploads ?? []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
+      {#each (writable ? uploads?.pendingUploads ?? [] : []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
         <form class="transfer pending" method="POST" action={actionUrl('discard')} use:enhance>
           <div><strong>{pending.name}</strong><p>Upload pending · {bytes(pending.size)} reserved</p></div>
           <input type="hidden" name="id" value={pending.id} />
@@ -292,12 +338,12 @@
                       {#if entry.kind === 'file' && (transfers || (library?.uploads && entry.stored))}
                         <a class="plain" aria-label={'Download ' + entry.name} href={'/api/download/' + entry.id} data-sveltekit-reload>Download</a>
                       {/if}
-                      {#if !library?.closure}
+                      {#if writable}
                         <button type="button" class="plain" aria-label={'Rename ' + entry.name} onclick={() => show('rename', entry)}>Rename</button>
                       {/if}
-                      {#if transfers}
+                      {#if transfers && writable}
                         <button type="button" class="plain" aria-label={'Delete ' + entry.name} onclick={() => show('delete', entry)}>Delete</button>
-                      {:else if !library?.closure}
+                      {:else if writable}
                         <a class="plain" aria-label={'Move ' + entry.name} href={folderUrl(folder, entry.id)}>Move</a>
                         {#if library?.lifecycle}
                           <form method="POST" action={actionUrl('trash')} use:enhance aria-label={'Move ' + entry.name + ' to Trash'}>
@@ -325,7 +371,7 @@
               {uploads?.pendingUploads.length ? 'No completed files' : 'This folder is empty'}
             {/if}
           </h2>
-          {#if !moving}<p>{uploads ? 'Upload a file or create a folder here.' : 'Create a folder here.'}</p>{/if}
+          {#if !moving && writable}<p>{uploads ? 'Upload a file or create a folder here.' : 'Create a folder here.'}</p>{/if}
         </div>
       {/if}
       {#if library && (library.listing.previous || library.listing.next)}
@@ -337,50 +383,63 @@
     </main>
   </div>
 
-  <dialog bind:this={dialog} aria-labelledby="edit-title" onclose={() => {
-    // Deleting a row also removes the invoker the browser would focus.
-    if (document.activeElement === document.body) heading?.focus();
-  }}>
-    <form method="POST" action={actionUrl(operation)} use:enhance={submitEdit} aria-labelledby="edit-title">
-      <h2 id="edit-title">{operation === 'folder' ? 'New folder' : operation === 'rename' ? 'Rename item' : 'Delete item'}</h2>
-      <input type="hidden" name="id" value={selected?.id ?? ''} />
-      <input type="hidden" name="folder" value={folder ?? ''} />
-      {#if operation === 'delete'}
-        <p>Permanently delete <strong>{selected?.name}</strong>?</p>
-      {:else}
-        {#key selected?.id ?? 'new'}
-          <label for="item-name">Name</label>
-          <!-- svelte-ignore a11y_autofocus (focus the first field when the modal opens) -->
-          <input autofocus id="item-name" name="name" value={selected?.name ?? ''} maxlength="120" required />
-        {/key}
-      {/if}
-      {#if dialogError}
-        <p class="notice error" role="alert">{dialogError.message} <small>Request ID <code>{dialogError.requestId}</code></small></p>
-      {/if}
-      <div class="actions dialog-actions">
-        <!-- svelte-ignore a11y_autofocus (default to the safe action in a destructive modal) -->
-        <button type="button" autofocus={operation === 'delete'} class="secondary" disabled={submitting} onclick={() => dialog?.close()}>Cancel</button>
-        <button type="submit" class:primary={operation !== 'delete'} class:danger={operation === 'delete'} disabled={submitting}>
-          {operation === 'folder' ? 'Create folder' : operation === 'rename' ? 'Save name' : 'Delete item'}
-        </button>
-      </div>
-    </form>
-  </dialog>
+  {#if writable}
+    <dialog bind:this={dialog} aria-labelledby="edit-title" onclose={() => {
+      // Deleting a row also removes the invoker the browser would focus.
+      if (document.activeElement === document.body) heading?.focus();
+    }}>
+      <form method="POST" action={actionUrl(operation)} use:enhance={submitEdit} aria-labelledby="edit-title">
+        <h2 id="edit-title">{operation === 'folder' ? 'New folder' : operation === 'rename' ? 'Rename item' : 'Delete item'}</h2>
+        <input type="hidden" name="id" value={selected?.id ?? ''} />
+        <input type="hidden" name="folder" value={folder ?? ''} />
+        {#if operation === 'delete'}
+          <p>Permanently delete <strong>{selected?.name}</strong>?</p>
+        {:else}
+          {#key selected?.id ?? 'new'}
+            <label for="item-name">Name</label>
+            <!-- svelte-ignore a11y_autofocus (focus the first field when the modal opens) -->
+            <input autofocus id="item-name" name="name" value={selected?.name ?? ''} maxlength="120" required />
+          {/key}
+        {/if}
+        {#if dialogError}
+          <p class="notice error" role="alert">{dialogError.message} <small>Request ID <code>{dialogError.requestId}</code></small></p>
+        {/if}
+        <div class="actions dialog-actions">
+          <!-- svelte-ignore a11y_autofocus (default to the safe action in a destructive modal) -->
+          <button type="button" autofocus={operation === 'delete'} class="secondary" disabled={submitting} onclick={() => dialog?.close()}>Cancel</button>
+          <button type="submit" class:primary={operation !== 'delete'} class:danger={operation === 'delete'} disabled={submitting}>
+            {operation === 'folder' ? 'Create folder' : operation === 'rename' ? 'Save name' : 'Delete item'}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  {/if}
 {:else}
   <main class="welcome">
     <section class="sign-in" aria-labelledby="sign-in-title">
       <span class="brand-mark" aria-hidden="true"></span>
       <h1 id="sign-in-title">{data.appName || 'Files'}</h1>
       {#if data.preview}<p>Enter your preview key to open a workspace with synthetic files.</p>{:else}<p>Sign in with your account to access your files.</p>{/if}
-      <form method="POST" action="?/signIn" use:enhance aria-labelledby="sign-in-title">
+      {@render uploadNotice()}
+      <form method="POST" action="?/signIn" use:enhance={submitSignIn} aria-labelledby="sign-in-title">
         {#if data.preview}
           <label for="preview-key">Preview key</label>
-          <input id="preview-key" type="password" name="previewKey" required maxlength="128" />
+          <input id="preview-key" type="password" name="previewKey" required maxlength="128"
+            bind:this={previewKey} aria-invalid={!signInError && form?.problem === 'forbidden' ? true : undefined}
+            aria-describedby={signInError || form?.requestId ? 'sign-in-error' : undefined} />
         {/if}
-        {#if form?.requestId}
-          <p class="notice error" role="alert">{form.message} <small>Request ID <code>{form.requestId}</code></small></p>
-        {/if}
-        <button type="submit" class="primary">{data.preview ? 'Open preview' : 'Sign in'}</button>
+        <div id="sign-in-error" aria-live="polite">
+          {#if signInError}
+            <p class="notice error">Sign-in did not finish. Check your connection and try again.
+              <small>{signInError.local ? 'Client request ID' : 'Request ID'} <code>{signInError.requestId}</code></small>
+            </p>
+          {:else if form?.requestId}
+            <p class="notice error">{form.message} <small>Request ID <code>{form.requestId}</code></small></p>
+          {/if}
+        </div>
+        <button type="submit" class="primary" disabled={signingIn}>
+          {signingIn ? 'Signing in…' : signInError || form?.requestId ? 'Retry sign-in' : data.preview ? 'Open preview' : 'Sign in'}
+        </button>
       </form>
     </section>
   </main>
