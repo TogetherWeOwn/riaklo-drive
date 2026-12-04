@@ -152,6 +152,26 @@ test('pending uploads reserve an owner-scoped entry and publish its size exactly
   assert.deepEqual(value(await a.find(input.id)), published);
 });
 
+test('pending upload capacity is shared across folders and scoped to the account', async (t) => {
+  const { a, b } = setup(t);
+  const pending = Array.from({ length: 17 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    parent: i % 2 ? id(1) : null,
+    name: `Pending ${i}.txt`,
+    size: 20
+  }));
+  for (const input of pending.slice(0, 16)) {
+    value(await a.reserve(input, crypto.randomUUID()));
+  }
+  const next = pending[16];
+  const nextKey = crypto.randomUUID();
+  assert.deepEqual(await a.reserve(next, nextKey), { ok: false, problem: 'pendingUploadsFull' });
+  value(await b.reserve(next, crypto.randomUUID()));
+
+  await a.discard(pending[0].id);
+  value(await a.reserve(next, nextKey));
+});
+
 test('publication preserves the pending reservation if the account closed after upload started', async (t) => {
   const { a, sqlite } = setup(t);
   const input = { id: id(7), parent: null, name: 'Pending file.txt', size: 20 };
