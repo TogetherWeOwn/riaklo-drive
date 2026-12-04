@@ -1,3 +1,4 @@
+use drive_core::tenant::TenantConfig;
 use kofra_s3::{Client, Credentials, Error as S3Error, ListOptions, WorkersTransport};
 use serde::Serialize;
 use subtle::ConstantTimeEq;
@@ -19,6 +20,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         if req.method() == Method::Post && req.path() == "/smoke" && authorized(&req, &env) {
             match run(&env, &request_id).await {
                 Ok(()) => (200, "staging_round_trip_and_production_denials_verified"),
+                Err("tenant_disabled") => (503, "tenant_disabled"),
                 Err(step) => (502, step),
             }
         } else {
@@ -50,29 +52,27 @@ fn authorized(req: &Request, env: &Env) -> bool {
 }
 
 async fn run(env: &Env, request_id: &str) -> std::result::Result<(), &'static str> {
-    let var = |name| {
+    let var = |name: &str| {
         env.var(name)
             .map(|v| v.to_string())
             .map_err(|_| "configuration")
     };
-    let secret = |name| {
-        env.secret(name)
-            .map(|v| v.to_string())
-            .map_err(|_| "configuration")
-    };
-    let staging = var("KOFRA_STAGING_BUCKET")?;
+    let tenant = TenantConfig::load(
+        |name| var(name).ok(),
+        |name| env.secret(name).ok().map(|value| value.to_string()),
+    )
+    .map_err(|_| "configuration")?
+    .ok_or("tenant_disabled")?;
+    let staging = tenant.bucket;
     let production = var("KOFRA_PRODUCTION_BUCKET")?;
     if staging == production {
         return Err("configuration_same_bucket");
     }
-    let credentials = Credentials::new(
-        &secret("KOFRA_ACCESS_KEY_ID")?,
-        &secret("KOFRA_SECRET_ACCESS_KEY")?,
-    )
-    .map_err(|_| "configuration")?;
+    let credentials = Credentials::new(&tenant.access_key_id, &tenant.secret_access_key)
+        .map_err(|_| "configuration")?;
     let client = Client::new(
-        &var("KOFRA_ENDPOINT")?,
-        &var("KOFRA_REGION")?,
+        &tenant.endpoint,
+        &tenant.region,
         credentials,
         WorkersTransport,
     )

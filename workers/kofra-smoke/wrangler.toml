@@ -22,4 +22,5 @@ command = "worker-build --release -- --locked"
 required = ["KOFRA_ACCESS_KEY_ID", "KOFRA_SECRET_ACCESS_KEY", "SMOKE_TOKEN"]
 
 [vars]
+KOFRA_TENANT_ENABLED = "false"
 SMOKE_PREFIX = "lanes/drivekofratenant/smoke"

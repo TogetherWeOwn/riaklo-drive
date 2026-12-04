@@ -1,7 +1,24 @@
+use drive_core::tenant::TenantConfig;
+use uuid::Uuid;
 use worker::*;
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    // Worker bindings are available when the first request arrives.
+    if let Err(error) = TenantConfig::load(
+        |name| env.var(name).ok().map(|value| value.to_string()),
+        |name| env.secret(name).ok().map(|value| value.to_string()),
+    ) {
+        let request_id = Uuid::new_v4().to_string();
+        let mut response = Response::error(
+            format!("Storage startup failed: {error} (request ID {request_id})"),
+            503,
+        )?;
+        response.headers_mut().set("cache-control", "no-store")?;
+        response.headers_mut().set("x-request-id", &request_id)?;
+        return Ok(response);
+    }
+
     let app = env
         .var("APP_NAME")
         .map(|v| v.to_string())
