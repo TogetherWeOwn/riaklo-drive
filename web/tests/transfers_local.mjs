@@ -17,6 +17,7 @@ const operatorKey = randomBytes(32).toString('hex');
 const alertKey = randomBytes(32).toString('hex');
 const beta = process.argv.includes('--beta');
 const catalog = await readFile('tests/fixtures/beta-catalog.json', 'utf8');
+const shares = process.argv.includes('--shares');
 
 const api = {
   compatibilityDate,
@@ -27,8 +28,8 @@ const api = {
   ]
 };
 
-const webBundle = lifecycle ? '.svelte-kit/lifecycle-worker' : '.svelte-kit/transfer-worker';
-if (lifecycle || beta) {
+const webBundle = `.svelte-kit/${lifecycle ? 'lifecycle' : shares ? 'share' : 'transfer'}-worker`;
+if (lifecycle || beta || shares) {
   // Local-only entry point for invoking scheduled work and toggling a release control.
   await writeFile(webBundle + '/fixture-worker.mjs', `
     import app from './worker.js';
@@ -38,6 +39,8 @@ if (lifecycle || beta) {
         const url = new URL(request.url);
         if (url.searchParams.has('fixtureLifecycleOff')) env = { ...env, DRIVE_LIFECYCLE_ENABLED: 'false' };
         if (url.searchParams.has('fixtureEnrollmentPaused')) env = { ...env, DRIVE_ENROLLMENT_PAUSED: 'true' };
+        if (url.searchParams.has('fixtureBetaSharesOff')) env = { ...env, DRIVE_BETA_SHARES_ENABLED: 'false' };
+        if (url.searchParams.has('fixtureReadOnly')) env = { ...env, DRIVE_READ_ONLY: 'true' };
         if (url.pathname !== '/__scheduled') return app.fetch(request, env, ctx);
         if (url.searchParams.has('fixtureStorageUnavailable')) {
           env = { ...env, DRIVE_STORAGE: { fetch: () => new Response(null, { status: 503 }) } };
@@ -62,17 +65,18 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       name: 'web', compatibilityDate,
       modulesRoot: webBundle,
       modules: [
-        ...(lifecycle || beta ? [{ type: 'ESModule', path: webBundle + '/fixture-worker.mjs' }] : []),
+        ...(lifecycle || beta || shares ? [{ type: 'ESModule', path: webBundle + '/fixture-worker.mjs' }] : []),
         { type: 'ESModule', path: webBundle + '/worker.js' },
         ...(await readdir(webBundle)).filter((name) => name.endsWith('.html'))
           .map((name) => ({ type: 'Text', path: webBundle + '/' + name }))
       ],
       bindings: {
         PREVIEW_HOST: '127.0.0.1', PREVIEW_MODE: 'library', PREVIEW_KEY: previewKey, PREVIEW_SECOND_KEY: secondKey,
-        ...(lifecycle ? { DRIVE_LIFECYCLE_ENABLED: 'true', DRIVE_EXPORT_KEY: crypto.randomUUID() + crypto.randomUUID() } : {}),
+        ...(lifecycle || shares ? { DRIVE_LIFECYCLE_ENABLED: 'true', DRIVE_EXPORT_KEY: crypto.randomUUID() + crypto.randomUUID() } : {}),
         BETA_LIMITS_ENABLED: String(beta), BETA_INVITE_CAP: '1', BETA_MAX_FILE_BYTES: '250000000',
-        DRIVE_ABUSE_ENABLED: String(abuse), DRIVE_ABUSE_OPERATOR_KEY: operatorKey,
-        ...(abuse ? { DRIVE_ABUSE_NOTIFY_URL: 'https://fixtures.invalid/abuse-alert', DRIVE_ABUSE_NOTIFY_KEY: alertKey } : {}),
+        DRIVE_ABUSE_ENABLED: String(abuse || shares), DRIVE_ABUSE_OPERATOR_KEY: operatorKey,
+        ...(abuse || shares ? { DRIVE_ABUSE_NOTIFY_URL: 'https://fixtures.invalid/abuse-alert', DRIVE_ABUSE_NOTIFY_KEY: alertKey } : {}),
+        ...(shares ? { DRIVE_BETA_SHARES_ENABLED: 'true' } : {}),
         CF_WEB_ANALYTICS_TOKEN: '00000000000000000000000000000000'
       },
       serviceBindings: { DRIVE_STORAGE: 'api', ASSETS: () => new Response(null, { status: 404 }) },
@@ -171,6 +175,33 @@ try {
     await smoke('tests/beta_smoke.py');
     const pausedStatuses = await Promise.all([previewKey, secondKey].map(signInWhilePaused));
     assert.deepEqual(pausedStatuses.sort(), [303, 503]);
+  } else if (shares) {
+    await smoke('tests/share_smoke.py', 'prepare', '--local-read-only');
+    const undelivered = db.prepare('SELECT count(*) AS count FROM drive_abuse_reports WHERE notified_at IS NULL');
+    assert.equal(await undelivered.first('count'), 3);
+    assert.equal((await runtime.dispatchFetch(url.origin + '/__scheduled')).status, 204);
+    assert.equal(await undelivered.first('count'), 0, 'Folder share reports must reach the operator notification path');
+    const [sharePath, , key] = (await readFile('.svelte-kit/share-expiry-fixture.cookie', 'utf8')).trim().split('\n');
+    const shareId = sharePath.split('/').at(-1);
+    await db.prepare(`
+      WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 30)
+      INSERT INTO drive_abuse_reports (request_id, share_id, reason, created_at)
+      SELECT 'rate-fixture-' || n, ?1, 'other', ?2 FROM seq
+    `).bind(shareId, Date.now()).run();
+    const report = (reason) => runtime.dispatchFetch(url.origin + sharePath + '?/report', {
+      method: 'POST',
+      headers: { accept: 'text/html', origin: url.origin, cookie: 'drive_share=' + key },
+      body: new URLSearchParams({ reason })
+    });
+    assert.equal((await report('other')).status, 429);
+    assert.equal((await report('child-safety')).status, 200);
+    const changed = await db.prepare(`
+      UPDATE drive_shares SET expires_at = ?, created_at = ?
+      WHERE id = ? AND expires_at - created_at = 3600000
+    `).bind(Date.now() - 1000, Date.now() - 3601000,
+      (await readFile('.svelte-kit/share-expiry-fixture', 'utf8')).trim()).run();
+    assert.equal(changed.meta.changes, 1, 'Expected one member-selected one-hour link');
+    await smoke('tests/share_smoke.py', 'expired');
   } else {
     await smoke('tests/transfers_smoke.py');
   }

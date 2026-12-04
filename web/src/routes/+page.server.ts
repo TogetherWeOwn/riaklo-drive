@@ -1,6 +1,6 @@
 import { error, fail, isHttpError, redirect, type RequestEvent } from '@sveltejs/kit';
 import { problem, type Problem } from '$lib/drive';
-import { abuseFor, activeSession, coreClient, driveSession, isPreview, sessionCookie } from '$lib/server/core';
+import { abuseFor, activeSession, coreClient, driveSession, isPreview, sessionCookie, shareConfig } from '$lib/server/core';
 import { describe, readForm, unwrap } from '$lib/server/http';
 import { validId } from '$lib/server/entry-input';
 import { Signals } from '$lib/server/signals';
@@ -52,7 +52,7 @@ export const load: PageServerLoad = async (event) => {
     session.uploads?.quota()
   ]).catch(() => filesUnavailable(event));
   return { preview, readOnly, billing, workspace: {
-    mode: session.mode, member, sharing: !!abuseFor(event), lifecycle: !!session.lifecycle, canExport: session.paid?.canExport ?? true, closure: closure ?? null, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
+    mode: session.mode, member, shares: !!shareConfig(event), sharing: !!abuseFor(event), lifecycle: !!session.lifecycle, canExport: session.paid?.canExport ?? true, closure: closure ?? null, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
     uploads: session.uploads ? { pendingUploads, maxUploadBytes: session.uploads.maxUploadBytes } : null,
     quota: quota?.ok ? quota.value : null,
     quotaErrorId: quota?.ok === false ? event.locals.requestId : null

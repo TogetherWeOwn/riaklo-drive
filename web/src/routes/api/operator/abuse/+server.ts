@@ -36,9 +36,22 @@ export const POST: RequestHandler = async (event) => {
   } catch {
     return reply(problem('invalid'), event);
   }
-  if (!input || !['share', 'file', 'account'].includes(input.target) || typeof input.disabled !== 'boolean' ||
-      typeof input.accountId !== 'string' || !isSyntheticMember(input.accountId) ||
-      typeof input.id !== 'string' || !validId(input.id)) return reply(problem('invalid'), event);
-  const result = await abuse.moderate(input.target, input.accountId, input.id, input.disabled, event.locals.requestId);
+  if (!input || !['share', 'file', 'account'].includes(input.target) || typeof input.disabled !== 'boolean') {
+    return reply(problem('invalid'), event);
+  }
+  let { accountId, id } = input;
+  if (input.reportId !== undefined) {
+    if (accountId !== undefined || id !== undefined || typeof input.reportId !== 'string' || !validId(input.reportId)) {
+      return reply(problem('invalid'), event);
+    }
+    const { results: [report] } = await abuse.inbox(input.reportId);
+    if (!report) return reply(problem('missing'), event);
+    accountId = report.accountId;
+    id = input.target === 'share' ? report.shareId : input.target === 'file' ? report.fileId : accountId;
+  }
+  if (typeof accountId !== 'string' || !isSyntheticMember(accountId) || typeof id !== 'string' || !validId(id)) {
+    return reply(problem('invalid'), event);
+  }
+  const result = await abuse.moderate(input.target, accountId, id, input.disabled, event.locals.requestId);
   return result ? json({ ...result, requestId: event.locals.requestId }) : reply(problem('missing'), event);
 };

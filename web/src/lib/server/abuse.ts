@@ -1,11 +1,22 @@
-export const reportReasons = ['child-safety', 'copyright', 'other'] as const;
-export type ReportReason = typeof reportReasons[number];
+import type { ReportReason } from '$lib/shares';
+
 export type AbuseTarget = 'share' | 'file' | 'account';
+export const shareKeyPattern = /^[a-f0-9]{64}$/;
+
+type AbuseReport = {
+  requestId: string;
+  reason: ReportReason;
+  createdAt: number;
+  notifiedAt: number | null;
+  shareId: string;
+  accountId: string;
+  fileId: string;
+};
 
 const shareLifetime = 7 * 86400_000;
 const readableShare = `
   FROM drive_shares s JOIN drive_shareable_files f ON f.account_id = s.account_id AND f.id = s.file_id
-  WHERE s.id = ?1 AND s.key_hash = ?2 AND s.revoked_at IS NULL AND s.expires_at > ?3
+  WHERE s.id = ?1 AND s.key_hash = ?2 AND s.created_at IS NULL AND s.revoked_at IS NULL AND s.expires_at > ?3
     AND NOT EXISTS (SELECT 1 FROM drive_disabled d
       WHERE d.target = 'share' AND d.account_id = s.account_id AND d.target_id = s.id)
 `;
@@ -19,6 +30,10 @@ function hex(bytes: Uint8Array) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+export function newShareKey() {
+  return hex(crypto.getRandomValues(new Uint8Array(32)));
+}
+
 export async function shareKeyHash(key: string) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
   return hex(new Uint8Array(digest));
@@ -30,7 +45,7 @@ export class Abuse {
   async shareFile(accountId: string, fileId: string) {
     return this.db.prepare(`SELECT e.name, s.id AS shareId, s.expires_at AS expiresAt FROM drive_entries e
       LEFT JOIN drive_shares s ON s.account_id = e.account_id AND s.file_id = e.id
-        AND s.revoked_at IS NULL AND s.expires_at > ?3
+        AND s.created_at IS NULL AND s.revoked_at IS NULL AND s.expires_at > ?3
       WHERE e.account_id = ?1 AND e.id = ?2 AND e.object_key IS NOT NULL
         AND e.pending_size IS NULL AND e.trash_root IS NULL`).bind(accountId, fileId, Date.now())
       .first<{ name: string; shareId: string | null; expiresAt: number | null }>();
@@ -38,21 +53,21 @@ export class Abuse {
 
   async create(accountId: string, fileId: string) {
     const id = crypto.randomUUID();
-    const key = hex(crypto.getRandomValues(new Uint8Array(32)));
+    const key = newShareKey();
     const now = Date.now();
     const result = await this.db.prepare(`
       INSERT INTO drive_shares (id, key_hash, account_id, file_id, expires_at)
       SELECT ?1, ?2, account_id, id, ?5 FROM drive_shareable_files
       WHERE account_id = ?3 AND id = ?4
         AND NOT EXISTS (SELECT 1 FROM drive_shares WHERE account_id = ?3 AND file_id = ?4
-          AND revoked_at IS NULL AND expires_at > ?6)
+          AND created_at IS NULL AND revoked_at IS NULL AND expires_at > ?6)
     `).bind(id, await shareKeyHash(key), accountId, fileId, now + shareLifetime, now).run();
     if (result.meta.changes) return { id, key };
   }
 
   async revoke(accountId: string, fileId: string, id: string) {
     await this.db.prepare(`UPDATE drive_shares SET revoked_at = ?1
-      WHERE account_id = ?2 AND file_id = ?3 AND id = ?4 AND revoked_at IS NULL AND expires_at > ?1`)
+      WHERE account_id = ?2 AND file_id = ?3 AND id = ?4 AND created_at IS NULL AND revoked_at IS NULL AND expires_at > ?1`)
       .bind(Date.now(), accountId, fileId, id).run();
   }
 
@@ -73,10 +88,10 @@ export class Abuse {
   inbox(requestId: string | null) {
     return this.db.prepare(`
       SELECT r.request_id AS requestId, r.reason, r.created_at AS createdAt, r.notified_at AS notifiedAt,
-        s.id AS shareId, s.account_id AS accountId, s.file_id AS fileId
+        s.id AS shareId, s.account_id AS accountId, coalesce(r.entry_id, s.file_id) AS fileId
       FROM drive_abuse_reports r JOIN drive_shares s ON s.id = r.share_id
       WHERE (?1 IS NULL OR r.request_id = ?1) ORDER BY r.created_at DESC LIMIT 50
-    `).bind(requestId).all();
+    `).bind(requestId).all<AbuseReport>();
   }
 
   async moderate(target: AbuseTarget, accountId: string, id: string, disabled: boolean, requestId: string) {
@@ -94,10 +109,18 @@ export class Abuse {
         ORDER BY seq DESC LIMIT 1
       ), 0) RETURNING seq
     `).bind(target, accountId, id, Number(disabled), requestId, Date.now()).first();
-    if (row) return { changed: true };
-    const found = await this.db.prepare(`SELECT EXISTS (${exists}) AS found WHERE ?1 IS NOT NULL`)
-      .bind(target, accountId, id).first<number>('found');
-    return found ? { changed: false } : null;
+    if (!row) {
+      const found = await this.db.prepare(`SELECT EXISTS (${exists}) AS found WHERE ?1 IS NOT NULL`)
+        .bind(target, accountId, id).first<number>('found');
+      if (!found) return null;
+    }
+    const repeatInfringerCount = await this.db.prepare(`
+      SELECT count(DISTINCT CASE WHEN a.target = 'share' THEN s.file_id ELSE a.target_id END) AS count
+      FROM drive_abuse_actions a LEFT JOIN drive_shares s
+        ON a.target = 'share' AND s.id = a.target_id AND s.account_id = a.account_id
+      WHERE a.account_id = ? AND a.disabled = 1 AND a.target IN ('share', 'file')
+    `).bind(accountId).first<number>('count');
+    return { changed: !!row, repeatInfringerCount };
   }
 
   async notify(url: URL, secret: string, now: number) {

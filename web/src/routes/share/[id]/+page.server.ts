@@ -1,35 +1,63 @@
-import { fail, redirect } from '@sveltejs/kit';
-import { problem } from '$lib/drive';
-import { reportReasons } from '$lib/server/abuse';
-import { readForm, unwrap } from '$lib/server/http';
-import { findShare, shareAccess, shareCookie } from '$lib/server/share-access';
+import { fail, type RequestEvent } from '@sveltejs/kit';
+import { problem, type Problem } from '$lib/drive';
+import { reportReasons, type ReportReason } from '$lib/shares';
+import { validId } from '$lib/server/entry-input';
+import { describe, readForm, unwrap } from '$lib/server/http';
+import { findShare, shareCookie } from '$lib/server/share-access';
+import { findBetaShare, openShare } from '$lib/server/share-request';
 import type { Actions, PageServerLoad } from './$types';
 
+export const csr = false;
+
 export const load: PageServerLoad = async (event) => {
-  const key = event.url.searchParams.get('key');
-  if (key !== null) {
-    const share = await findShare(event, key);
-    if (share) event.cookies.set(shareCookie, key, {
-      path: event.url.pathname, httpOnly: true, secure: event.url.protocol === 'https:', sameSite: 'lax',
-      expires: new Date(share.file.expiresAt)
-    });
-    redirect(303, event.url.pathname);
+  await openShare(event);
+  const path = `/share/${event.params.id}`;
+  const item = event.url.searchParams.get('item');
+  const after = event.url.searchParams.get('after') ?? '';
+  if ((item !== null && !validId(item)) || (after && !validId(after))) {
+    return unwrap(problem('shareMissing'), event);
   }
-  const { file } = await shareAccess(event);
-  return { name: file.name, size: file.size };
+  const beta = await findBetaShare(event);
+  const view = beta && await beta.shares.view(beta.link, item, after, Date.now());
+  if (view) {
+    const download = view.entry.kind === 'file' ? `${path}/download/${view.entry.id}` : null;
+    return { ...view, path, item, download, size: null };
+  }
+  const legacy = !item && !after && await findShare(event, event.cookies.get(shareCookie));
+  if (!legacy) return unwrap(problem('shareMissing'), event);
+  return {
+    entry: { id: event.params.id, name: legacy.file.name, kind: 'file' as const, parent: null },
+    entries: [], next: null, path, item, download: `${path}/download`, size: legacy.file.size
+  };
 };
+
+function reportError(event: RequestEvent, code: Problem) {
+  const { status, ...body } = describe(code, event.locals.requestId);
+  return fail(status, body);
+}
 
 export const actions: Actions = {
   report: async (event) => {
-    const { abuse, id, hash } = await shareAccess(event);
-    const value = (await readForm(event.request))?.get('reason');
-    const reason = reportReasons.find((reason) => reason === value);
-    const { requestId } = event.locals;
-    if (!reason) return fail(400, { message: 'Choose a reason for the report.', requestId });
-    if (!await abuse.report(id, hash, requestId, reason)) {
-      if (!await abuse.file(id, hash)) return unwrap(problem('missing'), event);
-      return fail(429, { message: 'Too many reports for this link. Try again in a minute.', requestId });
+    const item = event.url.searchParams.get('item');
+    if (item !== null && !validId(item)) return unwrap(problem('shareMissing'), event);
+    const beta = await findBetaShare(event);
+    const legacy = !item && await findShare(event, event.cookies.get(shareCookie));
+    if (!legacy && !beta) return unwrap(problem('shareMissing'), event);
+    const form = await readForm(event.request);
+    const reason = form?.get('reason');
+    if (typeof reason !== 'string' || !Object.hasOwn(reportReasons, reason)) return reportError(event, 'reportInvalid');
+    const requestId = event.locals.requestId;
+    if (legacy) {
+      if (await legacy.abuse.report(legacy.id, legacy.hash, requestId, reason as ReportReason)) {
+        return { reported: true, requestId };
+      }
+      if (!await legacy.abuse.file(legacy.id, legacy.hash)) return unwrap(problem('shareMissing'), event);
+      return reportError(event, 'reportLimited');
     }
+    if (!beta) return unwrap(problem('shareMissing'), event);
+    const result = await beta.shares.report(beta.link, item, reason as ReportReason, Date.now(), requestId);
+    if (result === 'missing') return unwrap(problem('shareMissing'), event);
+    if (result === 'limited') return reportError(event, 'reportLimited');
     return { reported: true, requestId };
   }
 };

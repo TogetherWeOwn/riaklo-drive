@@ -1,6 +1,6 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { problem } from '$lib/drive';
-import { shareKeyHash } from './abuse';
+import { shareKeyHash, shareKeyPattern } from './abuse';
 import { abuseFor } from './core';
 import { validId } from './entry-input';
 import { unwrap } from './http';
@@ -10,7 +10,7 @@ export const shareCookie = 'drive_share';
 export async function findShare(event: RequestEvent<{ id: string }>, key: string | undefined) {
   const abuse = abuseFor(event);
   const { id } = event.params;
-  if (!abuse || !validId(id) || !key || !/^[a-f0-9]{64}$/.test(key)) return;
+  if (!abuse || !validId(id) || !key || !shareKeyPattern.test(key)) return;
   const hash = await shareKeyHash(key);
   const file = await abuse.file(id, hash);
   if (!file) return;
