@@ -4,13 +4,13 @@
 
 > Ground truth for measuring, optimizing or changing infra in this repo. Read this before any climb, cost/perf work or deploy change. Each fact cites the file and line on `main` it comes from; `t3-prodfacts` (server, hourly + before every climb/codepass) fails when a cited snippet no longer matches. If you change a cited config, update the fact in the same PR.
 
-- **Hosting/runtime:** one Rust Cloudflare Worker (workers-rs, wasm32) built with worker-build. [`workers/api/wrangler.toml:2`] `main = "build/worker/shim.mjs"` [`workers/api/wrangler.toml:17`] `command = "worker-build --release"`
+- **Hosting/runtime:** one Rust Cloudflare Worker (workers-rs, wasm32) built with worker-build. [`workers/api/wrangler.toml:2`] `main = "build/worker/shim.mjs"` [`workers/api/wrangler.toml:29`] `command = "worker-build --release"`
 - **No containers, no SQL database yet:** pure Workers only. [`workers/api/wrangler.toml`] !`containers` [`workers/api/wrangler.toml`] !`d1_databases`
-- **Branding:** the product name lives only in the APP_NAME var. [`workers/api/wrangler.toml:12`] `APP_NAME = "Riaklo Drive"`
+- **Branding:** the product name lives only in the APP_NAME var. [`workers/api/wrangler.toml:24`] `APP_NAME = "Riaklo Drive"`
 - **Environments:** a single workers.dev deployment for now; preview URLs off; no custom domain. [`workers/api/wrangler.toml:4`] `workers_dev = true` [`workers/api/wrangler.toml:5`] `preview_urls = false`
-- **Observability:** Workers Logs on at full sampling. [`workers/api/wrangler.toml:8`] `enabled = true`
+- **Observability:** API and web Workers have Workers Logs and Traces at full sampling with query strings removed. The beta Workers write aggregate signals and platform CPU to Analytics Engine. [`workers/api/wrangler.toml:10`] `head_sampling_rate = 1` [`workers/api/wrangler.toml:17`] `[observability.traces]` [`web/wrangler.toml:17`] `redact_query_string = true` [`web/wrangler.toml:23`] `[observability.traces]` [`web/wrangler.toml:29`] `[[analytics_engine_datasets]]` [`workers/telemetry/wrangler.toml:7`] `[[analytics_engine_datasets]]`
 - **Deploy path:** CI runs fmt, clippy, tests and the wasm32 build on PRs and main pushes; no deploy job yet. [`.github/workflows/ci.yml:6`] `branches: [main]`
-- **Storage activation:** the Kofra customer tenant is disabled by default. [`workers/api/wrangler.toml:14`] `KOFRA_TENANT_ENABLED = "false"`
+- **Storage activation:** the Kofra customer tenant is disabled by default. [`workers/api/wrangler.toml:26`] `KOFRA_TENANT_ENABLED = "false"`
 - **Storage verification:** the isolated test Worker uses the tagged shared Kofra S3 client and declares the S3 credential bindings as Worker secrets. [`workers/kofra-smoke/Cargo.toml:14`] `kofra-s3 = { git = "https://github.com/TogetherWeOwn/riaklo.git", tag = "kofra-s3-v0.1.0", features = ["workers"] }` [`workers/kofra-smoke/wrangler.toml:22`] `required = ["KOFRA_ACCESS_KEY_ID", "KOFRA_SECRET_ACCESS_KEY", "SMOKE_TOKEN"]`
 
 ## What this project is

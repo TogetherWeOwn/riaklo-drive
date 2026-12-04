@@ -6,7 +6,7 @@ import { Library, parseLibraryPage } from '../src/lib/server/library.ts';
 import { type Result } from '../src/lib/drive.ts';
 
 const fixture = readFileSync(new URL('./fixtures/library.sql', import.meta.url), 'utf8');
-const schema = ['0001_library', '0002_transfers', '0003_lifecycle'].map((migration) =>
+const schema = ['0001_library', '0002_transfers', '0003_lifecycle', '0004_activation'].map((migration) =>
   readFileSync(new URL(`../migrations/${migration}.sql`, import.meta.url), 'utf8')
 ).join('\n');
 const memberA = '4fb28b99-fb58-4396-8ca6-cc8450dee650';
@@ -24,9 +24,11 @@ function setup(t: TestContext) {
       return {
         bind(...args: Parameters<ReturnType<DatabaseSync['prepare']>['all']>) {
           return {
-            async first() { return sqlite.prepare(sql).get(...args) ?? null; },
-            all() { return { results: sqlite.prepare(sql).all(...args) }; },
-            run() { return sqlite.prepare(sql).run(...args); }
+            all() {
+              const results = sqlite.prepare(sql).all(...args);
+              return { results, meta: sqlite.prepare('SELECT changes() AS changes').get() };
+            },
+            run() { return { meta: sqlite.prepare(sql).run(...args) }; }
           };
         }
       };

@@ -3,10 +3,22 @@ main = "build/worker/shim.mjs"
 compatibility_date = "2026-11-01"
 workers_dev = true
 preview_urls = false
+tail_consumers = [{ service = "riaklo-drive-telemetry" }]
 
 [observability]
 enabled = true
 head_sampling_rate = 1
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+[observability.traces]
+enabled = true
+
+[observability.issues]
+enabled = true
 
 [vars]
 APP_NAME = "Riaklo Drive"
@@ -26,6 +38,8 @@ routes = []
 
 [env.transfers.observability]
 enabled = true
+head_sampling_rate = 1
+redact_query_string = true
 
 [env.transfers.observability.logs]
 enabled = true

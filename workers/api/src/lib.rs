@@ -7,6 +7,26 @@ mod storage;
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    let mut response = match respond(req, env).await {
+        Ok(response) => response,
+        Err(_) => Response::error("Storage request failed", 500)?,
+    };
+    if response.status_code() >= 400 && !response.headers().has("x-request-id")? {
+        let request_id = Uuid::new_v4().to_string();
+        let status = response.status_code();
+        // Public errors carry a reference in the body as well as the header.
+        // The private storage service uses only the status for failures.
+        response = Response::error(
+            format!("Storage request failed (request ID {request_id})"),
+            status,
+        )?;
+        response.headers_mut().set("cache-control", "no-store")?;
+        response.headers_mut().set("x-request-id", &request_id)?;
+    }
+    Ok(response)
+}
+
+async fn respond(req: Request, env: Env) -> Result<Response> {
     // Worker bindings are available when the first request arrives.
     let tenant = match TenantConfig::load(
         |name| env.var(name).ok().map(|value| value.to_string()),
