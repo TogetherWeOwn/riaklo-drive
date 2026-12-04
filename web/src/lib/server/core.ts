@@ -1,7 +1,14 @@
 import { ok, problem, type CoreClient } from '$lib/drive';
-import { validId } from './preview-files';
+import { validId } from './entry-input';
+import { Library } from './library';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { PreviewWorkspace } from './preview-workspace';
+
+// These fixture IDs stand in for the account IDs supplied by the tagged core adapter.
+const syntheticMembers = [
+  { accountId: '4fb28b99-fb58-4396-8ca6-cc8450dee650', name: 'Preview account A' },
+  { accountId: 'cf4ecb1b-6812-4244-a299-fcb65f6762db', name: 'Preview account B' }
+];
 
 export interface WorkerEnv {
   APP_NAME?: string;
@@ -10,6 +17,9 @@ export interface WorkerEnv {
   GIT_SHA?: string;
   PREVIEW_HOST?: string;
   PREVIEW_KEY?: string;
+  PREVIEW_SECOND_KEY?: string;
+  PREVIEW_MODE?: string;
+  DRIVE_LIBRARY?: D1Database;
   PREVIEW_WORKSPACES?: DurableObjectNamespace<PreviewWorkspace>;
 }
 
@@ -29,25 +39,33 @@ function workspaceCredential(namespace: DurableObjectNamespace<PreviewWorkspace>
   return { workspace: namespace.get(id), secret: match[2] };
 }
 
-function previewNamespace(event: RequestEvent) {
+function previewConfig(event: RequestEvent) {
   const env = event.platform?.env;
   const host = event.url.hostname;
   const local = host === '127.0.0.1' || host === 'localhost';
   const testSite = /^ts-[a-z\d-]+\.[a-z\d-]+\.workers\.dev$/.test(host);
-  if (host === env?.PREVIEW_HOST && (local || testSite) && env.PREVIEW_KEY && env.PREVIEW_KEY.length >= 16) {
-    return env.PREVIEW_WORKSPACES;
+  if (host === env?.PREVIEW_HOST && (local || testSite) && env.PREVIEW_KEY &&
+      env.PREVIEW_KEY.length >= 16 && env.PREVIEW_KEY.length <= 128) {
+    const namespace = env.PREVIEW_WORKSPACES;
+    if (!namespace) return;
+    if (env.PREVIEW_MODE === 'library') {
+      const second = env.PREVIEW_SECOND_KEY;
+      if (!env.DRIVE_LIBRARY || !second || second.length < 16 || second.length > 128 || second === env.PREVIEW_KEY) return;
+      return { namespace, key: env.PREVIEW_KEY, library: { db: env.DRIVE_LIBRARY, second } };
+    }
+    if (env.PREVIEW_MODE === undefined) return { namespace, key: env.PREVIEW_KEY };
   }
 }
 
 export function previewWorkspace(event: RequestEvent) {
-  const namespace = previewNamespace(event);
+  const config = previewConfig(event);
   const credential = event.cookies.get(sessionCookie(event.url));
-  return namespace && credential ? workspaceCredential(namespace, credential)?.workspace : undefined;
+  return config && !config.library && credential ? workspaceCredential(config.namespace, credential)?.workspace : undefined;
 }
 
 export function coreClient(event: RequestEvent): CoreClient {
-  const namespace = previewNamespace(event);
-  if (!namespace) {
+  const config = previewConfig(event);
+  if (!config) {
     // Replace this adapter when the shared issuer and S3-backed file operations are available.
     return {
       async signIn() { return problem('unavailable'); },
@@ -55,27 +73,31 @@ export function coreClient(event: RequestEvent): CoreClient {
       async signOut() {}
     };
   }
+  const { namespace, library } = config;
   return {
     async signIn({ previewKey }) {
       if (!previewKey || previewKey.length > 128) return problem('forbidden');
       const encoder = new TextEncoder();
-      const [provided, expected] = await Promise.all([
+      const [provided, expected, second] = await Promise.all([
         crypto.subtle.digest('SHA-256', encoder.encode(previewKey)),
-        crypto.subtle.digest('SHA-256', encoder.encode(event.platform?.env.PREVIEW_KEY))
+        crypto.subtle.digest('SHA-256', encoder.encode(config.key)),
+        library && crypto.subtle.digest('SHA-256', encoder.encode(library.second))
       ]);
       // Workerd adds the fixed-length comparison to Web Crypto.
       const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual(a: ArrayBuffer, b: ArrayBuffer): boolean };
-      if (!subtle.timingSafeEqual(provided, expected)) return problem('forbidden');
+      const firstMatch = subtle.timingSafeEqual(provided, expected);
+      const secondMatch = second && subtle.timingSafeEqual(provided, second);
+      if (!firstMatch && !secondMatch) return problem('forbidden');
+      const member = library ? (firstMatch ? syntheticMembers[0] : syntheticMembers[1]) : undefined;
       const id = namespace.newUniqueId();
       const secret = crypto.randomUUID();
-      await namespace.get(id).open(secret);
+      await namespace.get(id).open(secret, member);
       return ok({ kind: 'session' as const, credential: `${id.toString()}.${secret}` });
     },
     async session(credential) {
       const session = workspaceCredential(namespace, credential);
       if (!session) return null;
-      const member = await session.workspace.session(session.secret);
-      return member ? { member, files: session.workspace } : null;
+      return session.workspace.session(session.secret, !!library);
     },
     async signOut(credential) {
       const session = workspaceCredential(namespace, credential);
@@ -85,14 +107,22 @@ export function coreClient(event: RequestEvent): CoreClient {
 }
 
 export function isPreview(event: RequestEvent): boolean {
-  return !!previewNamespace(event);
+  return !!previewConfig(event);
 }
 
 export async function activeSession(event: RequestEvent) {
   const cookie = sessionCookie(event.url);
   const credential = event.cookies.get(cookie);
   if (!credential) return null;
-  const session = await coreClient(event).session(credential);
-  if (!session) event.cookies.delete(cookie, { path: '/' });
-  return session;
+  const member = await coreClient(event).session(credential);
+  if (!member) {
+    event.cookies.delete(cookie, { path: '/' });
+    return null;
+  }
+  const config = previewConfig(event);
+  if (config?.library) {
+    return { mode: 'library' as const, member, files: new Library(config.library.db, member.accountId) };
+  }
+  const files = previewWorkspace(event);
+  return files ? { mode: 'transfers' as const, member, files } : null;
 }

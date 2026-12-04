@@ -1,5 +1,6 @@
 <script lang="ts">
   import { enhance } from '$app/forms';
+  import { page } from '$app/state';
   import type { SubmitFunction } from '@sveltejs/kit';
   import { tick } from 'svelte';
   import { invalidateAll } from '$app/navigation';
@@ -23,10 +24,26 @@
   let dialogError = $state<{ message: string; requestId: string }>();
   let uploadProblem = $state<{ message: string; requestId: string; local: boolean }>();
   const listing = $derived(data.workspace?.listing);
+  const transfers = $derived(data.workspace?.mode === 'transfers' ? data.workspace.listing : null);
+  const library = $derived(data.workspace?.mode === 'library' ? data.workspace : null);
+  const moving = $derived(library?.moving);
   const folder = $derived(listing?.path.at(-1)?.id ?? null);
   const title = $derived(listing?.path.at(-1)?.name ?? 'My files');
-  const folderUrl = (id: string) => `/?folder=${encodeURIComponent(id)}`;
-  const actionUrl = (action: string) => `?/${action}${folder ? '&folder=' + encodeURIComponent(folder) : ''}`;
+  function folderUrl(id: string | null, moveId: string | null | undefined = moving?.id, page?: { key: 'before' | 'after'; value: string }) {
+    const params = new URLSearchParams();
+    if (id) params.set('folder', id);
+    if (moveId) params.set('move', moveId);
+    if (page) params.set(page.key, page.value);
+    return params.size ? `/?${params}` : '/';
+  }
+  function actionUrl(action: string) {
+    const search = new URLSearchParams();
+    for (const key of ['folder', 'move', 'before', 'after']) {
+      const value = page.url.searchParams.get(key);
+      if (value) search.set(key, value);
+    }
+    return `?/${action}${search.size ? '&' + search : ''}`;
+  }
   const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
 
   function bytes(size: number) {
@@ -98,12 +115,12 @@
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (!file || attempt || !listing) return;
-    if (file.size > listing.maxUploadBytes) {
-      uploadProblem = { message: `The maximum upload size is ${bytes(listing.maxUploadBytes)}.`, requestId: crypto.randomUUID(), local: true };
+    if (!file || attempt || !transfers) return;
+    if (file.size > transfers.maxUploadBytes) {
+      uploadProblem = { message: `The maximum upload size is ${bytes(transfers.maxUploadBytes)}.`, requestId: crypto.randomUUID(), local: true };
       return;
     }
-    const { used, reserved, limit } = listing.quota;
+    const { used, reserved, limit } = transfers.quota;
     if (file.size > limit - used - reserved) {
       uploadProblem = { message: 'There is insufficient space in your storage quota.', requestId: crypto.randomUUID(), local: true };
       return;
@@ -144,9 +161,13 @@
       </nav>
       <section class="storage" aria-labelledby="storage-heading">
         <h2 id="storage-heading">Storage</h2>
-        <meter aria-labelledby="storage-heading" value={listing.quota.used + listing.quota.reserved} max={listing.quota.limit}></meter>
-        <p>{bytes(listing.quota.used)} of {bytes(listing.quota.limit)} used</p>
-        {#if listing.quota.reserved}<p>{bytes(listing.quota.reserved)} reserved</p>{/if}
+        {#if transfers}
+          <meter aria-labelledby="storage-heading" value={transfers.quota.used + transfers.quota.reserved} max={transfers.quota.limit}></meter>
+          <p>{bytes(transfers.quota.used)} of {bytes(transfers.quota.limit)} used</p>
+          {#if transfers.quota.reserved}<p>{bytes(transfers.quota.reserved)} reserved</p>{/if}
+        {:else if library}
+          <p data-storage-bytes={library.listing.used}>{bytes(library.listing.used)} used</p>
+        {/if}
       </section>
       <form class="account" method="POST" action="?/signOut" use:enhance>
         <span class="avatar" aria-hidden="true">{data.workspace.member.name[0]}</span>
@@ -159,7 +180,7 @@
       {#if data.preview}<p class="preview-note">Test workspace · Use synthetic files only</p>{/if}
       {#if listing.path.length}
         <nav class="crumbs" aria-label="Folder path">
-          <a href="/">My files</a>
+          <a href={folderUrl(null)}>My files</a>
           {#each listing.path.slice(0, -1) as ancestor (ancestor.id)}
             <span aria-hidden="true">/</span><a href={folderUrl(ancestor.id)}>{ancestor.name}</a>
           {/each}
@@ -167,13 +188,32 @@
       {/if}
 
       <header class="files-header">
-        <div><h1 bind:this={heading} tabindex="-1">{title}</h1><p>{listing.entries.length} {listing.entries.length === 1 ? 'item' : 'items'}</p></div>
-        <div class="actions">
-          <button type="button" class="secondary" onclick={() => show('folder')}>New folder</button>
-          <button type="button" class="primary" disabled={!!attempt} onclick={() => uploadInput?.click()}>Upload file</button>
-          <input type="file" hidden bind:this={uploadInput} onchange={pick} />
+        <div>
+          <h1 bind:this={heading} tabindex="-1">{title}</h1>
+          {#if transfers}<p>{transfers.entries.length} {transfers.entries.length === 1 ? 'item' : 'items'}</p>{/if}
         </div>
+        {#if !moving}
+          <div class="actions">
+            <button type="button" class="secondary" onclick={() => show('folder')}>New folder</button>
+            {#if transfers}
+              <button type="button" class="primary" disabled={!!attempt} onclick={() => uploadInput?.click()}>Upload file</button>
+              <input type="file" hidden bind:this={uploadInput} onchange={pick} />
+            {/if}
+          </div>
+        {/if}
       </header>
+
+      {#if moving}
+        <form class="transfer" method="POST" action={actionUrl('move')} use:enhance aria-labelledby="move-title">
+          <div><strong id="move-title">Move {moving.name}</strong><p>Open a folder or choose this location.</p></div>
+          <input type="hidden" name="id" value={moving.id} />
+          <input type="hidden" name="folder" value={folder ?? ''} />
+          <div class="actions">
+            <a class="plain" href={folderUrl(moving.parent, null)}>Cancel</a>
+            <button type="submit" class="primary">Move here</button>
+          </div>
+        </form>
+      {/if}
 
       {#if attempt}
         <section class="transfer" aria-label="File upload">
@@ -198,7 +238,7 @@
       {:else if form?.requestId && form.requestId !== handledDialogErrorId}
         <p class="notice error" role="alert">{form.message} <small>Request ID <code>{form.requestId}</code></small></p>
       {/if}
-      {#each listing.pendingUploads.filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
+      {#each (transfers?.pendingUploads ?? []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
         <form class="transfer pending" method="POST" action={actionUrl('discard')} use:enhance>
           <div><strong>{pending.name}</strong><p>Upload pending · {bytes(pending.size)} reserved</p></div>
           <input type="hidden" name="id" value={pending.id} />
@@ -210,7 +250,7 @@
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users can scroll the table) -->
         <div class="table-wrap" aria-label="Files and folders" role="region" tabindex="0">
           <table>
-            <thead><tr><th scope="col">Name</th><th scope="col">Modified</th><th scope="col">Size</th><th scope="col">Actions</th></tr></thead>
+            <thead><tr><th scope="col">Name</th><th scope="col">Modified</th><th scope="col">Size</th>{#if !moving}<th scope="col">Actions</th>{/if}</tr></thead>
             <tbody>
               {#each listing.entries as entry (entry.id)}
                 <tr>
@@ -222,15 +262,19 @@
                   </th>
                   <td><time datetime={new Date(entry.modifiedAt).toISOString()}>{date.format(entry.modifiedAt)}</time></td>
                   <td>{entry.kind === 'file' ? bytes(entry.size) : '—'}</td>
-                  <td>
+                  {#if !moving}<td>
                     <div class="row-actions">
-                      {#if entry.kind === 'file'}
+                      {#if transfers && entry.kind === 'file'}
                         <a class="plain" aria-label={'Download ' + entry.name} href={'/api/download/' + entry.id} data-sveltekit-reload>Download</a>
                       {/if}
                       <button type="button" class="plain" aria-label={'Rename ' + entry.name} onclick={() => show('rename', entry)}>Rename</button>
-                      <button type="button" class="plain" aria-label={'Delete ' + entry.name} onclick={() => show('delete', entry)}>Delete</button>
+                      {#if transfers}
+                        <button type="button" class="plain" aria-label={'Delete ' + entry.name} onclick={() => show('delete', entry)}>Delete</button>
+                      {:else}
+                        <a class="plain" aria-label={'Move ' + entry.name} href={folderUrl(folder, entry.id)}>Move</a>
+                      {/if}
                     </div>
-                  </td>
+                  </td>{/if}
                 </tr>
               {/each}
             </tbody>
@@ -239,9 +283,23 @@
       {:else}
         <div class="empty">
           <span class="folder-icon" aria-hidden="true"></span>
-          <h2>{listing.pendingUploads.length ? 'No completed files' : 'This folder is empty'}</h2>
-          <p>Upload a file or create a folder here.</p>
+          <h2>
+            {#if library && (library.listing.previous || library.listing.next)}
+              No items on this page
+            {:else if moving}
+              No subfolders
+            {:else}
+              {transfers?.pendingUploads.length ? 'No completed files' : 'This folder is empty'}
+            {/if}
+          </h2>
+          {#if !moving}<p>{transfers ? 'Upload a file or create a folder here.' : 'Create a folder here.'}</p>{/if}
         </div>
+      {/if}
+      {#if library && (library.listing.previous || library.listing.next)}
+        <nav class="crumbs" aria-label="File pages">
+          {#if library.listing.previous}<a href={folderUrl(folder, moving?.id, { key: 'before', value: library.listing.previous })}>Previous page</a>{/if}
+          {#if library.listing.next}<a href={folderUrl(folder, moving?.id, { key: 'after', value: library.listing.next })}>Next page</a>{/if}
+        </nav>
       {/if}
     </main>
   </div>

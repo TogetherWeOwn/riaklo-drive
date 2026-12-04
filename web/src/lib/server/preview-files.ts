@@ -1,4 +1,5 @@
-import { ok, problem, type Entry, type FolderId, type Listing, type Result, type UploadInput } from '../drive.ts';
+import { nameOf, validId } from './entry-input.ts';
+import { ok, problem, type Entry, type FolderId, type PreviewListing, type Result, type UploadInput } from '../drive.ts';
 
 const MiB = 1024 * 1024;
 export const PREVIEW_PART_BYTES = MiB;
@@ -9,10 +10,6 @@ const MAX_ITEMS = 100;
 const GRANT_MS = 60_000;
 const encoded = new TextEncoder();
 const welcome = encoded.encode('This is a fictional document for the Drive preview.\n');
-
-export function validId(id: string): boolean {
-  return /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id);
-}
 
 export function previewSeed(now: number): Entry[] {
   return [
@@ -36,14 +33,7 @@ export type PartStorage = {
   delete(key: string): unknown;
 };
 
-function nameOf(raw: string): string | undefined {
-  const name = raw.trim().normalize('NFC');
-  if (name.length === 0 || name.length > 120 || name === '.' || name === '..') return;
-  if (/[\/\\\p{Cc}]/u.test(name) || !name.isWellFormed()) return;
-  return name;
-}
-
-function quota(state: PreviewState): Listing['quota'] {
+function quota(state: PreviewState): PreviewListing['quota'] {
   const used = state.entries.reduce((bytes, entry) => bytes + (entry.kind === 'file' ? entry.size : 0), 0);
   const reserved = state.pending.reduce((bytes, upload) => bytes + upload.size, 0);
   return { used, reserved, limit: QUOTA_BYTES };
@@ -60,8 +50,8 @@ export class PreviewFiles {
     this.now = now;
   }
 
-  list(folder: FolderId): Result<Listing> {
-    const path: Listing['path'] = [];
+  list(folder: FolderId): Result<PreviewListing> {
+    const path: PreviewListing['path'] = [];
     let id = folder;
     while (id !== null) {
       const current = this.state.entries.find((entry) => entry.id === id && entry.kind === 'folder');

@@ -9,8 +9,13 @@ export type Entry = {
 
 export type Listing = {
   entries: Entry[];
-  pendingUploads: Pick<UploadInput, 'id' | 'name' | 'size'>[];
   path: { id: string; name: string }[];
+};
+
+export type LibraryListing = Listing & { used: number; previous: string | null; next: string | null };
+
+export type PreviewListing = Listing & {
+  pendingUploads: Pick<UploadInput, 'id' | 'name' | 'size'>[];
   quota: { used: number; reserved: number; limit: number };
   maxUploadBytes: number;
 };
@@ -18,7 +23,8 @@ export type Listing = {
 export type UploadInput = { id: string; parent: FolderId; name: string; size: number };
 export type Upload = { id: string; partBytes: number };
 export type Download = { url: string; expiresAt: number };
-export type Member = { name: string };
+// Only the core session adapter supplies this opaque account identifier.
+export type Member = { accountId: string; name: string };
 
 export const problems = {
   invalid: [400, 'Check the file or folder details and try again.'],
@@ -27,6 +33,7 @@ export const problems = {
   origin: [403, 'This request must come from the Drive workspace.'],
   missing: [404, 'This file, folder or upload could not be found.'],
   duplicate: [409, 'An item with that name already exists in this folder.'],
+  folderCycle: [409, 'Choose a destination outside the folder you are moving.'],
   notEmpty: [409, 'Empty this folder before deleting it.'],
   incomplete: [409, 'The upload is incomplete. Retry the upload.'],
   tooLarge: [413, 'The file exceeds the upload limit.'],
@@ -42,7 +49,7 @@ export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 export const problem = (code: Problem): Result<never> => ({ ok: false, problem: code });
 
 export interface CoreFilesClient {
-  list(folder: FolderId): Promise<Result<Listing>>;
+  list(folder: FolderId): Promise<Result<PreviewListing>>;
   createFolder(parent: FolderId, name: string): Promise<Result<Entry>>;
   rename(id: string, name: string): Promise<Result<Entry>>;
   remove(id: string): Promise<Result<null>>;
@@ -59,6 +66,6 @@ export type SignIn =
 
 export interface CoreClient {
   signIn(input: { returnTo: string; previewKey?: string }): Promise<Result<SignIn>>;
-  session(credential: string): Promise<{ member: Member; files: CoreFilesClient } | null>;
+  session(credential: string): Promise<Member | null>;
   signOut(credential: string): Promise<void>;
 }

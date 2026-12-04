@@ -51,3 +51,4 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx --no-install wrangler deploy --env test --dry-run
+      - run: npx --no-install wrangler deploy --env library --dry-run

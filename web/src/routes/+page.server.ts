@@ -2,16 +2,31 @@ import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { problem, type Problem } from '$lib/drive';
 import { activeSession, coreClient, isPreview, sessionCookie } from '$lib/server/core';
 import { boundedBody, describe, unwrap } from '$lib/server/http';
-import { PREVIEW_SESSION_SECONDS, validId } from '$lib/server/preview-files';
+import { validId } from '$lib/server/entry-input';
+import { parseLibraryPage } from '$lib/server/library';
+import { PREVIEW_SESSION_SECONDS } from '$lib/server/preview-files';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
   const preview = isPreview(event);
   const session = await activeSession(event);
-  const folder = event.url.searchParams.get('folder');
+  const folder = event.url.searchParams.get('folder') || null;
   if (!session) return { preview, workspace: null };
   if (folder && !validId(folder)) unwrap(problem('missing'), event);
-  return { preview, workspace: { member: session.member, listing: unwrap(await session.files.list(folder), event) } };
+  const member = { name: session.member.name };
+  if (session.mode === 'transfers') {
+    return { preview, workspace: { mode: session.mode, member, listing: unwrap(await session.files.list(folder), event) } };
+  }
+  const moving = event.url.searchParams.get('move');
+  if (moving !== null && !validId(moving)) unwrap(problem('missing'), event);
+  const page = unwrap(parseLibraryPage(event.url.searchParams), event);
+  const [listing, source] = await Promise.all([
+    session.files.list(folder, page, moving !== null),
+    moving ? session.files.find(moving) : null
+  ]);
+  return { preview, workspace: {
+    mode: session.mode, member, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null
+  } };
 };
 
 function actionError(event: RequestEvent, code: Problem, action: string) {
@@ -31,7 +46,7 @@ async function readForm(request: Request) {
   }
 }
 
-async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'delete' | 'discard') {
+async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'move' | 'delete' | 'discard') {
   const session = await activeSession(event);
   if (!session) return actionError(event, 'unauthorized', action);
   const form = await readForm(event.request);
@@ -39,19 +54,29 @@ async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'delete' 
   const name = form.get('name');
   const id = form.get('id');
   const folder = form.get('folder');
+  const validFolder = folder === '' || (typeof folder === 'string' && validId(folder));
   if (action === 'folder') {
-    if (typeof name !== 'string' || (folder !== '' && (typeof folder !== 'string' || !validId(folder)))) {
+    if (typeof name !== 'string' || !validFolder) {
       return actionError(event, 'invalid', action);
     }
     const result = await session.files.createFolder(folder || null, name);
     return result.ok ? { action, message: 'Folder created.' } : actionError(event, result.problem, action);
   }
   if (typeof id !== 'string' || !validId(id)) return actionError(event, 'invalid', action);
+  if (action === 'move') {
+    if (session.mode !== 'library') return actionError(event, 'unavailable', action);
+    if (!validFolder) return actionError(event, 'invalid', action);
+    const result = await session.files.move(id, folder || null);
+    if (!result.ok) return actionError(event, result.problem, action);
+    redirect(303, result.value.parent ? `/?folder=${encodeURIComponent(result.value.parent)}` : '/');
+  }
   if (action === 'discard') {
+    if (session.mode !== 'transfers') return actionError(event, 'unavailable', action);
     const result = await session.files.abortUpload(id);
     return result.ok ? { action, message: 'Upload discarded.' } : actionError(event, result.problem, action);
   }
   if (action === 'delete') {
+    if (session.mode !== 'transfers') return actionError(event, 'unavailable', action);
     const result = await session.files.remove(id);
     return result.ok ? { action, message: 'Item deleted.' } : actionError(event, result.problem, action);
   }
@@ -84,6 +109,7 @@ export const actions: Actions = {
   },
   folder: (event) => edit(event, 'folder'),
   rename: (event) => edit(event, 'rename'),
+  move: (event) => edit(event, 'move'),
   delete: (event) => edit(event, 'delete'),
   discard: (event) => edit(event, 'discard')
 };

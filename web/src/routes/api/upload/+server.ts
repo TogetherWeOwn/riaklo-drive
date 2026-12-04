@@ -1,13 +1,14 @@
 import { problem } from '$lib/drive';
 import { activeSession } from '$lib/server/core';
 import { boundedBody, reply } from '$lib/server/http';
-import { validId } from '$lib/server/preview-files';
+import { validId } from '$lib/server/entry-input';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async (event) => {
   if (event.request.headers.get('origin') !== event.url.origin) return reply(problem('origin'), event);
   const session = await activeSession(event);
   if (!session) return reply(problem('unauthorized'), event);
+  if (session.mode !== 'transfers') return reply(problem('unavailable'), event);
   const body = await boundedBody(event.request, 4096);
   if (!body) return reply(problem('invalid'), event);
   let input;
