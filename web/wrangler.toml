@@ -4,6 +4,7 @@ compatibility_date = "2026-12-04"
 workers_dev = false
 preview_urls = false
 routes = []
+rules = [{ type = "Text", globs = ["**/error.html"], fallthrough = true }]
 
 [assets]
 directory = ".svelte-kit/cloudflare"
@@ -149,3 +150,29 @@ service = "ts-riaklo-drivetrashexport-api"
 
 [env.lifecycle.triggers]
 crons = ["* * * * *"]
+
+[env.support]
+name = "ts-riaklo-drivesupport-web"
+workers_dev = true
+preview_urls = false
+routes = []
+
+[env.support.assets]
+directory = ".svelte-kit/cloudflare"
+binding = "ASSETS"
+run_worker_first = true
+
+[env.support.vars]
+APP_NAME = "Riaklo Drive"
+GIT_SHA = "dev"
+
+[[env.support.d1_databases]]
+binding = "SUPPORT_DB"
+database_name = "ts-riaklo-drivesupport-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "support-migrations"
+
+[[env.support.ratelimits]]
+name = "SUPPORT_RATE_LIMIT"
+namespace_id = "80843"
+simple = { limit = 10, period = 60 }

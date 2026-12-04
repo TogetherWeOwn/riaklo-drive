@@ -95,7 +95,7 @@ dialog p { overflow-wrap: anywhere; }
 .dialog-actions { justify-content: end; margin-block-start: 1.25rem; }
 label { display: block; margin-block: .7rem .3rem; font-weight: 650; }
 input:not([type='hidden']):not([type='file']) { inline-size: 100%; min-block-size: 3rem; padding: .5rem .65rem; border: 1px solid #73877b; border-radius: .45rem; background: white; color: var(--ink); }
-.welcome, .error-page { min-block-size: 100dvh; display: grid; align-content: center; justify-items: center; gap: 1rem; padding: 1rem; }
+.welcome { min-block-size: 100dvh; display: grid; align-content: center; justify-items: center; gap: 1rem; padding: 1rem; }
 .sign-in { inline-size: min(100%, 28rem); padding: clamp(1rem, 4vw, 2.2rem); background: white; border: 1px solid var(--line); border-radius: 1rem; }
 .sign-in .brand-mark { margin-block-end: 1rem; }
 .sign-in h1 { margin-block-end: .55rem; }
@@ -116,3 +116,10 @@ input:not([type='hidden']):not([type='file']) { inline-size: 100%; min-block-siz
 
 dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
+
+.shell a { color: var(--suite-color-accent); }
+.support-page { max-inline-size: 42rem; }
+.support-page > * + * { margin-block-start: var(--suite-space-2); }
+.support-page section p { margin-block-start: var(--suite-space-1); }
+.support-page ol { padding-inline-start: var(--suite-space-3); }
+.support-page li + li { margin-block-start: var(--suite-space-1); }

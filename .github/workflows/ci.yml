@@ -72,13 +72,34 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci --no-audit --no-fund
+      - name: Install locked web dependencies
+        env:
+          CORE_S3_READ_TOKEN: ${{ secrets.CORE_S3_READ_TOKEN }}
+        run: |
+          test -n "$CORE_S3_READ_TOKEN"
+          authorization="$(printf 'x-access-token:%s' "$CORE_S3_READ_TOKEN" | base64 -w0)"
+          printf '::add-mask::%s\n' "$authorization"
+          unset CORE_S3_READ_TOKEN
+          GIT_CONFIG_COUNT=2 \
+            GIT_CONFIG_KEY_0=url.https://github.com/TogetherWeOwn/riaklo.git.insteadOf \
+            GIT_CONFIG_VALUE_0=ssh://git@github.com/TogetherWeOwn/riaklo.git \
+            GIT_CONFIG_KEY_1=http.https://github.com/TogetherWeOwn/riaklo.git.extraHeader \
+            GIT_CONFIG_VALUE_1="Authorization: Basic $authorization" \
+            npm ci --no-audit --no-fund
       - run: npm run check
       - run: npm test
       - run: npm run build
+      - name: Support smoke on a local Worker
+        run: |
+          npx --no-install wrangler deploy --env support --dry-run --outdir .svelte-kit/support-worker
+          node tests/support_local.mjs
       - run: npx --no-install wrangler deploy --env test --dry-run
       - run: npx --no-install wrangler deploy --env library --dry-run
       - run: npx --no-install wrangler deploy --env transfers --dry-run --outdir .svelte-kit/transfer-worker
+      - name: Support smoke on a local Worker
+        run: |
+          npx --no-install wrangler deploy --env support --dry-run --outdir .svelte-kit/support-worker
+          node tests/support_local.mjs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: ${{ needs.rust.result == 'success' }}
         with:

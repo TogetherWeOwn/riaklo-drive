@@ -6,6 +6,7 @@
   import { invalidateAll } from '$app/navigation';
   import type { Entry, UploadInput } from '$lib/drive';
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt } from '$lib/upload';
+  import RequestReference from '$lib/RequestReference.svelte';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -250,13 +251,13 @@
       {/if}
 
       {#if uploadProblem}
-        <p class="notice error" role="alert">{uploadProblem.message} <small>{uploadProblem.local ? 'Client request ID' : 'Request ID'} <code>{uploadProblem.requestId}</code></small></p>
+        <p class="notice error" role="alert">{uploadProblem.message} <small><RequestReference requestId={uploadProblem.requestId} local={uploadProblem.local} /></small></p>
       {/if}
       {#if status}<p class="notice" role="status">{status}</p>{/if}
       {#if form && form.action !== 'signIn' && !form.requestId}
         <p class="notice" role="status">{form.message}</p>
       {:else if form?.requestId && form.requestId !== handledDialogErrorId}
-        <p class="notice error" role="alert">{form.message} <small>Request ID <code>{form.requestId}</code></small></p>
+        <p class="notice error" role="alert">{form.message} <small><RequestReference requestId={form.requestId} /></small></p>
       {/if}
       {#each (library?.closure ? [] : uploads?.pendingUploads ?? []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
         <form class="transfer pending" method="POST" action={actionUrl('discard')} use:enhance>
@@ -355,7 +356,7 @@
         {/key}
       {/if}
       {#if dialogError}
-        <p class="notice error" role="alert">{dialogError.message} <small>Request ID <code>{dialogError.requestId}</code></small></p>
+        <p class="notice error" role="alert">{dialogError.message} <small><RequestReference requestId={dialogError.requestId} /></small></p>
       {/if}
       <div class="actions dialog-actions">
         <!-- svelte-ignore a11y_autofocus (default to the safe action in a destructive modal) -->
@@ -378,7 +379,7 @@
           <input id="preview-key" type="password" name="previewKey" required maxlength="128" />
         {/if}
         {#if form?.requestId}
-          <p class="notice error" role="alert">{form.message} <small>Request ID <code>{form.requestId}</code></small></p>
+          <p class="notice error" role="alert">{form.message} <small><RequestReference requestId={form.requestId} /></small></p>
         {/if}
         <button type="submit" class="primary">{data.preview ? 'Open preview' : 'Sign in'}</button>
       </form>

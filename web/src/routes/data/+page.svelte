@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RequestReference from '$lib/RequestReference.svelte';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -16,7 +17,7 @@
     <button type="submit" class="plain">Sign out</button>
   </form>
   {#if form?.requestId}
-    <p class="notice error" role="alert">{form.message} <small>Request ID <code>{form.requestId}</code></small></p>
+    <p class="notice error" role="alert">{form.message} <small><RequestReference requestId={form.requestId} /></small></p>
   {:else if form?.message}
     <p class="notice" role="status">{form.message}</p>
   {/if}
@@ -54,6 +55,7 @@
       <h2 id="export-heading">Export files</h2>
       <p>The JSON manifest lists folders and files, including Trash, with download links that are valid for up to 15 minutes. Follow each manifest’s next link while signed in to retrieve the remaining pages.</p>
       <a href="/api/export" data-sveltekit-reload>Download export manifest</a>
+      <a href="/support/export">How to export your files</a>
     </section>
   {/if}
 
