@@ -85,9 +85,12 @@ function previewConfig(event: RequestEvent) {
     if (!namespace) return;
     if (env.BETA_LIMITS_ENABLED !== undefined &&
         env.BETA_LIMITS_ENABLED !== 'true' && env.BETA_LIMITS_ENABLED !== 'false') return;
+    if (env.DRIVE_PAID_PILOT_ENABLED !== undefined &&
+        env.DRIVE_PAID_PILOT_ENABLED !== 'true' && env.DRIVE_PAID_PILOT_ENABLED !== 'false') return;
     const betaEnabled = env.BETA_LIMITS_ENABLED === 'true';
     const paidEnabled = env.DRIVE_PAID_PILOT_ENABLED === 'true';
     if ((betaEnabled || paidEnabled) && env.PREVIEW_MODE !== 'library') return;
+    if (paidEnabled && env.DRIVE_ABUSE_ENABLED === 'true') return;
     if (env.PREVIEW_MODE === 'library') {
       const second = env.PREVIEW_SECOND_KEY;
       if (!env.DRIVE_LIBRARY || !second || second.length < 16 || second.length > 128 || second === env.PREVIEW_KEY) return;
