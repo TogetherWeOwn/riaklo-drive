@@ -1,4 +1,5 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { Abuse } from './src/lib/server/abuse';
 import { routeLabel, Signals } from './src/lib/server/signals';
 import { purgeExpired } from './src/lib/server/lifecycle';
 import { Storage } from './src/lib/server/storage';
@@ -19,8 +20,29 @@ export class RequestLog extends WorkerEntrypoint {
   }
 }
 
+function requestFailure(title: string, status: number) {
+  const response = new Response(errorPage, {
+    status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' }
+  });
+  return new HTMLRewriter().on('[data-error-title]', {
+    element(element) { element.setInnerContent(title); }
+  }).transform(response);
+}
+
+async function notifyAbuse(env: WorkerEnv, now: number) {
+  const notifyUrl = env.DRIVE_ABUSE_NOTIFY_URL;
+  const notifyKey = env.DRIVE_ABUSE_NOTIFY_KEY;
+  if (!env.DRIVE_LIBRARY || !notifyUrl || !notifyKey) throw new Error('Abuse notification bindings unavailable');
+  const url = new URL(notifyUrl);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('Invalid abuse notification destination');
+  }
+  await new Abuse(env.DRIVE_LIBRARY).notify(url, notifyKey, now);
+}
+
 export default {
-  async scheduled(event, env) {
+  async scheduled(event, env, ctx) {
+    if (env.DRIVE_ABUSE_ENABLED === 'true') ctx.waitUntil(notifyAbuse(env, event.scheduledTime));
     const signals = new Signals(env.DRIVE_SIGNALS);
     if (env.DRIVE_LIFECYCLE_ENABLED === 'true') {
       const log = { event: 'drive_retention_sweep', requestId: crypto.randomUUID(), scheduledTime: event.scheduledTime };
@@ -55,14 +77,28 @@ export default {
     const headers = new Headers(request.headers);
     headers.set('x-request-id', requestId);
     headers.set('cache-control', 'no-cache');
+    const url = new URL(request.url);
+    let pathname = url.pathname;
+    try {
+      pathname = decodeURI(pathname);
+    } catch {
+      // SvelteKit handles malformed paths.
+    }
+    const publicShare = pathname === '/share' || pathname.startsWith('/share/');
     let response: Response;
     try {
-      const resolved: Response = await app.fetch(new Request(request, { headers }), env, ctx);
-      response = new Response(resolved.body, resolved);
+      if (publicShare && request.method === 'POST' && request.headers.get('origin') !== url.origin) {
+        response = requestFailure('Report could not be submitted', 403);
+      } else {
+        const resolved: Response = await app.fetch(new Request(request, { headers }), env, ctx);
+        response = new Response(resolved.body, resolved);
+      }
     } catch {
-      response = new Response(errorPage, {
-        status: 500, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' }
-      });
+      response = requestFailure('Request failed', 500);
+    }
+    if (publicShare) response.headers.set('x-robots-tag', 'noindex, nofollow');
+    if (publicShare || pathname.startsWith('/sharing/') || pathname === '/api/operator/abuse') {
+      response.headers.set('cache-control', 'private, no-store');
     }
     const contentType = response.headers.get('content-type');
     if (response.status >= 400 && (!contentType || contentType.startsWith('text/plain')) &&

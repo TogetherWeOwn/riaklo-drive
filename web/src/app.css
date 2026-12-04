@@ -16,11 +16,11 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 a { color: var(--green-dark); text-underline-offset: .2em; }
-:is(button, a, input, [tabindex]):focus-visible { outline: 3px solid #0063a0; outline-offset: 3px; }
+:is(button, a, input, select, [tabindex]):focus-visible { outline: 3px solid #0063a0; outline-offset: 3px; }
 h1, h2, p { margin: 0; }
 h1 { font-size: clamp(1.9rem, 3vw, 2.8rem); line-height: 1.1; letter-spacing: -.05em; }
 h2 { font-size: 1.2rem; }
-button, input { font: inherit; }
+button, input, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: wait; opacity: .58; }
 button, .plain { min-block-size: 2.75rem; }
@@ -123,3 +123,7 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .support-page section p { margin-block-start: var(--suite-space-1); }
 .support-page ol { padding-inline-start: var(--suite-space-3); }
 .support-page li + li { margin-block-start: var(--suite-space-1); }
+.share-page { display: grid; gap: 1rem; max-inline-size: 34rem; margin-inline: auto; padding: clamp(1rem, 5vw, 3rem); overflow-wrap: anywhere; }
+.share-page section { border-block-start: 1px solid var(--line); padding-block-start: 1rem; }
+.share-page select { min-block-size: 3rem; max-inline-size: 100%; padding-inline: .5rem; }
+.share-page form button { display: block; margin-block-start: 1rem; }

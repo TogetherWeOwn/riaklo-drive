@@ -119,3 +119,6 @@ jobs:
         run: |
           npx --no-install wrangler deploy --env lifecycle --dry-run --outdir .svelte-kit/lifecycle-worker
           node tests/transfers_local.mjs --lifecycle
+      - name: Abuse controls smoke on local Workers
+        if: ${{ needs.rust.result == 'success' }}
+        run: node tests/transfers_local.mjs --abuse

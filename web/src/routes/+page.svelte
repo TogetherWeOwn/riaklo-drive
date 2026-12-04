@@ -339,6 +339,9 @@
                       {#if entry.kind === 'file' && (transfers || (library?.uploads && entry.stored))}
                         <a class="plain" aria-label={'Download ' + entry.name} href={'/api/download/' + entry.id} data-sveltekit-reload>Download</a>
                       {/if}
+                      {#if library?.sharing && !library.closure && entry.kind === 'file' && entry.stored}
+                        <a class="plain" aria-label={'Share ' + entry.name} href={'/sharing/' + entry.id}>Share</a>
+                      {/if}
                       {#if writable}
                         <button type="button" class="plain" aria-label={'Rename ' + entry.name} onclick={() => show('rename', entry)}>Rename</button>
                       {/if}

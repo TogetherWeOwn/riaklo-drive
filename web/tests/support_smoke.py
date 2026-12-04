@@ -44,6 +44,13 @@ def prove(base, revision=None):
         "/support/contact", 403, method="POST", body=b"message=ignored", html=True,
         content="application/x-www-form-urlencoded", origin="https://invalid.example",
     ))
+    share_error, share_headers = request(
+        "/share/synthetic?/report", 403, method="POST", body=b"reason=other", html=True,
+        content="application/x-www-form-urlencoded", origin="https://invalid.example",
+    )
+    assert b"Report could not be submitted" in share_error
+    assert "noindex" in share_headers["X-Robots-Tag"] and "no-store" in share_headers["Cache-Control"]
+    follow_error(share_error, share_headers)
     invalid, _ = request("/support/report?requestId=invalid", html=True)
     assert re.search(rb'name="reportedRequestId"[^>]+value=""', invalid)
 
