@@ -90,7 +90,7 @@ On an isolated site, run `python3 tests/lifecycle_smoke.py prepare`, set only th
 
 ## Paid pilot
 
-`DRIVE_PAID_PILOT_ENABLED` defaults to `false`. For acceptance, enable it only on a fresh HTTPS workers.dev lane with beta limits, lifecycle, and export configured. Set `CORE_BILLING_ORIGIN` to an isolated Core billing Worker on the same workers.dev subdomain. Build that Worker from [Core PR #9](https://github.com/TogetherWeOwn/riaklo/pull/9) at `fbf083bd098b7c74131f4a62eece9cd0513d6598` while the dependency is open. Use the merged Core revision for acceptance before merging the Drive change.
+`DRIVE_PAID_PILOT_ENABLED` defaults to `false`. For acceptance, enable it only on a fresh HTTPS workers.dev lane with beta limits, lifecycle, and export configured. Bind the isolated Core billing Worker as the `CORE_BILLING` service and set `CORE_BILLING_ORIGIN` to its HTTPS origin on the same workers.dev subdomain. Build that Worker from the merged Core entitlement API revision `004bc9c0331af3d8a15400c3bcde30bcce58d91b` ([Core PR #9](https://github.com/TogetherWeOwn/riaklo/pull/9)).
 
 Bind two distinct synthetic Core access tokens as `CORE_BILLING_FIRST_TOKEN` and `CORE_BILLING_SECOND_TOKEN`, in the same order as the preview keys. Keep them in Worker secrets and use a Core database seeded only for this lane. Drive obtains the opaque account ID and current access from `GET /billing/v1/entitlements`. It keeps the existing invitation cap, per-file cap, and atomic reservations, using the Core storage allowance in place of the evaluation allowance.
 

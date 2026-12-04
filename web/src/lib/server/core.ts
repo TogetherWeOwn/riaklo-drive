@@ -32,6 +32,7 @@ export interface WorkerEnv {
   PREVIEW_SECOND_KEY?: string;
   PREVIEW_MODE?: string;
   DRIVE_PAID_PILOT_ENABLED?: string;
+  CORE_BILLING?: Fetcher;
   CORE_BILLING_ORIGIN?: string;
   CORE_BILLING_FIRST_TOKEN?: string;
   CORE_BILLING_SECOND_TOKEN?: string;
@@ -95,7 +96,7 @@ function previewConfig(event: RequestEvent) {
       const beta = betaEnabled && inviteCap && maxFileBytes ? { inviteCap, maxFileBytes } : null;
       if (betaEnabled && (!beta || !env.DRIVE_UPLOADS || !env.DRIVE_STORAGE)) return;
       const paid = paidEnabled && event.url.protocol === 'https:'
-        ? pilotConfig(host, env.CORE_BILLING_ORIGIN, env.CORE_BILLING_FIRST_TOKEN, env.CORE_BILLING_SECOND_TOKEN) : undefined;
+        ? pilotConfig(host, env.CORE_BILLING, env.CORE_BILLING_ORIGIN, env.CORE_BILLING_FIRST_TOKEN, env.CORE_BILLING_SECOND_TOKEN) : undefined;
       if (paidEnabled && (!paid || !beta || env.DRIVE_LIFECYCLE_ENABLED !== 'true' || !validExportKey(env.DRIVE_EXPORT_KEY))) return;
       return { namespace, key: env.PREVIEW_KEY, library: { db: env.DRIVE_LIBRARY, second, beta, paid } };
     }

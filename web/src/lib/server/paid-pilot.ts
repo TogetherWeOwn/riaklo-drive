@@ -12,30 +12,34 @@ export type DriveEntitlement = {
   storageBytes: number;
 };
 
-export function pilotConfig(host: string, origin?: string, first?: string, second?: string) {
-  if (!testHost.test(host) || !origin || !first || !second ||
+export function pilotConfig(
+  host: string, service?: Pick<Fetcher, 'fetch'>, origin?: string, first?: string, second?: string
+) {
+  if (!testHost.test(host) || !service || !origin || !first || !second ||
       !tokenShape.test(first) || !tokenShape.test(second) || first === second) return;
   const core = URL.parse(origin);
   if (!core || core.origin !== origin || core.protocol !== 'https:' || core.port ||
       !testHost.test(core.hostname) || core.hostname === host ||
       core.hostname.split('.').slice(1).join('.') !== host.split('.').slice(1).join('.')) return;
-  return new PaidPilot(core, { first, second });
+  return new PaidPilot(service, core, { first, second });
 }
 
 class PaidPilot {
+  private readonly service: Pick<Fetcher, 'fetch'>;
   private readonly origin: URL;
   private readonly tokens: Record<PilotSlot, string>;
 
-  constructor(origin: URL, tokens: Record<PilotSlot, string>) {
+  constructor(service: Pick<Fetcher, 'fetch'>, origin: URL, tokens: Record<PilotSlot, string>) {
+    this.service = service;
     this.origin = origin;
     this.tokens = tokens;
   }
 
   private request(slot: PilotSlot, path: string, body?: string) {
-    return fetch(new URL(path, this.origin), {
+    return this.service.fetch(new URL(path, this.origin).href, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { authorization: `Bearer ${this.tokens[slot]}`, 'content-type': 'application/json' },
-      body, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000)
+      body, redirect: 'manual', signal: AbortSignal.timeout(5000)
     });
   }
 
