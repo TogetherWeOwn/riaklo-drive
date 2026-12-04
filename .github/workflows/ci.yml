@@ -126,3 +126,17 @@ jobs:
       - name: Abuse controls smoke on local Workers
         if: ${{ needs.rust.result == 'success' }}
         run: node tests/transfers_local.mjs --abuse
+      - name: Bundle and validate the dormant release
+        if: ${{ needs.rust.result == 'success' }}
+        working-directory: .
+        run: |
+          bash .github/scripts/build_drive_release.sh "$RUNNER_TEMP/drive-bundle"
+          python3 -B .github/scripts/deploy_drive.py dry-run "$RUNNER_TEMP/drive-bundle"
+          tar -czf "$RUNNER_TEMP/drive-release.tar.gz" -C "$RUNNER_TEMP/drive-bundle" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ needs.rust.result == 'success' }}
+        with:
+          name: drive-release-worker
+          path: ${{ runner.temp }}/drive-release.tar.gz
+          if-no-files-found: error
+          retention-days: 14

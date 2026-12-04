@@ -1,9 +1,9 @@
-name = "riaklo-drive"
+name = "riaklo-drive-api-local"
 main = "build/worker/shim.mjs"
 compatibility_date = "2026-11-01"
-workers_dev = true
+workers_dev = false
 preview_urls = false
-tail_consumers = [{ service = "riaklo-drive-telemetry" }]
+tail_consumers = [{ service = "riaklo-drive-telemetry-local" }]
 
 [observability]
 enabled = true
@@ -28,6 +28,18 @@ BETA_LIMITS_ENABLED = "false"
 
 [build]
 command = "worker-build --release"
+
+[env.production]
+name = "riaklo-drive"
+workers_dev = false
+preview_urls = false
+routes = []
+tail_consumers = [{ service = "riaklo-drive-telemetry" }]
+
+[env.production.vars]
+APP_NAME = "Riaklo Drive"
+GIT_SHA = "dev"
+KOFRA_TENANT_ENABLED = "false"
 
 [env.transfers]
 # Signed HTTPS requests to the fixture Worker use public routing on the same zone.
