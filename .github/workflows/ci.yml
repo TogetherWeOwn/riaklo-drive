@@ -125,13 +125,15 @@ jobs:
           if cmp -s workers/api/build/source-tree.txt <(git ls-tree HEAD -- Cargo.lock Cargo.toml crates/core workers/api); then
             echo "matches=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Build Rust Worker at the PR head
+      - name: Fetch locked dependencies at the PR head
         if: steps.artifact.outputs.matches != 'true'
         env:
           CORE_S3_READ_TOKEN: ${{ secrets.CORE_S3_READ_TOKEN }}
+        run: bash .github/scripts/fetch_core_dependencies.sh
+      - name: Build Rust Worker at the PR head
+        if: steps.artifact.outputs.matches != 'true'
         run: |
           rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
-          bash .github/scripts/fetch_core_dependencies.sh
           cargo +stable install worker-build --version 0.9.0 --locked
           cd workers/api
           worker-build --release -- --locked
