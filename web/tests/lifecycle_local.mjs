@@ -2,9 +2,13 @@ const owner = '4fb28b99-fb58-4396-8ca6-cc8450dee650';
 const retention = 30 * 24 * 60 * 60 * 1000;
 
 export async function proveLifecycle({ db, runtime, url, access, smoke }) {
-  async function tick() {
-    const response = await runtime.dispatchFetch(url.origin + '/__scheduled');
-    if (response.status !== 204) throw new Error('Retention sweep failed: ' + await response.text());
+  async function tick(suffix = '', expectedStatus = 204) {
+    const response = await runtime.dispatchFetch(url.origin + '/__scheduled' + suffix);
+    const body = await response.text();
+    if (response.status !== expectedStatus) throw new Error('Unexpected sweep response: ' + response.status + ' ' + body);
+    if (expectedStatus === 500 && !/^Retention sweep failed \([0-9a-f-]{36}\)$/.test(body)) {
+      throw new Error('Sweep failure lacks a request ID');
+    }
   }
   await smoke('tests/lifecycle_smoke.py', 'prepare');
   await tick();
@@ -14,6 +18,10 @@ export async function proveLifecycle({ db, runtime, url, access, smoke }) {
   await db.prepare("UPDATE drive_entries SET trashed_at = ? WHERE account_id = ? AND name = 'Age out.txt'")
     .bind(Date.now() - retention - 1, owner).run();
   await smoke('tests/lifecycle_smoke.py', 'aged');
+  await tick('?fixtureLifecycleOff=1');
+  if (!await findTrashed.first()) throw new Error('Flag-off sweep deleted expired Trash');
+  await tick('?fixtureStorageUnavailable=1', 500);
+  if (!await findTrashed.first()) throw new Error('Sweep removed metadata despite storage failure');
   await tick();
   if (await findTrashed.first()) throw new Error('Expired Trash metadata still present');
   const mock = await runtime.getWorker('mock');
@@ -23,15 +31,27 @@ export async function proveLifecycle({ db, runtime, url, access, smoke }) {
     if (response.status !== 404) throw new Error('Expired object still present');
   }
   await checkRemoved(object);
+  await smoke('tests/lifecycle_smoke.py', 'aged');
   await smoke('tests/lifecycle_smoke.py', 'close');
   const query = db.prepare('SELECT object_key FROM drive_entries WHERE account_id = ? AND object_key IS NOT NULL').bind(owner);
   const closing = (await query.all()).results;
+  const deadline = Date.now() + 120_000;
+  await db.batch([
+    db.prepare('UPDATE drive_closures SET delete_after = ? WHERE account_id = ?').bind(deadline, owner),
+    db.prepare('UPDATE drive_entries SET trashed_at = ? WHERE account_id = ? AND trashed_at IS NOT NULL')
+      .bind(deadline - retention - 86_400_000, owner)
+  ]);
   await tick();
   if ((await query.all()).results.length !== closing.length) throw new Error('Closure grace period was skipped');
+  await smoke('tests/lifecycle_smoke.py', 'grace');
   await db.prepare('UPDATE drive_closures SET delete_after = ? WHERE account_id = ?').bind(Date.now() - 1, owner).run();
+  await smoke('tests/lifecycle_smoke.py', 'expired');
   for (let i = 0; i < 3; i++) await tick();
   if (await db.prepare('SELECT id FROM drive_entries WHERE account_id = ?').bind(owner).first()) {
     throw new Error('Closed workspace metadata still present');
+  }
+  if (await db.prepare('SELECT bytes FROM drive_usage WHERE account_id = ?').bind(owner).first()) {
+    throw new Error('Closed workspace usage metadata still present');
   }
   for (const { object_key } of closing) await checkRemoved(object_key);
   await smoke('tests/lifecycle_smoke.py', 'removed');

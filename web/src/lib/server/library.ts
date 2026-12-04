@@ -5,7 +5,7 @@ const PAGE_SIZE = 50;
 const columns = 'id, parent_id AS parent, name, kind, size, added_at AS addedAt, modified_at AS modifiedAt, object_key IS NOT NULL AS stored';
 
 type Row = Omit<Entry, 'kind' | 'stored'> & { kind: 'folder' | 'file'; size: number; addedAt: number; stored: 0 | 1 };
-type TransferRow = Row & { objectKey: string; pendingSize: number | null; trashRoot: string | null };
+type TransferRow = Row & { objectKey: string; pendingSize: number | null };
 type Position = { addedAt: number; id: string };
 export type LibraryPage = Position & { direction: 'after' | 'before' };
 
@@ -110,9 +110,18 @@ export class Library {
 
   async transfer(id: string) {
     return this.db.prepare(`
-      SELECT ${columns}, object_key AS objectKey, pending_size AS pendingSize, trash_root AS trashRoot
+      SELECT ${columns}, object_key AS objectKey, pending_size AS pendingSize
       FROM drive_entries WHERE account_id = ? AND id = ? AND object_key IS NOT NULL
     `).bind(this.accountId, id).first<TransferRow>();
+  }
+
+  async downloadable(id: string, now: number) {
+    return this.db.prepare(`
+      SELECT name, size, object_key AS objectKey FROM drive_entries AS e
+      WHERE account_id = ?1 AND id = ?2 AND object_key IS NOT NULL AND pending_size IS NULL
+        AND trash_root IS NULL AND purge_attempt_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM drive_closures c WHERE c.account_id = e.account_id AND c.delete_after <= ?3)
+    `).bind(this.accountId, id, now).first<Pick<TransferRow, 'name' | 'size' | 'objectKey'>>();
   }
 
   async pending(folder: FolderId) {
