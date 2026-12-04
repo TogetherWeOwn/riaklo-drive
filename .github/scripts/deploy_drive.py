@@ -17,7 +17,7 @@ import uuid
 from test_site_sweep import CF, http
 
 ROOT = Path(__file__).resolve().parents[2]
-WRANGLER = ROOT / "web/node_modules/.bin/wrangler"
+WRANGLER = Path(os.environ.get("DRIVE_WRANGLER", ROOT / "web/node_modules/.bin/wrangler"))
 WORKERS = {"web": "web", "api": "workers/api", "tail": "workers/telemetry"}
 ENTRIES = {"web": "worker.js", "api": "index.js", "tail": "worker.js"}
 BEACON = b"https://static.cloudflareinsights.com/beacon.min.js"

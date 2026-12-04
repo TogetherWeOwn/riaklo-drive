@@ -103,7 +103,10 @@ jobs:
         if: inputs.target == 'production'
         working-directory: ${{ runner.temp }}/candidate
         run: sha256sum --strict --check "$RUNNER_TEMP/proof/drive-release.sha256"
-      - run: npm ci --prefix web --no-audit --no-fund
+      - name: Install the pinned Wrangler
+        run: |
+          version=$(node -p "require('./web/package-lock.json').packages['node_modules/wrangler'].version")
+          npm install --prefix "$RUNNER_TEMP/drive-deploy" --no-save --no-audit --no-fund "wrangler@$version"
       - name: Apply D1 migrations and deploy the checked artifact
         env:
           TARGET: ${{ inputs.target }}
@@ -112,6 +115,7 @@ jobs:
           CF_WEB_ANALYTICS_TOKEN: ${{ secrets.CF_WEB_ANALYTICS_TOKEN }}
           DRIVE_PRODUCTION_D1_ID: ${{ vars.DRIVE_PRODUCTION_D1_ID }}
           DRIVE_CORE_PROD_LIVE: ${{ vars.DRIVE_CORE_PROD_LIVE }}
+          DRIVE_WRANGLER: ${{ runner.temp }}/drive-deploy/node_modules/.bin/wrangler
           WRANGLER_SEND_METRICS: 'false'
         run: |
           mkdir "$RUNNER_TEMP/bundle"
