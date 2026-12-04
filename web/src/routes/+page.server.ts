@@ -1,7 +1,7 @@
 import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { problem, type Problem } from '$lib/drive';
-import { activeSession, coreClient, isPreview, sessionCookie } from '$lib/server/core';
-import { boundedBody, describe, unwrap } from '$lib/server/http';
+import { abuseFor, activeSession, coreClient, isPreview, sessionCookie } from '$lib/server/core';
+import { describe, readForm, unwrap } from '$lib/server/http';
 import { MAX_TRANSFER_BYTES } from '$lib/transfer-limits';
 import { validId } from '$lib/server/entry-input';
 import { Signals } from '$lib/server/signals';
@@ -41,7 +41,7 @@ export const load: PageServerLoad = async (event) => {
     session.uploads && !moving ? session.files.pending(folder) : []
   ]);
   return { preview, workspace: {
-    mode: session.mode, member, lifecycle: !!session.lifecycle, closure: closure ?? null, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
+    mode: session.mode, member, sharing: !!abuseFor(event), lifecycle: !!session.lifecycle, closure: closure ?? null, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
     uploads: session.uploads ? { pendingUploads, maxUploadBytes: MAX_TRANSFER_BYTES } : null
   } };
 };
@@ -49,18 +49,6 @@ export const load: PageServerLoad = async (event) => {
 function actionError(event: RequestEvent, code: Problem, action: string) {
   const { status, message, requestId } = describe(code, event.locals.requestId);
   return fail(status, { message, requestId, action });
-}
-
-async function readForm(request: Request) {
-  const body = await boundedBody(request, 4096);
-  if (!body) return;
-  const contentType = request.headers.get('content-type');
-  if (!contentType) return;
-  try {
-    return await new Response(body, { headers: { 'content-type': contentType } }).formData();
-  } catch {
-    return;
-  }
 }
 
 async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'move' | 'delete' | 'discard' | 'trash') {

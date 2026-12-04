@@ -1,4 +1,5 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { Abuse } from './src/lib/server/abuse';
 import { routeLabel, Signals } from './src/lib/server/signals';
 import { purgeExpired } from './src/lib/server/lifecycle';
 import { Storage } from './src/lib/server/storage';
@@ -17,8 +18,26 @@ export class RequestLog extends WorkerEntrypoint {
   }
 }
 
+function requestFailure(title: string, status: number) {
+  return new Response(`<!doctype html><html lang="en"><head><title>${title}</title></head><body><h1>${title}</h1><p>Request ID <code data-request-id></code></p></body></html>`, {
+    status, headers: { 'content-type': 'text/html; charset=utf-8' }
+  });
+}
+
+async function notifyAbuse(env: WorkerEnv, now: number) {
+  const notifyUrl = env.DRIVE_ABUSE_NOTIFY_URL;
+  const notifyKey = env.DRIVE_ABUSE_NOTIFY_KEY;
+  if (!env.DRIVE_LIBRARY || !notifyUrl || !notifyKey) throw new Error('Abuse notification bindings unavailable');
+  const url = new URL(notifyUrl);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('Invalid abuse notification destination');
+  }
+  await new Abuse(env.DRIVE_LIBRARY).notify(url, notifyKey, now);
+}
+
 export default {
-  async scheduled(event, env) {
+  async scheduled(event, env, ctx) {
+    if (env.DRIVE_ABUSE_ENABLED === 'true') ctx.waitUntil(notifyAbuse(env, event.scheduledTime));
     if (env.DRIVE_LIFECYCLE_ENABLED === 'true') {
       if (!env.DRIVE_LIBRARY || !env.DRIVE_STORAGE || !env.DRIVE_UPLOADS) throw new Error('Retention bindings unavailable');
       const { processed, failures } = await purgeExpired(env.DRIVE_LIBRARY, new Storage(env.DRIVE_STORAGE),
@@ -42,14 +61,22 @@ export default {
     const headers = new Headers(request.headers);
     headers.set('x-request-id', requestId);
     headers.set('cache-control', 'no-cache');
+    const url = new URL(request.url);
+    const publicShare = url.pathname === '/share' || url.pathname.startsWith('/share/');
     let response: Response;
     try {
-      const resolved: Response = await app.fetch(new Request(request, { headers }), env, ctx);
-      response = new Response(resolved.body, resolved);
+      if (publicShare && request.method === 'POST' && request.headers.get('origin') !== url.origin) {
+        response = requestFailure('Report could not be submitted', 403);
+      } else {
+        const resolved: Response = await app.fetch(new Request(request, { headers }), env, ctx);
+        response = new Response(resolved.body, resolved);
+      }
     } catch {
-      response = new Response('<!doctype html><html lang="en"><head><title>Request failed</title></head><body><h1>Request failed</h1><p>Request ID <code data-request-id></code></p></body></html>', {
-        status: 500, headers: { 'content-type': 'text/html; charset=utf-8' }
-      });
+      response = requestFailure('Request failed', 500);
+    }
+    if (publicShare) {
+      response.headers.set('x-robots-tag', 'noindex, nofollow');
+      response.headers.set('cache-control', 'private, no-store');
     }
     const route = routeLabel(request);
     const status = response.status;

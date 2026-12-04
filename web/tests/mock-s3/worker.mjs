@@ -95,8 +95,15 @@ export class Fixture extends DurableObject {
 }
 
 export default {
-  fetch(request, env) {
+  async fetch(request, env) {
     const { pathname, searchParams } = new URL(request.url);
+    if (pathname === '/abuse-alert' && env.MOCK_ABUSE_NOTIFY_KEY &&
+        request.headers.get('authorization') === 'Bearer ' + env.MOCK_ABUSE_NOTIFY_KEY && request.method === 'POST') {
+      const { event, requestId, ...rest } = await request.json();
+      const valid = event === 'drive_abuse_report' && /^[a-f0-9-]{36}$/.test(requestId) &&
+        request.headers.get('idempotency-key') === requestId && Object.keys(rest).length === 0;
+      return new Response(null, { status: valid ? 204 : 400 });
+    }
     const prefix = '/drive-fixtures/lanes/' + (env.MOCK_LANE ?? 'drivetransfers') + '/';
     const key = pathname.slice(prefix.length);
     if (!pathname.startsWith(prefix) || !/^[a-f0-9-]{36}$/.test(key)) return s3error(404, 'NoSuchKey');

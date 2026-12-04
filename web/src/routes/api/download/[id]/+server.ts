@@ -1,3 +1,4 @@
+import { isDisabled } from '$lib/server/abuse';
 import { redirect } from '@sveltejs/kit';
 import { problem } from '$lib/drive';
 import { activeSession, previewWorkspace } from '$lib/server/core';
@@ -16,6 +17,8 @@ export const GET: RequestHandler = async (event) => {
     if (!session.uploads) return unwrap(problem('unavailable'), event);
     const closure = await session.lifecycle?.state();
     if (closure && closure.deleteAfter <= Date.now()) return unwrap(problem('missing'), event);
+    const db = event.platform?.env.DRIVE_LIBRARY;
+    if (!db || await isDisabled(db, 'file', session.member.accountId, id)) return unwrap(problem('missing'), event);
     if (grant !== null) return unwrap(problem('missing'), event);
     return storageAttachment(await session.uploads.download(id), event, start, 'file');
   }
