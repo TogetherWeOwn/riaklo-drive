@@ -125,6 +125,10 @@ try {
     await db.prepare('UPDATE drive_shares SET expires_at = ? WHERE id = ?').bind(at, id).run();
     assert.equal((await runtime.dispatchFetch(path, init)).status, 404);
     assert.equal((await runtime.dispatchFetch(path + '/download', init)).status, 404);
+    await db.prepare('DELETE FROM drive_entries WHERE (account_id, id) IN (SELECT account_id, file_id FROM drive_shares WHERE id = ?)')
+      .bind(id).run();
+    assert.ok(await db.prepare('SELECT revoked_at FROM drive_shares WHERE id = ?').bind(id).first('revoked_at'),
+      'Purging the entry must revoke its links before the file ID can be reused');
     console.log('Audit transitions, operator notification and link expiry passed.');
   } else if (lifecycle) {
     await smoke('tests/abuse_smoke.py', 'off');

@@ -38,7 +38,8 @@ for operation in ("start", "complete"):
 other(manage, 404, html=True)
 other_form(manage + "?/create", 404)
 assert manage.encode() in owner("/", html=True)[0]
-created, _ = owner_form(manage + "?/create")
+created, share_headers = owner_form(manage + "?/create")
+assert "no-store" in share_headers["Cache-Control"]
 link = urlsplit(html.unescape(re.search(rb'id="public-link"[^>]+value="([^"]+)', created)[1].decode()))
 share = link.path
 credential = share + "?" + link.query
@@ -111,4 +112,13 @@ assert "noindex" in headers["X-Robots-Tag"]
 assert moderate("share", case["shareId"], True)["changed"]
 assert moderate("share", case["shareId"], False)["changed"]
 guest(share + "/download", 404)
+replacement, _ = owner_form(manage + "?/create")
+link = urlsplit(html.unescape(re.search(rb'id="public-link"[^>]+value="([^"]+)', replacement)[1].decode()))
+guest(link.path + "?" + link.query, 303, html=True)
+guest(link.path + "/download")
+owner_form("/?/trash", id=file_id)
+guest(link.path + "/download", 404)
+owner_form("/data?/restore", id=file_id)
+owner(download)
+guest(link.path + "/download", 404)
 print("Share, report, operator access, disable, restore and owner revocation passed.")

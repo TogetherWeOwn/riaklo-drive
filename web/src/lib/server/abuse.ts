@@ -103,7 +103,7 @@ export class Abuse {
   async notify(url: URL, secret: string, now: number) {
     const { results } = await this.db.prepare(`UPDATE drive_abuse_reports SET retry_at = ?2
       WHERE request_id IN (SELECT request_id FROM drive_abuse_reports WHERE notified_at IS NULL AND retry_at <= ?1
-        ORDER BY retry_at, created_at LIMIT 20) RETURNING request_id AS requestId`)
+        ORDER BY (reason = 'child-safety') DESC, retry_at, created_at LIMIT 20) RETURNING request_id AS requestId`)
       .bind(now, now + 60_000).all<{ requestId: string }>();
     await Promise.all(results.map(async ({ requestId }) => {
       let status: number | undefined;

@@ -74,8 +74,8 @@ export default {
     } catch {
       response = requestFailure('Request failed', 500);
     }
-    if (publicShare) {
-      response.headers.set('x-robots-tag', 'noindex, nofollow');
+    if (publicShare) response.headers.set('x-robots-tag', 'noindex, nofollow');
+    if (publicShare || url.pathname.startsWith('/sharing/') || url.pathname === '/api/operator/abuse') {
       response.headers.set('cache-control', 'private, no-store');
     }
     const route = routeLabel(request);

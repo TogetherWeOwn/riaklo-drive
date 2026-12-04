@@ -8,6 +8,22 @@ CREATE TABLE drive_shares (
 ) STRICT;
 CREATE INDEX drive_share_file ON drive_shares (account_id, file_id, expires_at) WHERE revoked_at IS NULL;
 
+CREATE TRIGGER drive_share_trash
+AFTER UPDATE OF trash_root ON drive_entries
+WHEN OLD.trash_root IS NULL AND NEW.trash_root IS NOT NULL AND NEW.kind = 'file'
+BEGIN
+  UPDATE drive_shares SET revoked_at = coalesce(NEW.trashed_at, NEW.modified_at)
+  WHERE account_id = NEW.account_id AND file_id = NEW.id AND revoked_at IS NULL;
+END;
+
+CREATE TRIGGER drive_share_purge
+AFTER DELETE ON drive_entries
+WHEN OLD.kind = 'file'
+BEGIN
+  UPDATE drive_shares SET revoked_at = coalesce(OLD.purge_attempt_at, OLD.modified_at)
+  WHERE account_id = OLD.account_id AND file_id = OLD.id AND revoked_at IS NULL;
+END;
+
 CREATE TABLE drive_abuse_actions (
   seq INTEGER PRIMARY KEY,
   target TEXT NOT NULL CHECK (target IN ('share', 'file', 'account')),
