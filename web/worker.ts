@@ -20,8 +20,8 @@ export default {
         return;
       }
       console.error({ ...log, ...summary });
-    } catch {
-      console.error({ ...log, error: 'sweep_failed' });
+    } catch (error) {
+      console.error({ ...log, error: 'sweep_failed', errorType: error instanceof Error ? error.name : 'unknown' });
     }
     throw new Error(`Retention sweep failed (${log.requestId})`);
   },

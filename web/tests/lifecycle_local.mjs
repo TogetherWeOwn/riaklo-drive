@@ -55,4 +55,27 @@ export async function proveLifecycle({ db, runtime, url, access, smoke }) {
   }
   for (const { object_key } of closing) await checkRemoved(object_key);
   await smoke('tests/lifecycle_smoke.py', 'removed');
+
+  // A full batch of repeatedly failing deletes must not starve fresh expiry.
+  const retryOwner = crypto.randomUUID();
+  const freshOwner = crypto.randomUUID();
+  const expiredAt = Date.now() - retention - 1;
+  const file = db.prepare(`
+    INSERT INTO drive_entries
+      (account_id, id, name, kind, size, added_at, modified_at, object_key, trash_root, trashed_at, purge_attempt_at)
+    VALUES (?1, ?2, ?2, 'file', 0, ?3, ?3, ?4, ?2, ?3, ?5)
+  `);
+  const freshId = crypto.randomUUID();
+  await db.batch([
+    ...Array.from({ length: 10 }, () => file.bind(retryOwner, crypto.randomUUID(), expiredAt, crypto.randomUUID(), Date.now() - 1)),
+    db.prepare(`INSERT INTO drive_entries
+      (account_id, id, name, kind, size, added_at, modified_at, trash_root, trashed_at)
+      VALUES (?1, ?2, 'Fresh expiry', 'folder', 0, ?3, ?3, ?2, ?3)`)
+      .bind(freshOwner, freshId, expiredAt)
+  ]);
+  await tick('?fixtureStorageUnavailable=1', 500);
+  const count = db.prepare('SELECT count(*) AS total FROM drive_entries WHERE account_id = ?');
+  if (await count.bind(freshOwner).first('total') !== 0 || await count.bind(retryOwner).first('total') !== 10) {
+    throw new Error('Failed storage deletes blocked fresh expiry or lost retained metadata');
+  }
 }

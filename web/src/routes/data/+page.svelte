@@ -39,7 +39,7 @@
       {#each data.trash.entries as item (item.id)}
         <div class="transfer">
           <strong>{item.name}</strong>
-          <p>Permanent deletion after
+          <p>Deletion date
             <time datetime={new Date(item.deleteAfter).toISOString()}>{date.format(item.deleteAfter)} UTC</time>.
           </p>
           {#if !data.closure}

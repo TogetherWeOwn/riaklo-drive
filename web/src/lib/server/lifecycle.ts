@@ -121,6 +121,7 @@ export async function purgeExpired(
 ) {
   // Select whole-account expiry by the persisted closure, never by caller-supplied entry IDs.
   // Already-claimed entries stay claimed and can be retried after any interruption.
+  // New items take priority so repeated failures cannot block a different account’s purge.
   const { results } = await db.prepare(`
     WITH eligible AS (
       SELECT account_id, id, purge_attempt_at FROM drive_entries WHERE purge_attempt_at IS NOT NULL
@@ -137,7 +138,7 @@ export async function purgeExpired(
       SELECT e.account_id, e.id FROM eligible e
       WHERE NOT EXISTS (SELECT 1 FROM drive_entries child WHERE child.account_id = e.account_id
         AND child.parent_id = e.id)
-      ORDER BY coalesce(e.purge_attempt_at, ?1), e.account_id, e.id LIMIT ?3
+      ORDER BY coalesce(e.purge_attempt_at, 0), e.account_id, e.id LIMIT ?3
     )
     UPDATE drive_entries SET purge_attempt_at = ?1
     WHERE (account_id, id) IN (SELECT account_id, id FROM candidates)
