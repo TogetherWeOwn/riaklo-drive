@@ -37,4 +37,5 @@ enabled = true
 [env.transfers.vars]
 APP_NAME = "Riaklo Drive"
 GIT_SHA = "dev"
+KOFRA_TENANT_ENABLED = "true"
 KOFRA_S3_PREFIX = "lanes/drivetransfers"

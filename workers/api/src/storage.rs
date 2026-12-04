@@ -1,6 +1,7 @@
 //! Private service binding for the web Worker's authenticated transfer coordinator.
 use std::time::Duration;
 
+use drive_core::tenant::TenantConfig;
 use futures_util::StreamExt;
 use kofra_s3::{Client, CompletedPart, Credentials, Error as S3Error, WorkersTransport};
 use serde::Deserialize;
@@ -29,11 +30,8 @@ struct Storage {
 }
 
 impl Storage {
-    fn from_env(env: &Env) -> Result<Self> {
-        let read = |key| env.var(key).map(|value| value.to_string());
-        let access_key = env.secret("KOFRA_S3_ACCESS_KEY_ID")?.to_string();
-        let secret = env.secret("KOFRA_S3_SECRET_ACCESS_KEY")?.to_string();
-        let prefix = read("KOFRA_S3_PREFIX")?;
+    fn from_env(env: &Env, tenant: TenantConfig) -> Result<Self> {
+        let prefix = env.var("KOFRA_S3_PREFIX")?.to_string();
         if prefix.is_empty()
             || !prefix.split('/').all(|segment| {
                 !segment.is_empty()
@@ -44,18 +42,18 @@ impl Storage {
         {
             return Err("invalid storage prefix".into());
         }
-        let credentials =
-            Credentials::new(&access_key, &secret).map_err(|_| "invalid storage credentials")?;
+        let credentials = Credentials::new(&tenant.access_key_id, &tenant.secret_access_key)
+            .map_err(|_| "invalid storage credentials")?;
         let client = Client::new(
-            &read("KOFRA_S3_ENDPOINT")?,
-            &read("KOFRA_S3_REGION")?,
+            &tenant.endpoint,
+            &tenant.region,
             credentials,
             WorkersTransport,
         )
         .map_err(|_| "invalid storage configuration")?;
         Ok(Self {
             client,
-            bucket: read("KOFRA_S3_BUCKET")?,
+            bucket: tenant.bucket,
             prefix,
         })
     }
@@ -175,7 +173,7 @@ async fn bounded_body(req: &mut Request, limit: usize) -> Result<Option<Vec<u8>>
     Ok(Some(bytes))
 }
 
-pub(crate) async fn fetch(req: Request, env: &Env) -> Result<Response> {
+pub(crate) async fn fetch(req: Request, env: &Env, tenant: TenantConfig) -> Result<Response> {
     let path = req.path();
     let Some(object) = path.strip_prefix("/objects/") else {
         return Response::error("not found", 404);
@@ -188,7 +186,7 @@ pub(crate) async fn fetch(req: Request, env: &Env) -> Result<Response> {
     {
         return Response::error("not found", 404);
     }
-    let Ok(storage) = Storage::from_env(env) else {
+    let Ok(storage) = Storage::from_env(env, tenant) else {
         return Response::error("storage unavailable", 503);
     };
     match storage.dispatch(req, object).await {

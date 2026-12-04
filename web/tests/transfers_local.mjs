@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readdir, readFile } from 'node:fs/promises';
@@ -8,6 +9,15 @@ const compatibilityDate = '2026-12-04';
 const previewKey = crypto.randomUUID();
 const secondKey = crypto.randomUUID();
 const access = crypto.randomUUID();
+
+const api = {
+  compatibilityDate,
+  modulesRoot: '../workers/api/build',
+  modules: [
+    { type: 'ESModule', path: '../workers/api/build/index.js' },
+    { type: 'CompiledWasm', path: '../workers/api/build/index_bg.wasm' }
+  ]
+};
 
 const runtime = new Miniflare(convertV4MiniflareOptions({
   host: '127.0.0.1',
@@ -25,18 +35,15 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       durableObjects: { PREVIEW_WORKSPACES: { className: 'PreviewWorkspace', useSQLite: true }, DRIVE_UPLOADS: { className: 'TransferUpload', useSQLite: true } }
     },
     {
-      name: 'api', compatibilityDate, modulesRoot: '../workers/api/build',
-      modules: [
-        { type: 'ESModule', path: '../workers/api/build/index.js' },
-        { type: 'CompiledWasm', path: '../workers/api/build/index_bg.wasm' }
-      ],
+      ...api, name: 'api',
       bindings: {
-        KOFRA_S3_ENDPOINT: 'https://fixtures.invalid', KOFRA_S3_REGION: 'test',
-        KOFRA_S3_BUCKET: 'drive-fixtures', KOFRA_S3_PREFIX: 'lanes/drivetransfers',
-        KOFRA_S3_ACCESS_KEY_ID: access, KOFRA_S3_SECRET_ACCESS_KEY: crypto.randomUUID()
+        KOFRA_TENANT_ENABLED: 'true', KOFRA_ENDPOINT: 'https://fixtures.invalid', KOFRA_REGION: 'test',
+        KOFRA_BUCKET: 'drive-fixtures', KOFRA_S3_PREFIX: 'lanes/drivetransfers',
+        KOFRA_ACCESS_KEY_ID: access, KOFRA_SECRET_ACCESS_KEY: crypto.randomUUID()
       },
       outboundService: 'mock'
     },
+    { ...api, name: 'disabled-api', bindings: { KOFRA_TENANT_ENABLED: 'false' } },
     {
       name: 'mock', compatibilityDate, modules: true, scriptPath: 'tests/mock-s3/worker.mjs',
       bindings: { MOCK_ACCESS_ID: access },
@@ -47,6 +54,9 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
 
 try {
   const url = await runtime.ready;
+  const disabled = await runtime.getWorker('disabled-api');
+  assert.equal((await disabled.fetch('https://storage.internal/health')).status, 200);
+  assert.equal((await disabled.fetch('https://storage.internal/objects/' + crypto.randomUUID())).status, 404);
   const db = await runtime.getD1Database('DRIVE_LIBRARY', 'web');
   for (const migration of (await readdir('migrations')).filter((name) => name.endsWith('.sql')).sort()) {
     const statements = unstable_splitSqlQuery(await readFile(`migrations/${migration}`, 'utf8'));
