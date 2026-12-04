@@ -4,10 +4,12 @@ import { Signals } from './signals.ts';
 
 const PAGE_SIZE = 50;
 const columns = 'id, parent_id AS parent, name, kind, size, added_at AS addedAt, modified_at AS modifiedAt, object_key IS NOT NULL AS stored';
+// Limit the count and byte sum to the account's pending uploads.
 const storageUsage = `
   SELECT coalesce((SELECT bytes FROM drive_usage WHERE account_id = ?1), 0) AS used,
     coalesce(sum(pending_size), 0) AS reserved, count(*) AS pending
-  FROM drive_entries WHERE account_id = ?1 AND pending_size IS NOT NULL
+  FROM drive_entries INDEXED BY drive_pending_uploads
+  WHERE account_id = ?1 AND pending_size IS NOT NULL
 `;
 
 type Row = Omit<Entry, 'kind' | 'stored'> & { kind: 'folder' | 'file'; size: number; addedAt: number; stored: 0 | 1 };
