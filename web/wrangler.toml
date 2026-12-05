@@ -321,6 +321,9 @@ routes = []
 analytics_engine_datasets = []
 tail_consumers = []
 
+[env.support.triggers]
+crons = ["7 * * * *"]
+
 [env.support.assets]
 directory = ".svelte-kit/cloudflare/client"
 binding = "ASSETS"

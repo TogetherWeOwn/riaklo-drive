@@ -1,3 +1,4 @@
+import { MAX_RECORD_AGE_MS } from './retention.ts';
 import type { ReportReason } from '#lib/shares.ts';
 import { hashSecret, randomHexSecret } from './secret.ts';
 
@@ -87,7 +88,7 @@ export class Abuse {
   }
 
   async moderate(target: AbuseTarget, accountId: string, id: string, disabled: boolean, requestId: string) {
-    // The audit record is the state transition. A single statement serializes changes and no-op retries.
+    // The insert and its trigger update enforcement and history together.
     const exists = {
       account: 'SELECT 1 WHERE ?2 = ?3',
       file: "SELECT 1 FROM drive_entries WHERE account_id = ?2 AND id = ?3 AND kind = 'file'",
@@ -96,10 +97,11 @@ export class Abuse {
     const row = await this.db.prepare(`
       INSERT INTO drive_abuse_actions (target, account_id, target_id, disabled, actor, request_id, created_at)
       SELECT ?1, ?2, ?3, ?4, 'preview-operator', ?5, ?6
-      WHERE EXISTS (${exists}) AND ?4 <> coalesce((
-        SELECT disabled FROM drive_abuse_actions WHERE target = ?1 AND account_id = ?2 AND target_id = ?3
-        ORDER BY seq DESC LIMIT 1
-      ), 0) RETURNING seq
+      WHERE EXISTS (${exists})
+        AND NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?2 AND delete_after <= ?6)
+        AND ?4 <> EXISTS (
+        SELECT 1 FROM drive_disabled WHERE target = ?1 AND account_id = ?2 AND target_id = ?3
+      ) RETURNING seq
     `).bind(target, accountId, id, Number(disabled), requestId, Date.now()).first();
     if (!row) {
       const found = await this.db.prepare(`SELECT EXISTS (${exists}) AS found WHERE ?1 IS NOT NULL`)
@@ -117,9 +119,9 @@ export class Abuse {
 
   async notify(url: URL, secret: string, now: number) {
     const { results } = await this.db.prepare(`UPDATE drive_abuse_reports SET retry_at = ?2
-      WHERE request_id IN (SELECT request_id FROM drive_abuse_reports WHERE notified_at IS NULL AND retry_at <= ?1
+      WHERE request_id IN (SELECT request_id FROM drive_abuse_reports WHERE notified_at IS NULL AND retry_at <= ?1 AND created_at > ?3
         ORDER BY (reason = 'child-safety') DESC, retry_at, created_at LIMIT 20) RETURNING request_id AS requestId`)
-      .bind(now, now + 60_000).all<{ requestId: string }>();
+      .bind(now, now + 60_000, now - MAX_RECORD_AGE_MS).all<{ requestId: string }>();
     await Promise.all(results.map(async ({ requestId }) => {
       let status: number | undefined;
       const abort = new AbortController();

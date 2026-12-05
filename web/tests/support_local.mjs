@@ -70,9 +70,14 @@ try {
       assert.ok(scripts.every((tag) => tag.includes(`nonce="${nonce}"`)));
     }
   }
+  for (const [binding, directory] of [['SUPPORT_DB', 'support-migrations'], ['DRIVE_LIBRARY', 'migrations']]) {
+    const database = await runtime.getD1Database(binding);
+    for (const migration of (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort()) {
+      const statements = unstable_splitSqlQuery(await readFile(`${directory}/${migration}`, 'utf8'));
+      await database.batch(statements.map((statement) => database.prepare(statement)));
+    }
+  }
   const db = await runtime.getD1Database('SUPPORT_DB');
-  const statements = unstable_splitSqlQuery(await readFile('support-migrations/0001_messages.sql', 'utf8'));
-  await db.batch(statements.map((statement) => db.prepare(statement)));
   const { stdout } = await promisify(execFile)('python3', ['tests/support_smoke.py', url.origin]);
   const ids = JSON.parse(stdout);
   const rows = await db.prepare(`
@@ -85,6 +90,15 @@ try {
     { id: ids.reportId, kind: 'report', request_id: ids.reportRequestId,
       reported_request_id: ids.reportedRequestId, reply_email: null, message: 'Synthetic problem report.' }
   ]);
+
+  const now = Date.now();
+  const threeYears = 1_095 * 24 * 60 * 60 * 1000;
+  await db.prepare('UPDATE support_messages SET created_at = ? WHERE id = ?').bind(now - threeYears, ids.reportId).run();
+  const worker = await runtime.getWorker();
+  const scheduled = await worker.scheduled({ scheduledTime: now });
+  assert.equal(scheduled.outcome, 'ok');
+  assert.equal(await db.prepare('SELECT count(*) FROM support_messages WHERE id = ?').bind(ids.reportId).first('count(*)'), 0);
+  assert.equal(await db.prepare('SELECT count(*) FROM support_messages WHERE id = ?').bind(ids.contactId).first('count(*)'), 1);
 
   const checkout = 'https://checkout.stripe.com';
   for (const [sso, paidPilot, origins] of [

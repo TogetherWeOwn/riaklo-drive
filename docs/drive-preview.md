@@ -45,7 +45,7 @@ The identity seam is `CoreClient.session`, which returns a trusted opaque `Membe
 
 The `transfers` environment uses the versioned `kofra-s3-v0.1.0` client through a private Rust service binding. The web Worker resolves the account from the session and coordinates each upload in a Durable Object keyed by account and entry ID. Pending data consists of metadata, digests and S3 part ETags. Completed object bytes live in S3. Only completed, stored entries can be downloaded through this adapter. The web Worker authorizes the entry before using a 60-second presigned GET to stream an attachment.
 
-S3 parts use 5 MiB chunks and files can be up to 256 MiB in this preview. A retry in the same page starts at the last acknowledged byte. To resume from another session, select **Resume upload** in the original folder and choose the original file. The browser checks the accepted chunks against their saved digests before sending the remaining bytes. Starting or reopening a pending upload gives the member 24 hours to finish. An initiation whose response is lost before the upload ID can be saved requires a bucket lifecycle rule to reclaim incomplete multipart data because the pinned client has no operation to list multipart sessions.
+S3 parts use 5 MiB chunks and files can be up to 256 MiB in this preview. A retry in the same page starts at the last acknowledged byte. To resume from another session, select **Resume upload** in the original folder and choose the original file. The browser checks the accepted chunks against their saved digests before sending the remaining bytes. An upload can be resumed for 24 hours from the initial reservation. Drive then expires the reservation and aborts the upload if it recorded the upload ID. The Core API sweeps the Drive prefix on Kofra and aborts incomplete uploads that began at least 36 hours earlier, including uploads whose initiation response was lost.
 
 To run the integration smoke locally, run `worker-build --release -- --locked` in `workers/api/`. From `web/`, run:
 
@@ -95,7 +95,7 @@ The `shares` environment enables `DRIVE_BETA_SHARES_ENABLED` only for the isolat
 
 Members choose 1 hour, 24 hours, 7 days or 30 days when creating a link. The default is 24 hours. Copy the full URL at creation. Opening it exchanges the key for an HTTP-only cookie and redirects to a key-free URL before rendering HTML and Web Analytics. A folder link follows its current subtree. Moving a file out removes access through that folder link. Trash revokes links to the trashed entries. Workspace closure blocks public access. Owners can revoke current links from **Share links**, including links marked **Disabled by moderation**.
 
-Moderators use the [abuse inbox and operator endpoint](drive-abuse-runbook.md) for both file and folder links. One `POST /api/operator/abuse` with `{"target":"share","reportId":"<request-id>","disabled":true}` disables the reported link. Use `"target":"file"` for reports about a file to disable it across public shares, private downloads and exports. For reports about a folder itself, disable its share link. Child safety reports have a separate per-link hourly allowance. The response includes the request ID and the per-member count of distinct items with a past disable. Reports, repeated requests and re-enabling an item do not increase that count. Requests recheck the grant before opening an attachment and after S3 responds. Copies already delivered or downloads already streaming can remain with recipients.
+Moderators use the [abuse inbox and operator endpoint](drive-abuse-runbook.md) for both file and folder links. One `POST /api/operator/abuse` with `{"target":"share","reportId":"<request-id>","disabled":true}` disables the reported link. Use `"target":"file"` for reports about a file to disable it across public shares, private downloads and exports. For reports about a folder itself, disable its share link. Child safety reports have a separate per-link hourly allowance. The response includes the request ID and the per-member count of distinct items with a disable in the retained moderation history. Reports, repeated requests and re-enabling an item do not increase that count. Requests recheck the grant before opening an attachment and after S3 responds. Copies already delivered or downloads already streaming can remain with recipients.
 
 Read-only mode pauses creation of new links. Existing links remain accessible until they expire, the owner revokes them, or a moderator disables them. Owners can still revoke links, visitors can still report them, and moderators can still disable them during rollback.
 
@@ -141,7 +141,10 @@ Bind an independent `DRIVE_INVITE_OPERATOR_KEY` Worker secret with at least
 `id`, its one-time `code`, an `expiresAt` Unix timestamp in seconds, and a
 request ID. Share the code privately with the intended participant. Keep
 the ID for revocation. Send `DELETE /api/operator/invites` with that ID in
-the JSON body to revoke an unredeemed code. Repeat revocations are safe.
+the JSON body to revoke an unredeemed code. The scheduled job removes unused
+codes after expiry or revocation. Include the optional `recipientAccountId`
+(opaque Core account ID) to restrict a pending invitation to that account.
+Account purge deletes its redeemed and assigned pending invitations.
 Use account moderation to disable an enrolled member's access.
 A disabled account still occupies its seat until purge.
 

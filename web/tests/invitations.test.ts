@@ -21,6 +21,7 @@ test('Drive admission is invite-only and atomic through the final available seat
   const account = (index: number) => index.toString(16).padStart(64, '0');
   const issue = async () => {
     const invite = await issueInvitation(db, 3600);
+    assert.ok(invite);
     return { ...invite, proof: await invitationProof(invite.code) };
   };
   const denied = (result: unknown, reason: string) => assert.deepEqual(result, { ok: false, problem: reason });

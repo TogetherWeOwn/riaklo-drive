@@ -60,6 +60,7 @@ export class TransferUpload extends DurableObject<Binding> {
       const library = this.library(owner);
       let row = await library.transfer(input.id);
       if (row && row.pendingSize === null) return problem('duplicate');
+      if (row && row.addedAt + UPLOAD_LIFETIME <= Date.now()) return problem('expired');
       if (await this.ctx.storage.get('discarded')) return problem('expired');
       const state = await this.ctx.storage.get<UploadState>('upload') ?? { owner, parts: [] };
       if (state.discarding) return problem('expired');
@@ -71,7 +72,7 @@ export class TransferUpload extends DurableObject<Binding> {
         if (checkExisting && storageLimit !== null && await this.overAllowance(library, storageLimit)) {
           return problem('quota');
         }
-        await this.ctx.storage.setAlarm(Date.now() + UPLOAD_LIFETIME);
+        await this.ctx.storage.setAlarm(row.addedAt + UPLOAD_LIFETIME);
       } else {
         await this.ctx.storage.setAlarm(Date.now() + UPLOAD_LIFETIME);
         await this.save(state);
@@ -108,6 +109,7 @@ export class TransferUpload extends DurableObject<Binding> {
       const library = this.library(owner);
       const row = await library.transfer(owner.id);
       if (!row || row.pendingSize === null) return problem('missing');
+      if (row.addedAt + UPLOAD_LIFETIME <= Date.now()) return problem('expired');
       if (allowance !== undefined && await this.overAllowance(library, allowance)) return problem('quota');
       const state = await this.ctx.storage.get<UploadState>('upload');
       if (!state?.uploadId || state.discarding) return problem('incomplete');
@@ -142,6 +144,7 @@ export class TransferUpload extends DurableObject<Binding> {
       const row = await library.transfer(owner.id);
       if (!row) return problem('missing');
       if (row.pendingSize === null) return library.find(owner.id);
+      if (row.addedAt + UPLOAD_LIFETIME <= Date.now()) return problem('expired');
       if (allowance !== undefined && await this.overAllowance(library, allowance)) return problem('quota');
       const state = await this.ctx.storage.get<UploadState>('upload');
       if (!state || state.discarding) return problem('incomplete');
