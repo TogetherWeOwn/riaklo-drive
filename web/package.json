@@ -6,6 +6,7 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "build": "vite build",
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/*.test.ts",
+    "test:a11y": "node tests/a11y.mjs",
     "worker:dev": "wrangler dev --config wrangler.toml"
   },
   "devDependencies": {
@@ -14,7 +15,9 @@
     "@sveltejs/adapter-cloudflare": "9.0.1",
     "@sveltejs/kit": "3.5.0",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "axe-core": "4.14.1",
     "miniflare": "5.20261201.0-beta",
+    "playwright": "1.65.2",
     "svelte": "5.60.2",
     "svelte-check": "4.7.9",
     "typescript": "6.0.3",

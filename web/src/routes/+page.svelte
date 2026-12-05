@@ -21,9 +21,11 @@
   let inviteCode = $state<HTMLInputElement>();
   let signInError = $state<{ requestId: string; local: boolean }>();
   let attempt = $state.raw<UploadAttempt>();
-  let transfer = $state<'idle' | 'uploading' | 'failed'>('idle');
+  let transfer = $state<'idle' | 'uploading' | 'retrying' | 'discarding' | 'failed'>('idle');
   let sent = $state(0);
   let status = $state('');
+  let uploadStatus = $state('');
+  let uploadButton = $state<HTMLButtonElement>();
   let canRetry = $state(false);
   let handledDialogErrorId = $state<string>();
   let dialogError = $state<{ message: string; requestId: string }>();
@@ -91,6 +93,14 @@
     };
   };
 
+  const submitRowAction: SubmitFunction = ({ submitter }) => async ({ result, update }) => {
+    const hadFocus = document.activeElement === submitter;
+    await update();
+    if (result.type === 'success' && hadFocus && !submitter?.isConnected && document.activeElement === document.body) {
+      heading?.focus();
+    }
+  };
+
   const submitSignIn: SubmitFunction = ({ cancel }) => {
     if (signingIn) {
       cancel();
@@ -134,16 +144,25 @@
     };
   }
 
-  async function sendUpload() {
+  async function sendUpload(invoker?: HTMLElement) {
     const current = attempt;
     if (!current || !writable) return;
-    transfer = 'uploading';
+    transfer = invoker ? 'retrying' : 'uploading';
     status = '';
+    uploadStatus = `Uploading ${current.file.name}.`;
     uploadProblem = undefined;
     try {
       let refreshReservation = !!library?.quota && !current.ticket;
+      let milestone = Math.floor(current.sent / Math.max(current.file.size, 1) * 4);
       const file = await uploadFile(current, (count) => {
         sent = count;
+        const nextMilestone = Math.floor(count / Math.max(current.file.size, 1) * 4);
+        if (nextMilestone > milestone) {
+          milestone = nextMilestone;
+          uploadStatus = count === current.file.size
+            ? `Saving ${current.file.name}.`
+            : `${Math.floor(count * 100 / current.file.size)}% uploaded.`;
+        }
         if (refreshReservation) {
           refreshReservation = false;
           void invalidateAll().catch(() => {});
@@ -163,12 +182,23 @@
       }
       transfer = attempt ? 'failed' : 'idle';
       showUploadError(error, 'transfer');
+    } finally {
+      uploadStatus = '';
     }
     if (library?.quota) await invalidateAll().catch(() => {});
     else if (!attempt) await invalidateAll();
+    await focusAfterUpload(invoker);
+  }
+
+  async function focusAfterUpload(invoker?: Element | null) {
+    await tick();
+    if (invoker && !invoker.isConnected && document.activeElement === document.body) {
+      (uploadButton ?? heading)?.focus();
+    }
   }
 
   function chooseFile(pending?: typeof resume) {
+    if (attempt) return;
     resume = pending;
     uploadInput?.click();
   }
@@ -200,7 +230,9 @@
 
   async function discardUpload() {
     if (!attempt || !writable) return;
-    transfer = 'uploading';
+    transfer = 'discarding';
+    const focused = document.activeElement;
+    uploadStatus = 'Discarding upload.';
     try {
       await cancelUpload(attempt);
       attempt = undefined;
@@ -212,6 +244,9 @@
       if (error instanceof UploadError && error.status >= 400 && error.status < 500) attempt = undefined;
       transfer = attempt ? 'failed' : 'idle';
       showUploadError(error, 'discard');
+    } finally {
+      uploadStatus = '';
+      await focusAfterUpload(focused);
     }
   }
 </script>
@@ -221,11 +256,13 @@
 </svelte:head>
 
 {#snippet uploadNotice()}
-  {#if uploadProblem}
-    <p class="notice error" role="alert">{uploadProblem.message}
-      <small><RequestReference requestId={uploadProblem.requestId} local={uploadProblem.local} /></small>
-    </p>
-  {/if}
+  <div role="alert">
+    {#if uploadProblem}
+      <p class="notice error">{uploadProblem.message}
+        <small><RequestReference requestId={uploadProblem.requestId} local={uploadProblem.local} /></small>
+      </p>
+    {/if}
+  </div>
 {/snippet}
 
 {#snippet plan(active: 'drive' | 'bundle' | null)}
@@ -241,6 +278,7 @@
 {/snippet}
 
 {#if data.workspace && listing}
+  <a class="skip-files" href="#workspace-files">Skip to files</a>
   <div class="workspace">
     <aside class="sidebar">
       <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>{data.appName}</a>
@@ -280,7 +318,7 @@
       </form>
     </aside>
 
-    <main class="files">
+    <main class="files" id="workspace-files" tabindex="-1">
       {#if data.preview}<p class="preview-note">Test workspace · Use synthetic files only</p>{/if}
       {#if data.readOnly}
         <p class="notice">This workspace is read-only. You can still download files{library?.lifecycle && library.canExport ? ' and export your workspace' : ''}.</p>
@@ -305,8 +343,8 @@
           <div class="actions">
             <button type="button" class="secondary" onclick={() => show('folder')}>New folder</button>
             {#if uploads}
-              <button type="button" class="primary" disabled={!!attempt} onclick={() => chooseFile()}>Upload file</button>
-              <input type="file" hidden bind:this={uploadInput} onchange={pick} />
+              <button type="button" class="primary" aria-disabled={!!attempt} bind:this={uploadButton} onclick={() => chooseFile()}>Upload file</button>
+              <input type="file" aria-label="Choose a file to upload" hidden bind:this={uploadInput} onchange={pick} />
             {/if}
           </div>
         {/if}
@@ -327,31 +365,40 @@
       {#if attempt}
         <section class="transfer" aria-label="File upload">
           <div><strong>{attempt.file.name}</strong><p>{bytes(sent)} of {bytes(attempt.file.size)}</p></div>
-          {#if transfer === 'uploading'}
+          {#if transfer === 'uploading' || transfer === 'retrying'}
             <progress aria-label={'Uploading ' + attempt.file.name} max={Math.max(attempt.file.size, 1)} value={sent}></progress>
-          {:else if transfer === 'failed' && writable}
+          {/if}
+          {#if writable && transfer !== 'uploading' && transfer !== 'idle'}
             <div class="actions">
-              <button type="button" class="secondary" onclick={discardUpload}>Discard upload</button>
-              {#if canRetry}<button type="button" class="primary" onclick={sendUpload}>Retry upload</button>{/if}
+              <button type="button" class="secondary" aria-disabled={transfer !== 'failed'}
+                onclick={() => transfer === 'failed' && discardUpload()}>Discard upload</button>
+              {#if canRetry}
+                <button type="button" class="primary" aria-disabled={transfer !== 'failed'}
+                  onclick={(event) => transfer === 'failed' && sendUpload(event.currentTarget)}>Retry upload</button>
+              {/if}
             </div>
           {/if}
         </section>
       {/if}
 
       {@render uploadNotice()}
-      {#if status}<p class="notice" role="status">{status}</p>{/if}
-      {#if form && form.action !== 'signIn' && !form.requestId}
-        <p class="notice" role="status">{form.message}</p>
-      {:else if form?.requestId && form.requestId !== handledDialogErrorId}
-        <p class="notice error" role="alert">{form.message} <small><RequestReference requestId={form.requestId} /></small></p>
-      {/if}
+      <div role="status" class="visually-hidden">{uploadStatus}</div>
+      <div role="status">{#if status}<p class="notice">{status}</p>{/if}</div>
+      <div role="status">
+        {#if form && form.action !== 'signIn' && !form.requestId}<p class="notice">{form.message}</p>{/if}
+      </div>
+      <div role="alert">
+        {#if form?.requestId && form.requestId !== handledDialogErrorId}
+          <p class="notice error">{form.message} <small><RequestReference requestId={form.requestId} /></small></p>
+        {/if}
+      </div>
       {#each (writable ? uploads?.pendingUploads ?? [] : []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
         <form class="transfer pending" method="POST" action={actionUrl('discard')} use:enhance>
           <div><strong>{pending.name}</strong><p>Upload pending · {bytes(pending.size)} reserved</p></div>
           <input type="hidden" name="id" value={pending.id} />
           <div class="actions">
             {#if library?.uploads}
-              <button type="button" class="primary" disabled={!!attempt} aria-label={'Resume upload ' + pending.name} onclick={() => chooseFile(pending)}>Resume upload</button>
+              <button type="button" class="primary" aria-disabled={!!attempt} aria-label={'Resume upload ' + pending.name} onclick={() => chooseFile(pending)}>Resume upload</button>
             {/if}
             <button type="submit" class="secondary" aria-label={'Discard upload ' + pending.name}>Discard upload</button>
           </div>
@@ -359,21 +406,25 @@
       {/each}
 
       {#if listing.entries.length}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users can scroll the table) -->
-        <div class="table-wrap" aria-label="Files and folders" role="region" tabindex="0">
-          <table>
-            <thead><tr><th scope="col">Name</th><th scope="col">Modified</th><th scope="col">Size</th>{#if !moving}<th scope="col">Actions</th>{/if}</tr></thead>
+        <div class="table-wrap">
+          <table aria-label="Files and folders">
+            <thead><tr><th scope="col">Name</th><th scope="col" class="file-detail">Modified</th><th scope="col" class="file-detail">Size</th>{#if !moving}<th scope="col" class="file-actions">Actions</th>{/if}</tr></thead>
             <tbody>
               {#each listing.entries as entry (entry.id)}
+                {@const modified = new Date(entry.modifiedAt).toISOString()}
                 <tr>
                   <th scope="row">
                     <div class="entry-name">
                       <span class:folder-icon={entry.kind === 'folder'} class:file-icon={entry.kind === 'file'} aria-hidden="true"></span>
                       {#if entry.kind === 'folder' && entry.id !== moving?.id}<a href={folderUrl(entry.id)}>{entry.name}</a>{:else}<span>{entry.name}</span>{/if}
                     </div>
+                    <div class="file-meta">
+                      <span>Modified <time datetime={modified}>{date.format(entry.modifiedAt)}</time></span>
+                      {#if entry.kind === 'file'}<span>Size {bytes(entry.size)}</span>{/if}
+                    </div>
                   </th>
-                  <td><time datetime={new Date(entry.modifiedAt).toISOString()}>{date.format(entry.modifiedAt)}</time></td>
-                  <td>{entry.kind === 'file' ? bytes(entry.size) : '—'}</td>
+                  <td class="file-detail"><time datetime={modified}>{date.format(entry.modifiedAt)}</time></td>
+                  <td class="file-detail">{entry.kind === 'file' ? bytes(entry.size) : '—'}</td>
                   {#if !moving}<td>
                     <div class="row-actions">
                       {#if entry.kind === 'file' && (transfers || (library?.uploads && entry.stored))}
@@ -392,9 +443,9 @@
                       {:else if writable}
                         <a class="plain" aria-label={'Move ' + entry.name} href={folderUrl(folder, entry.id)}>Move</a>
                         {#if library?.lifecycle}
-                          <form method="POST" action={actionUrl('trash')} use:enhance aria-label={'Move ' + entry.name + ' to Trash'}>
+                          <form method="POST" action={actionUrl('trash')} use:enhance={submitRowAction}>
                             <input type="hidden" name="id" value={entry.id} />
-                            <button type="submit" class="plain">Move to Trash</button>
+                            <button type="submit" class="plain" aria-label={'Move to Trash: ' + entry.name}>Move to Trash</button>
                           </form>
                         {/if}
                       {/if}
@@ -447,9 +498,11 @@
             <input autofocus id="item-name" name="name" value={selected?.name ?? ''} maxlength="120" required />
           {/key}
         {/if}
-        {#if dialogError}
-          <p class="notice error" role="alert">{dialogError.message} <small><RequestReference requestId={dialogError.requestId} /></small></p>
-        {/if}
+        <div role="alert">
+          {#if dialogError}
+            <p class="notice error">{dialogError.message} <small><RequestReference requestId={dialogError.requestId} /></small></p>
+          {/if}
+        </div>
         <div class="actions dialog-actions">
           <!-- svelte-ignore a11y_autofocus (default to the safe action in a destructive modal) -->
           <button type="button" autofocus={operation === 'delete'} class="secondary" disabled={submitting} onclick={() => dialog?.close()}>Cancel</button>
