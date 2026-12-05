@@ -238,6 +238,9 @@ jobs:
       - name: Beta limits smoke on local Workers
         if: env.STORAGE_SMOKE == 'true'
         run: node tests/transfers_local.mjs --beta
+      - name: In-browser view smoke on local Workers
+        if: env.STORAGE_SMOKE == 'true'
+        run: node tests/transfers_local.mjs --view
       - name: Abuse controls smoke on local Workers
         if: env.STORAGE_SMOKE == 'true'
         run: node tests/transfers_local.mjs --abuse

@@ -5,6 +5,7 @@
   "/share/[id]": { "js": 0, "css": 11005 },
   "/search": { "js": 109678, "css": 12067 },
   "/sharing/[id]": { "js": 106248, "css": 11005 },
+  "/view/[id]": { "js": 0, "css": 12917 },
   "/support": { "js": 0, "css": 11005 },
   "/support/contact": { "js": 0, "css": 11692 },
   "/support/export": { "js": 0, "css": 11005 },

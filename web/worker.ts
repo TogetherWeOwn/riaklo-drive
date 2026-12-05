@@ -9,6 +9,7 @@ import { purgeModerationAndInvitations, purgeSupportRecords } from './src/lib/se
 import { Storage } from './src/lib/server/storage';
 import { stripeCheckoutOrigin } from './src/lib/server/paid-pilot';
 import type { WorkerEnv } from './src/lib/server/core';
+import { sealInlineView } from './src/lib/view';
 import errorPage from './src/error.html';
 // The Cloudflare adapter generates this module during the SvelteKit build.
 // @ts-expect-error Generated JavaScript module has no declaration file.
@@ -171,6 +172,8 @@ export default {
       formRedirectOrigins.push(stripeCheckoutOrigin);
     }
     const nonce = secureResponse(response.headers, formRedirectOrigins);
+    // An allow-listed inline file gets its own sealed policy in place of the download lock.
+    if (pathname.startsWith('/api/view/') && (status === 200 || status === 206)) sealInlineView(response.headers);
     if (cleanup || request.method === 'HEAD') return response;
     const contentType = response.headers.get('content-type')?.split(';', 1)[0].toLowerCase();
     if (response.status >= 400 && (contentType === 'application/json' || contentType?.endsWith('+json'))) {

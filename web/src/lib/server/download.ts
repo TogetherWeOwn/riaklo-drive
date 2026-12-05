@@ -1,9 +1,12 @@
+import { encodeName, inlineHeaders, type Viewable } from '../view.ts';
+
 export type ByteRange = { start: number; end: number };
 
-export async function downloadEtag(objectKey: string, name: string) {
+export async function downloadEtag(objectKey: string, name: string, inlineType?: string) {
   // Published storage keys are never overwritten. Include the attachment name
-  // so a rename also replaces cached Content-Disposition metadata.
-  const identity = new TextEncoder().encode(JSON.stringify([objectKey, name]));
+  // so a rename also replaces cached Content-Disposition metadata. An inline
+  // view adds its served type because a rename can change the extension's type.
+  const identity = new TextEncoder().encode(JSON.stringify(inlineType ? [objectKey, name, inlineType] : [objectKey, name]));
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', identity));
   return '"' + Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('') + '"';
 }
@@ -31,4 +34,14 @@ export function downloadRange(value: string | null, size: number): ByteRange | n
   if (end < start) return;
   if (start >= size) return null;
   return { start, end: Math.min(size - 1, end) };
+}
+
+// Only an allow-listed type is ever shown in the browser; every other type,
+// including HTML and SVG, is sent as an opaque, sandboxed attachment.
+export function fileHeaders(name: string, inline?: Viewable | null) {
+  return new Headers(inline ? inlineHeaders(name, inline) : {
+    'content-disposition': `attachment; filename*=UTF-8''${encodeName(name)}`,
+    'content-type': 'application/octet-stream',
+    'content-security-policy': "default-src 'none'; sandbox"
+  });
 }

@@ -142,6 +142,12 @@ def main():
         ("complete", {}),
     ]:
         member("/api/upload", method="POST", body=json.dumps(dict(operation=action, id=file_id, **fields)).encode())
+    view_id = str(uuid4())
+    for action, fields in [
+        ("start", dict(parent=None, name="Synthetic view.png", size=0)),
+        ("complete", {}),
+    ]:
+        member("/api/upload", method="POST", body=json.dumps(dict(operation=action, id=view_id, **fields)).encode())
     created, _ = form("/links?/create", id=file_id)
     link = html.unescape(re.search(rb'id="share-url" value="([^"]+)"', created)[1].decode())
     share = urlsplit(link)
@@ -153,6 +159,7 @@ def main():
         "/share/[id]": (guest, share.path, "Synthetic file"),
         "/sharing/[id]": (member, "/sharing/" + file_id, "Share Synthetic file"),
         "/search": (member, "/search", "Enter part of a file or folder name"),
+        "/view/[id]": (member, "/view/" + view_id, "Synthetic view.png"),
     })
     discovered = {
         "/" + file.parent.relative_to("src/routes").as_posix().removeprefix(".")
