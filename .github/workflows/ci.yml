@@ -11,7 +11,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  # A retry requested during a push must not cancel the new head's CI.
+  group: >-
+    ${{ github.event_name == 'pull_request' && github.run_attempt > 1 && format('ci-retry-{0}', github.run_id)
+    || format('ci-{0}', github.event.pull_request.number || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -31,6 +34,8 @@ jobs:
       - name: Classify paths against the PR merge commit's first parent
         id: areas
         run: bash .github/scripts/ci_changed_areas.sh HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+      - name: Test CI cancellation policy
+        run: PYTHONPATH=.github/scripts python3 -B -m unittest discover -s .github/scripts/tests -p 'test_retry_cancelled_ci.py'
       - name: Test the test-site sweeper
         if: steps.areas.outputs.sweeper == 'true'
         run: PYTHONPATH=.github/scripts python3 -B -m unittest discover -s .github/scripts/tests -p 'test_test_site_sweep.py'
@@ -194,10 +199,11 @@ jobs:
       - run: npm run build
       - name: Bundle the PR test-site Worker
         run: bash ../scripts/bundle-test-site.sh
+      - uses: ./.github/actions/playwright-chromium
+        with:
+          directory: web
       - name: Check accessibility with axe
-        run: |
-          npx --no-install playwright install --with-deps chromium --only-shell
-          npm run test:a11y
+        run: npm run test:a11y
       - name: Support smoke on a local Worker
         run: |
           npx --no-install wrangler deploy --config wrangler.toml --env support --dry-run --outdir .svelte-kit/support-worker
