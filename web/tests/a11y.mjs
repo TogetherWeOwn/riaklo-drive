@@ -223,11 +223,18 @@ try {
     await page.keyboard.press('Enter');
     await page.getByRole('heading', { name: 'No matches for “no-such-file-name”' }).waitFor();
     await audit('Search without results');
-    await routePage(page, origin + '/search?q=' + 'x'.repeat(121));
+    assert.equal(new URL(page.url()).search, '', 'The search term must not appear in the page URL');
+    // The field stops typing at 120 characters, so lift the limit to reach the server-side rejection.
+    await page.getByRole('searchbox').evaluate((input) => input.removeAttribute('maxlength'));
+    await page.getByRole('searchbox').fill('x'.repeat(121));
+    await page.keyboard.press('Enter');
     const searchError = page.getByRole('alert').filter({ hasText: 'Search for 1 to 120 characters' });
     await searchError.waitFor();
     assert.match(await searchError.textContent(), /Request ID [a-f0-9-]{36}/);
+    assert.equal(await page.getByRole('searchbox').getAttribute('aria-describedby'), 'search-help search-error');
     await audit('Search error');
+  } else {
+    console.log('Name search checks skipped: the hosted lane has DRIVE_SEARCH_ENABLED off.');
   }
   await routePage(page, origin + '/support/export');
   await audit('Export help');

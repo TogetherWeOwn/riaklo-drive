@@ -158,7 +158,7 @@ export default {
     response.headers.set('x-request-id', requestId);
     if (env.GIT_SHA) response.headers.set('x-app-revision', env.GIT_SHA);
     // Native workspace forms need their same-origin Origin header.
-    response.headers.set('referrer-policy', ['/', '/data'].includes(pathname) ? 'same-origin' : 'no-referrer');
+    response.headers.set('referrer-policy', ['/', '/data', '/search'].includes(pathname) ? 'same-origin' : 'no-referrer');
     if (publicShare) response.headers.set('x-robots-tag', 'noindex, nofollow');
     if (pathname.startsWith('/auth/') || publicShare || pathname === '/links' || pathname.startsWith('/sharing/') || pathname.startsWith('/api/operator/')) {
       response.headers.set('cache-control', 'private, no-store');

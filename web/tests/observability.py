@@ -152,7 +152,7 @@ def main():
         "/links": (member, "/links", "Share links"),
         "/share/[id]": (guest, share.path, "Synthetic file"),
         "/sharing/[id]": (member, "/sharing/" + file_id, "Share Synthetic file"),
-        "/search": (member, "/search?q=synthetic", "Synthetic file"),
+        "/search": (member, "/search", "Enter part of a file or folder name"),
     })
     discovered = {
         "/" + file.parent.relative_to("src/routes").as_posix().removeprefix(".")
@@ -195,18 +195,23 @@ def main():
     check_json(guest("/api/search?q=synthetic", 401))
     # A rejected query keeps the search form and shows the request reference.
     check_page(
-        member("/search?q=" + "x" * 121, html=True), base + "/search", "Search for 1 to 120 characters", manifest,
+        form("/search", 400, q="x" * 121), base + "/search", "Search for 1 to 120 characters", manifest,
         reference="data-request-reference",
     )
+    # The query rides in a POST body, so a result page's URL, and the RUM beacon, never carry it.
+    check_page(form("/search", q="synthetic"), base + "/search", "Synthetic file", manifest)
     check_json(member("/api/search?q=" + "x" * 121, 400))
     check_json(member("/api/search", 400))
+    # Its native forms need a same-origin Origin header, which the stricter referrer policy would drop.
+    assert member("/search", html=True)[1]["referrer-policy"] == "same-origin"
     # With the flag off the box, the page and the API all vanish, for signed-in members too.
     assert b'role="search"' in member("/", html=True)[0]
     assert b'role="search"' not in member("/?fixtureSearchOff=1", html=True)[0]
     check_page(
-        member("/search?q=synthetic&fixtureSearchOff=1", 404, html=True), base + "/search", "Request ID", manifest,
+        form("/search?fixtureSearchOff=1", 404, q="synthetic"), base + "/search", "Request ID", manifest,
         reference="data-request-id",
     )
+    member("/search?fixtureSearchOff=1", 404, html=True)
     check_json(member("/api/search?q=synthetic&fixtureSearchOff=1", 404))
 
     if os.environ.get("PRINT_ROUTE_BUDGETS") == "1":

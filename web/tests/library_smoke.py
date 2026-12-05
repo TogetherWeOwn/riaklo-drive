@@ -59,7 +59,8 @@ def smoke(base, key_a, key_b, revision=None, fixture_count=1000):
         return json.loads(request("/api/search?" + urlencode(query), status)[0])
 
     request_visitor("/api/search?q=notes", 401)
-    html(request_visitor, "/search?q=notes", 401)
+    form_visitor("/search", 401, q="notes")
+    html(request_visitor, "/search", 401)
     assert [(hit["id"], hit["path"]) for hit in search(request_a, q="NOTES")["hits"]] == [(a_file, [])]
     assert [hit["id"] for hit in search(request_b, q="notes")["hits"]] == [b_file]
     assert search(request_b, q="fixture")["hits"] == [] and search(request_a, q="b notes")["hits"] == []
@@ -75,14 +76,17 @@ def smoke(base, key_a, key_b, revision=None, fixture_count=1000):
         cursor = {"after": listing["next"]}
     assert len(found) == len(set(found)) == fixture_count + 1 and found[-1] == a_folder
     assert search(request_b, q="fixture", after=listing["previous"])["hits"] == []
-    page = html(request_a, "/search?" + urlencode({"q": "fixture 0007"}))
+    # The page takes its query in a POST body so no file-name fragment appears in a URL.
+    page = form_a("/search", q="fixture 0007")[0].decode()
     assert "Fixture 0007.txt" in page and "Fixture files" in page and "B notes" not in page
     assert 'role="search"' in page and 'name="q"' in page
-    assert "No matches" in html(request_a, "/search?q=no-such-name-here")
-    assert "No matches" in html(request_b, "/search?q=fixture")
+    assert "No matches" in form_a("/search", q="no-such-name-here")[0].decode()
+    assert "No matches" in form_b("/search", q="fixture")[0].decode()
+    assert "Fixture 0007" not in html(request_a, "/search?q=fixture%200007")
+    assert "Next page" in form_a("/search", q="fixture")[0].decode()
     assert "Enter part of a file or folder name" in html(request_a, "/search")
     assert 'role="search"' in root_a
-    invalid = html(request_a, "/search?q=" + "x" * 121)
+    invalid = form_a("/search", 400, q="x" * 121)[0].decode()
     assert "Search for 1 to 120 characters" in invalid and "Request ID" in invalid
     search(request_a, 400, q="x" * 121)
     search(request_a, 400)

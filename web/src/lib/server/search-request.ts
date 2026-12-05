@@ -13,7 +13,8 @@ type LibrarySession = Extract<Session, { mode: 'library' }>;
 export type SearchOutcome = { listing?: SearchListing; download: boolean };
 
 // Shared by the search page and its JSON API so both enforce the same scope and flag.
-export async function searchLibrary(event: RequestEvent): Promise<Result<SearchOutcome>> {
+// `params` carries q, after and before: the API reads them from the URL, the page from its form body.
+export async function searchLibrary(event: RequestEvent, params: URLSearchParams): Promise<Result<SearchOutcome>> {
   const start = Date.now();
   if (!searchEnabled(event)) return problem('missing');
   let session: Session | null;
@@ -25,9 +26,9 @@ export async function searchLibrary(event: RequestEvent): Promise<Result<SearchO
   }
   if (!session) return problem('unauthorized');
   if (session.mode !== 'library') return problem('missing');
-  const query = parseSearchQuery(event.url.searchParams);
+  const query = parseSearchQuery(params);
   if (!query.ok) return query;
-  const page = parseLibraryPage(event.url.searchParams);
+  const page = parseLibraryPage(params);
   if (!page.ok) return page;
   if (query.value === undefined) return ok({ download: !!session.uploads });
   return run(event, session, query.value, page.value, start);
@@ -39,10 +40,13 @@ async function run(
   const signals = new Signals(event.locals.env.DRIVE_SIGNALS);
   try {
     // Read the closure alongside the search, as the file listing does.
-    const [closure, found] = await Promise.all([session.lifecycle?.state(), session.files.search(query, page)]);
-    if (closure && closure.deleteAfter <= Date.now()) return problem('accountClosed');
-    signals.search(found.ok ? 'ok' : 'error', Date.now() - start);
-    return found.ok ? ok({ listing: found.value, download: !!session.uploads }) : found;
+    // A closed workspace wins over a failed search, so settle both before deciding.
+    const [closure, found] = await Promise.allSettled([session.lifecycle?.state(), session.files.search(query, page)]);
+    if (closure.status === 'fulfilled' && closure.value && closure.value.deleteAfter <= Date.now()) return problem('accountClosed');
+    if (closure.status === 'rejected') throw closure.reason;
+    if (found.status === 'rejected') throw found.reason;
+    signals.search(found.value.ok ? 'ok' : 'error', Date.now() - start);
+    return found.value.ok ? ok({ listing: found.value.value, download: !!session.uploads }) : found.value;
   } catch {
     signals.search('error', Date.now() - start);
     return problem('unavailable');

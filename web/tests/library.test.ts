@@ -21,10 +21,12 @@ function setup(t: TestContext) {
   sqlite.exec(fixture);
   sqlite.exec(scaleFixture);
   // Execute the repository's prepared statements and triggers in real SQLite.
+  const log: { sql: string; args: unknown[] }[] = [];
   const db = {
     prepare(sql: string) {
       return {
         bind(...args: Parameters<ReturnType<DatabaseSync['prepare']>['all']>) {
+          log.push({ sql, args });
           return {
             all() {
               const results = sqlite.prepare(sql).all(...args);
@@ -39,7 +41,7 @@ function setup(t: TestContext) {
       return statements.map((statement) => statement.all());
     }
   } as unknown as D1Database;
-  return { a: new Library(db, memberA), b: new Library(db, memberB), sqlite };
+  return { a: new Library(db, memberA), b: new Library(db, memberB), sqlite, log };
 }
 
 function value<T>(result: Result<T>): T {
@@ -293,6 +295,17 @@ test('name search leaves out Trash and shows an upload only after it publishes',
   assert.deepEqual(hitIds(value(await a.search('budget'))).sort(), [id(8), id(9)].sort());
 });
 
+test('name search leaves out everything inside a trashed folder', async (t) => {
+  const { a, sqlite } = setup(t);
+  value(await a.recordFile({ id: id(7), parent: id(3), name: 'Inside budget.txt', size: 5 }));
+  assert.deepEqual(hitIds(value(await a.search('budget'))), [id(7)]);
+  // Trashing a folder marks it and every descendant with the folder as the trash root.
+  sqlite.prepare('UPDATE drive_entries SET trash_root = ?, trashed_at = 1 WHERE account_id = ? AND id IN (?, ?)')
+    .run(id(3), memberA, id(3), id(7));
+  assert.deepEqual(value(await a.search('budget')).hits, []);
+  assert.deepEqual(value(await a.search('drafts')).hits, []);
+});
+
 test('name search pages 1,001 matches in both directions with a stable cursor', async (t) => {
   const { a } = setup(t);
   const first = value(await a.search('FIXTURE'));
@@ -310,6 +323,9 @@ test('name search pages 1,001 matches in both directions with a stable cursor', 
     current = next;
   }
   assert.equal(pages.length, 21);
+  const back = value(await a.search('FIXTURE', page('before', pages[1].previous!)));
+  assert.equal(back.previous, null);
+  assert.deepEqual(hitIds(back), hitIds(first));
   assert.equal(seen.length, 1001);
   assert.equal(new Set(seen).size, 1001);
   // Ties on added_at fall back to the ID, newest first, with the folder sorting last.
@@ -325,11 +341,14 @@ test('name search pages 1,001 matches in both directions with a stable cursor', 
   assert.deepEqual(hitIds(value(await a.search('fixture 1000'))), ['00000000-0000-4000-9000-000000001000']);
 });
 
-test('name search uses the account index and does not list storage', async (t) => {
-  const { a, sqlite } = setup(t);
-  const plan = sqlite.prepare(`EXPLAIN QUERY PLAN SELECT id FROM drive_entries
-    WHERE account_id = ? AND pending_size IS NULL AND trash_root IS NULL AND name LIKE ? ESCAPE '\\'
-    ORDER BY added_at DESC, id DESC LIMIT 51`).all(memberA, '%fixture%').map((row) => String(row.detail)).join('\n');
-  assert.match(plan, /account_id=\?/);
-  assert.ok(value(await a.search('fixture')).hits.length > 0);
+test('every name search statement reads through an account-keyed index, never a full table scan', async (t) => {
+  const { a, sqlite, log } = setup(t);
+  assert.ok(value(await a.search('fixture 1')).hits.length > 0);
+  const statements = log.filter(({ sql }) => sql.includes('LIKE'));
+  assert.equal(statements.length, 2, 'hits and path walk');
+  for (const { sql, args } of statements) {
+    const plan = sqlite.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args as never[]).map((row) => String(row.detail));
+    assert.ok(plan.some((line) => line.startsWith('SEARCH drive_entries') && line.includes('account_id=?')), plan.join('\n'));
+    assert.ok(plan.every((line) => !line.startsWith('SCAN drive_entries')), plan.join('\n'));
+  }
 });

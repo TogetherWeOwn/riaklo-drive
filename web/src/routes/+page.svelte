@@ -351,7 +351,7 @@
         <p class="notice">This workspace is read-only. You can still download files{library?.lifecycle && library.canExport ? ' and export your workspace' : ''}.</p>
       {/if}
       {#if library?.search && !moving}
-        <form class="search compact" role="search" action="/search" method="GET">
+        <form class="search compact" role="search" action="/search" method="POST">
           <label class="visually-hidden" for="files-search">Search files and folders by name</label>
           <div class="search-row">
             <input id="files-search" type="search" name="q" placeholder="Search by name" maxlength="120" autocomplete="off" enterkeyhint="search" required />

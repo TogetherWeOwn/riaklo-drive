@@ -6,7 +6,7 @@ const parse = (query: string) => parseSearchQuery(new URLSearchParams({ q: query
 
 test('a search query is trimmed and normalized to the stored name form', () => {
   assert.deepEqual(parse('  Budget 2026  '), { ok: true, value: 'Budget 2026' });
-  assert.deepEqual(parse('café'), { ok: true, value: 'café' });
+  assert.deepEqual(parse('cafe\u0301'), { ok: true, value: 'caf\u00e9' });
   assert.deepEqual(parse('a'.repeat(MAX_QUERY_LENGTH)), { ok: true, value: 'a'.repeat(MAX_QUERY_LENGTH) });
 });
 
