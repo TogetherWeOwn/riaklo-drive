@@ -22,11 +22,12 @@
     "svelte-check": "4.7.9",
     "typescript": "6.0.3",
     "vite": "8.4.1",
+    "web-vitals": "6.2.3",
     "wrangler": "4.171.0"
   },
   "dependencies": {
     "jose": "6.2.19",
-    "suite-web-shell": "github:TogetherWeOwn/riaklo#4d8ca39b07e2ff5681ca16ffbe0fc5fce6b41556"
+    "suite-web-shell": "github:TogetherWeOwn/riaklo#e0d27d898fbaa974a577975fca526622d43f96ac"
   },
   "imports": {
     "#lib/*": "./src/lib/*"

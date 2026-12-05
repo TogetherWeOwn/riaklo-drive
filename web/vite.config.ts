@@ -6,6 +6,8 @@ import { documentCsp } from 'suite-web-shell/edge-security';
 export default defineConfig({
   plugins: [sveltekit({
     adapter: adapter({ config: 'svelte-build.toml' }),
+    // Keep the first render independent of an extra stylesheet round trip.
+    inlineStyleThreshold: 12 * 1024,
     csp: {
       ...documentCsp,
       directives: {

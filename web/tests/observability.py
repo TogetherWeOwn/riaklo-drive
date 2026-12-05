@@ -24,6 +24,7 @@ class PageAssets(HTMLParser):
         super().__init__(convert_charrefs=False)
         self.beacons = []
         self.urls = set()
+        self.inline_stylesheets = set()
         self.references = []
         self.nodes = set()
         self.bytes = {"js": 0, "css": 0}
@@ -42,8 +43,11 @@ class PageAssets(HTMLParser):
                 self.inline = "js"
         if tag == "style":
             self.inline = "css"
-        if tag == "link" and "disabled" not in attributes:
-            if attributes.get("rel") in ("stylesheet", "modulepreload", "preload"):
+        if tag == "link":
+            if attributes.get("rel") == "stylesheet" and "disabled" in attributes:
+                # SvelteKit leaves a disabled link for each stylesheet inlined into the HTML.
+                self.inline_stylesheets.add(attributes["href"])
+            elif attributes.get("rel") in ("stylesheet", "modulepreload", "preload"):
                 self.urls.add(attributes["href"])
         if tag == "code":
             for marker in ("data-request-id", "data-request-reference"):
@@ -89,7 +93,8 @@ class PageAssets(HTMLParser):
             files.add(entry["file"])
             files.update(entry.get("css", []))
             entries.extend(entry.get("imports", []))
-        for file in files:
+        inline_paths = {urlsplit(urljoin(url, asset)).path.lstrip("/") for asset in self.inline_stylesheets}
+        for file in files - inline_paths:
             kind = Path(file).suffix.lstrip(".")
             if kind in self.bytes:
                 self.bytes[kind] += (CLIENT / file).stat().st_size

@@ -4,13 +4,13 @@
   "/links": { "js": 107495, "css": 11005 },
   "/share/[id]": { "js": 0, "css": 11005 },
   "/sharing/[id]": { "js": 106248, "css": 11005 },
-  "/support": { "js": 105103, "css": 11005 },
-  "/support/contact": { "js": 107530, "css": 11692 },
-  "/support/export": { "js": 105371, "css": 11005 },
-  "/support/report": { "js": 107548, "css": 11692 },
+  "/support": { "js": 0, "css": 11005 },
+  "/support/contact": { "js": 0, "css": 11692 },
+  "/support/export": { "js": 0, "css": 11005 },
+  "/support/report": { "js": 0, "css": 11692 },
   "@workspace": { "js": 133485, "css": 11005 },
   "@not-found": { "js": 104911, "css": 11005 },
   "@sign-in-required": { "js": 104902, "css": 11005 },
-  "@unavailable": { "js": 107667, "css": 11692 },
+  "@unavailable": { "js": 0, "css": 11692 },
   "@fallback": { "js": 0, "css": 0 }
 }
