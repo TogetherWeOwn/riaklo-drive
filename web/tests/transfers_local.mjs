@@ -17,7 +17,8 @@ const operatorKey = randomBytes(32).toString('hex');
 const alertKey = randomBytes(32).toString('hex');
 const beta = process.argv.includes('--beta');
 const catalog = await readFile('tests/fixtures/beta-catalog.json', 'utf8');
-const shares = process.argv.includes('--shares');
+const observability = process.argv.includes('--observability');
+const shares = observability || process.argv.includes('--shares');
 
 const api = {
   compatibilityDate,
@@ -98,6 +99,11 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       outboundService: 'mock'
     },
     { ...api, name: 'disabled-api', bindings: { KOFRA_TENANT_ENABLED: 'false' } },
+    ...(observability ? [{
+      ...api, name: 'unavailable-api',
+      // Exercise an actual storage Worker 503 by omitting the evaluation catalog.
+      bindings: { KOFRA_TENANT_ENABLED: 'false', BETA_LIMITS_ENABLED: 'true' }
+    }] : []),
     {
       name: 'mock', compatibilityDate, modules: true, scriptPath: 'tests/mock-s3/worker.mjs',
       bindings: { MOCK_ACCESS_ID: access, MOCK_BETA_FAILURES: String(beta), MOCK_ABUSE_NOTIFY_KEY: alertKey },
@@ -110,7 +116,11 @@ try {
   const url = await runtime.ready;
   const disabled = await runtime.getWorker('disabled-api');
   assert.equal((await disabled.fetch('https://storage.internal/health')).status, 200);
-  assert.equal((await disabled.fetch('https://storage.internal/objects/' + crypto.randomUUID())).status, 404);
+  const missing = await disabled.fetch('https://storage.internal/objects/' + crypto.randomUUID());
+  assert.equal(missing.status, 404);
+  const missingId = missing.headers.get('x-request-id');
+  assert.match(missingId ?? '', /^[0-9a-f-]{36}$/);
+  assert.ok((await missing.text()).includes(missingId));
   const db = await runtime.getD1Database('DRIVE_LIBRARY', 'web');
   for (const migration of (await readdir('migrations')).filter((name) => name.endsWith('.sql')).sort()) {
     const statements = unstable_splitSqlQuery(await readFile(`migrations/${migration}`, 'utf8'));
@@ -125,7 +135,15 @@ try {
     if (code !== 0) throw new Error('Integration smoke failed');
   }
 
-  if (abuse) {
+  if (observability) {
+    const unavailable = await runtime.getWorker('unavailable-api');
+    const result = await unavailable.fetch('https://storage.internal/beta/evaluation');
+    assert.equal(result.status, 503);
+    const id = result.headers.get('x-request-id');
+    assert.match(id ?? '', /^[0-9a-f-]{36}$/);
+    assert.ok((await result.text()).includes(id));
+    await smoke('tests/observability.py');
+  } else if (abuse) {
     await smoke('tests/abuse_smoke.py');
     const { results: audit } = await db.prepare('SELECT * FROM drive_abuse_actions ORDER BY seq').all();
     assert.deepEqual(audit.map(({ target, disabled }) => [target, disabled]),

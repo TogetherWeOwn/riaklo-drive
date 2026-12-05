@@ -41,7 +41,7 @@
 {:else}
   <p class="notice error" role="alert">
     {failure?.error ?? 'Support messages are temporarily unavailable. Try again later.'}
-    <small>Request ID <code>{failure?.requestId ?? data.requestId}</code></small>
+    <small>Request ID <code data-request-reference>{failure?.requestId ?? data.requestId}</code></small>
   </p>
 {/if}
 

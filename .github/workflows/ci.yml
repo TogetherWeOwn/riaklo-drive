@@ -165,6 +165,9 @@ jobs:
             GIT_CONFIG_KEY_1="url.file://$core_shell_git.insteadOf" \
             GIT_CONFIG_VALUE_1=https://github.com/TogetherWeOwn/riaklo.git \
             npm ci --no-audit --no-fund
+      - name: Check Workers observability in every Wrangler environment
+        working-directory: .
+        run: python3 -B .github/scripts/check_worker_observability.py
       - run: npm run check
       - run: npm test
       - run: npm run build
@@ -209,6 +212,9 @@ jobs:
         run: |
           npx --no-install wrangler deploy --config wrangler.toml --env shares --dry-run --outdir .svelte-kit/share-worker
           node tests/transfers_local.mjs --shares
+      - name: Guard HTML routes, error references and client bundle budgets
+        if: env.STORAGE_SMOKE == 'true'
+        run: node tests/transfers_local.mjs --observability
       - name: Bundle and validate the dormant release
         if: env.STORAGE_SMOKE == 'true'
         working-directory: .
