@@ -187,12 +187,26 @@ export async function purgeExpired(
         if (!result.ok && result.problem !== 'missing') throw new Error('Pending upload cleanup failed');
         continue;
       }
-      if (objectKey !== null) await storage.request<null>(objectKey, 'DELETE');
-      const { meta } = await db.prepare(`
-        DELETE FROM drive_entries WHERE account_id = ?1 AND id = ?2 AND object_key IS ?3
-          AND pending_size IS NULL AND purge_attempt_at IS NOT NULL
-      `).bind(accountId, id, objectKey).run();
-      signals.d1(meta);
+      const claimed = `account_id = ?1 AND id = ?2 AND object_key IS ?3
+        AND pending_size IS NULL AND purge_attempt_at IS NOT NULL`;
+      const remove = `DELETE FROM drive_entries WHERE ${claimed}`;
+      // Release a shared reference atomically. Keep the last reference claimed
+      // until S3 deletion succeeds, so publishes cannot attach to that key.
+      const [released, last] = await db.batch([
+        db.prepare(`
+          ${remove} AND (?3 IS NULL OR EXISTS (
+            SELECT 1 FROM drive_entries WHERE object_key = ?3 AND account_id = ?1 AND id <> ?2
+          ))
+        `).bind(accountId, id, objectKey),
+        db.prepare(`SELECT object_key FROM drive_entries WHERE ${claimed}`).bind(accountId, id, objectKey)
+      ]);
+      signals.d1(released.meta);
+      signals.d1(last.meta);
+      if (objectKey !== null && last.results.length) {
+        await storage.request<null>(objectKey, 'DELETE');
+        const { meta } = await db.prepare(remove).bind(accountId, id, objectKey).run();
+        signals.d1(meta);
+      }
     } catch {
       failures++;
     }

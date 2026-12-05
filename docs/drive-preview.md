@@ -47,12 +47,15 @@ The `transfers` environment uses the versioned `kofra-s3-v0.1.0` client through 
 
 S3 parts use 5 MiB chunks and files can be up to 256 MiB in this preview. A retry in the same page starts at the last acknowledged byte. To resume from another session, select **Resume upload** in the original folder and choose the original file. The browser checks the accepted chunks against their saved digests before sending the remaining bytes. An upload can be resumed for 24 hours from the initial reservation. Drive then expires the reservation and aborts the upload if it recorded the upload ID. The Core API sweeps the Drive prefix on Kofra and aborts incomplete uploads that began at least 36 hours earlier, including uploads whose initiation response was lost.
 
+The Worker reuses matching content within one member after verifying every part. A reused object stays available until its final library reference expires. Each file retains its own name, download authorization, Trash and export entry, and full size in storage usage. Previously published files keep their original object keys until deletion. After shared objects exist, use a build with reference-aware retention for rollback. The read-only switch stops new writes while keeping downloads and exports available.
+
 To run the integration smoke locally, run `worker-build --release -- --locked` in `workers/api/`. From `web/`, run:
 
 ```sh
 npm run build
 npx --no-install wrangler deploy --config wrangler.toml --env transfers --dry-run --outdir .svelte-kit/transfer-worker
 node tests/transfers_local.mjs
+node tests/transfer_acceptance_local.mjs --duplicates
 ```
 
 This runs both Worker bundles, D1 and the synthetic S3 double in local workerd. GitHub CI mints a short-lived GitHub App installation token to fetch the locked private dependencies. It has read-only contents access on the shared core repository.
@@ -80,7 +83,7 @@ Trash shows the deletion deadline for each item and keeps the folder tree and st
 
 The JSON export uses entry IDs and parent IDs to describe the tree. Follow `next` while signed in for every page and resolve each `download` path against the manifest's `origin`. These links grant access to one file each for up to 15 minutes. A fresh export issues new links. The manifest includes retained Trash and omits uncommitted uploads.
 
-Closing a synthetic workspace is permanent and stops edits and uploads. The signed-in member can still download active files and export all retained files for 30 days. Items still in Trash at closure inherit the closure deadline. After that deadline, download and export access end. The scheduled handler deletes entries in bounded batches, confirming each object deletion before removing its metadata. Each enabled run logs a request ID, its scheduled time and aggregate counts. Turning off the flag pauses scheduled deletion. Download deadlines still apply to existing closures. A minimal closure record preserves the write block while the identity still exists. Live closure must be connected to the shared account lifecycle and reviewed by Privacy & Legal.
+Closing a synthetic workspace is permanent and stops edits and uploads. The signed-in member can still download active files and export all retained files for 30 days. Items still in Trash at closure inherit the closure deadline. After that deadline, download and export access end. The scheduled handler deletes entries in bounded batches, confirming storage deletion before removing the final reference to each object. Each enabled run logs a request ID, its scheduled time and aggregate counts. Turning off the flag pauses scheduled deletion. Download deadlines still apply to existing closures. A minimal closure record preserves the write block while the identity still exists. Live closure must be connected to the shared account lifecycle and reviewed by Privacy & Legal.
 
 After building both Workers as for transfers, run the focused integration proof from `web/`.
 

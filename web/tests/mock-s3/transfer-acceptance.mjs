@@ -77,9 +77,16 @@ export function s3Fixture(access) {
       const object = Buffer.concat(ordered.map(([, data]) => data));
       objects.set(key, object);
       uploads.delete(id);
+      if (consume('completion_reply_lost')) return request.socket.destroy();
       return xml(response, 200, `<CompleteMultipartUploadResult><ETag>${tag(object)}</ETag></CompleteMultipartUploadResult>`);
     }
+    if (method === 'PUT') {
+      assert.equal(bytes.length, 0, 'Expected empty object');
+      objects.set(key, bytes);
+      return response.writeHead(200, { etag: tag(bytes) }).end();
+    }
     if (method === 'DELETE') {
+      if (consume('delete_5xx')) return error(response, 503, 'ServiceUnavailable');
       objects.delete(key);
       return response.writeHead(204).end();
     }
@@ -113,6 +120,14 @@ export function s3Fixture(access) {
       return {
         uploads: uploads.size, parts: [...uploads.values()].reduce((sum, upload) => sum + upload.parts.size, 0),
         objects: objects.size
+      };
+    },
+    storedBytes() {
+      if (fixtureError) throw fixtureError;
+      return {
+        objects: [...objects.values()].reduce((sum, bytes) => sum + bytes.length, 0),
+        parts: [...uploads.values()].flatMap(({ parts }) => [...parts.values()])
+          .reduce((sum, bytes) => sum + bytes.length, 0)
       };
     },
     hits() { return Object.fromEntries(hits); }

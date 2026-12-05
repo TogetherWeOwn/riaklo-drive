@@ -6,6 +6,7 @@ import { unstable_splitSqlQuery } from 'wrangler';
 import { s3Fixture } from './mock-s3/transfer-acceptance.mjs';
 import { checkReadBudgets, measureReads } from './read_latency.mjs';
 import { proveTransfers } from './transfer_acceptance.mjs';
+import { proveDuplicateCopies } from './duplicate_copies.mjs';
 
 const compatibilityDate = '2026-12-04';
 const webBundle = '.svelte-kit/transfer-worker';
@@ -65,7 +66,9 @@ try {
   }
   const worker = await runtime.getWorker('web');
   const { origin } = await runtime.ready;
-  if (readLatency) {
+  if (process.argv.includes('--duplicates')) {
+    await proveDuplicateCopies(origin, keys, db, worker, fake, process.argv.includes('--baseline'));
+  } else if (readLatency) {
     for (const fixture of ['library', 'library-scale-local']) {
       const statements = unstable_splitSqlQuery(await readFile(`tests/fixtures/${fixture}.sql`, 'utf8'));
       await db.batch(statements.map((statement) => db.prepare(statement)));
