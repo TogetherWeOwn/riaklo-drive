@@ -1,5 +1,6 @@
 export const PROBE_INTERVAL = 5 * 60_000;
-const DAY = 24 * 60 * 60_000;
+const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
 
 export const probes = [
   { label: 'home', path: '/', status: 200, marker: 'id="sign-in-title"' },
@@ -31,11 +32,16 @@ function count(value: unknown) {
   return number;
 }
 
-export async function readout(config: Config, query: Query, now: number, includeWeek = true) {
-  const started = Date.parse(config.DRIVE_RELIABILITY_START);
-  if (!Number.isFinite(started) || started % PROBE_INTERVAL !== 0) {
-    throw new Error('Monitoring start must be a UTC five-minute boundary');
+export function monitoringStart(value: string | undefined) {
+  const start = value && /(?:Z|\+00:00)$/.test(value) ? Date.parse(value) : NaN;
+  if (!Number.isFinite(start) || start % PROBE_INTERVAL !== 0) {
+    throw new Error('Monitoring start must be a timezone-qualified UTC five-minute boundary');
   }
+  return start;
+}
+
+export async function readout(config: Config, query: Query, now: number, includeWeek = true) {
+  const started = monitoringStart(config.DRIVE_RELIABILITY_START);
   // Leave time for the scheduled invocation and Analytics Engine ingestion.
   const until = Math.floor((now - PROBE_INTERVAL) / PROBE_INTERVAL) * PROBE_INTERVAL;
   const end = new Date(until).toISOString();
@@ -43,32 +49,42 @@ export async function readout(config: Config, query: Query, now: number, include
   async function uptime(days: number) {
     const windowStart = until - days * DAY;
     const from = Math.min(until, Math.max(windowStart, started));
+    const recent = Math.max(from, until - HOUR);
     const expected = (until - from) / PROBE_INTERVAL;
+    const recentExpected = (until - recent) / PROBE_INTERVAL;
     const rows = expected ? await query(`
       SELECT blob1 AS probe, COUNT(DISTINCT double1) AS observed,
-        COUNT(DISTINCT CASE WHEN double2 = 0 THEN double1 END) AS failed
+        COUNT(DISTINCT CASE WHEN double2 = 0 THEN double1 END) AS failed,
+        COUNT(DISTINCT CASE WHEN double1 >= $recentSlot THEN double1 END) AS recentObserved
       FROM ${table(config.DRIVE_UPTIME_DATASET)}
       WHERE timestamp >= $start AND index1 = 'uptime'
         AND double1 >= $firstSlot AND double1 < $endSlot
       GROUP BY blob1
-    `, { start: new Date(from).toISOString(), firstSlot: from / 1000, endSlot: until / 1000 }) : [];
+    `, {
+      start: new Date(from).toISOString(),
+      firstSlot: from / 1000, endSlot: until / 1000, recentSlot: recent / 1000
+    }) : [];
     return uptimeLabels.map((label) => {
       const row = rows.find((item) => item.probe === label);
       const observed = row ? count(row.observed) : 0;
       const failed = row ? count(row.failed) : 0;
-      if (failed > observed || observed > expected) throw new Error('Inconsistent probe counts');
+      const recentObserved = row ? count(row.recentObserved) : 0;
+      if (failed > observed || observed > expected || recentObserved > Math.min(observed, recentExpected)) {
+        throw new Error('Inconsistent probe counts');
+      }
       const missing = expected - observed;
+      const recentMissing = recentExpected - recentObserved;
       const percent = observed ? 100 * (observed - failed) / observed : null;
       const breach = observed > 0 && failed * 1000 > observed;
       const completeWindow = started <= windowStart;
-      return { probe: label, completeWindow, expected, observed, failed, missing, percent, breach };
+      return { probe: label, completeWindow, expected, observed, failed, missing, recentMissing, percent, breach };
     });
   }
 
   async function signedIn() {
     const windowStart = until - 7 * DAY;
     const from = Math.min(until, Math.max(windowStart, started));
-    // SQL API COUNT(*) applies the Analytics Engine sample weights.
+    // The unified SQL API applies Analytics Engine sample weights to COUNT(*).
     const rows = from === until ? [] : await query(`
       SELECT double1 AS status, COUNT(*) AS requests
       FROM ${table(config.DRIVE_SIGNALS_DATASET)}
@@ -99,10 +115,10 @@ export async function readout(config: Config, query: Query, now: number, include
 
 export function breaches(report: Awaited<ReturnType<typeof readout>>) {
   const issues: string[] = [];
-  for (const { probe, breach, missing } of report.uptime30d) {
+  for (const { probe, breach, recentMissing } of report.uptime30d) {
     if (probe !== 'public' && probe !== 'account') continue;
     if (breach) issues.push(`${probe}_uptime_breach`);
-    if (missing) issues.push(`${probe}_probe_gaps`);
+    if (recentMissing) issues.push(`${probe}_probe_gaps`);
   }
   if (report.signedIn7d.breach) issues.push('signed_in_5xx_breach');
   return issues;

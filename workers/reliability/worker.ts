@@ -1,4 +1,4 @@
-import { breaches, PROBE_INTERVAL, probes, readout } from './report.ts';
+import { breaches, monitoringStart, PROBE_INTERVAL, probes, readout } from './report.ts';
 
 interface Env {
   DRIVE_UPTIME: AnalyticsEngineDataset;
@@ -70,7 +70,7 @@ export default {
     const origin = httpsUrl(env.DRIVE_ORIGIN);
     if (origin.href !== origin.origin + '/') throw new Error('Probe target must be an HTTPS origin');
     const now = event.scheduledTime;
-    if (now < Date.parse(env.DRIVE_RELIABILITY_START)) return;
+    if (now < monitoringStart(env.DRIVE_RELIABILITY_START)) return;
     if (event.cron === '*/5 * * * *') {
       const slot = Math.floor(now / PROBE_INTERVAL) * PROBE_INTERVAL / 1000;
       const results = await Promise.all(probes.map(async (check) => ({

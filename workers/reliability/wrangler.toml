@@ -26,8 +26,7 @@ binding = "DRIVE_UPTIME"
 dataset = "drive_local_uptime"
 
 [vars]
-DRIVE_ORIGIN = "https://drive.riaklo.com"
-DRIVE_SIGNALS_DATASET = "drive_beta_signals"
+DRIVE_SIGNALS_DATASET = "drive_local_signals"
 DRIVE_UPTIME_DATASET = "drive_local_uptime"
 
 [env.production]
