@@ -20,7 +20,7 @@ WEB = Path(__file__).resolve().parents[1]
 ROOT = WEB.parent
 API = ROOT / "workers/api"
 MOCK = WEB / "tests/mock-s3"
-PAYLOAD = b"Synthetic paid workspace export\n"
+PAYLOAD = b"a" * 32
 NAME = "paid-smoke.txt"
 
 
@@ -31,7 +31,7 @@ def config(path):
 def deploy_drive(site, core, sha):
     mock = config(MOCK / "wrangler.toml")
     mock["main"] = str(MOCK / mock["main"])
-    mock["vars"] = {"MOCK_LANE": site.lane}
+    mock["vars"] = {"MOCK_LANE": site.lane, "FIXTURE_PROFILE": "baseline"}
     access_id = secrets.token_hex(16)
     site.deploy("s3", mock, {"MOCK_ACCESS_ID": access_id})
 
