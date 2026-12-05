@@ -35,6 +35,20 @@ case "${1:---prereview}" in
     cd workers/api
     worker-build --release -- --locked
     ;;
+  --wasm-budget)
+    # Build the shipped Worker, then compare its gzip size with .github/wasm-budget.json.
+    # Pass `update` to rewrite the budget from this build instead of checking it.
+    mode=${2:-check}
+    case "$mode" in
+      check | update) ;;
+      *)
+        echo "Usage: $0 --wasm-budget [check | update]" >&2
+        exit 2
+        ;;
+    esac
+    (cd workers/api && worker-build --release -- --locked)
+    python3 -B .github/scripts/wasm_budget.py "$mode"
+    ;;
   --web)
     lint_scripts
     check_web
@@ -47,7 +61,7 @@ case "${1:---prereview}" in
     bash ../scripts/bundle-test-site.sh
     ;;
   *)
-    echo "Usage: $0 [--prereview | --rust PACKAGE | --worker | --web]" >&2
+    echo "Usage: $0 [--prereview | --rust PACKAGE | --worker | --wasm-budget [check | update] | --web]" >&2
     exit 2
     ;;
 esac

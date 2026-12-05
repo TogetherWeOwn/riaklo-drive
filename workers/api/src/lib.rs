@@ -1,6 +1,8 @@
 use drive_core::tenant::TenantConfig;
 use suite_core::billing::{Catalog, Subscriptions};
 use suite_core::edge_security::{LOCKED_CSP, RESPONSE_HEADERS};
+// Present only to turn on tracing's `release_max_level_off` feature (see Cargo.toml).
+use tracing as _;
 use uuid::Uuid;
 use worker::*;
 

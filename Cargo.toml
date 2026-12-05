@@ -3,6 +3,30 @@ members = ["crates/core", "workers/api"]
 resolver = "2"
 
 [profile.release]
-opt-level = "s"
+# The Worker is built for size (WASM-SIZE-BUDGET); the crates on its hot paths keep
+# speed-tuned code so CPU time per request does not regress. Measured in the PR.
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
+
+# Hashing and MACs: about twice as fast at opt-level 3 and tiny.
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.hmac]
+opt-level = 3
+[profile.release.package.digest]
+opt-level = 3
+
+# Request signing, URL, header and JSON handling stay at "s".
+[profile.release.package.serde_json]
+opt-level = "s"
+[profile.release.package.aws-sigv4]
+opt-level = "s"
+[profile.release.package.kofra-s3]
+opt-level = "s"
+[profile.release.package.url]
+opt-level = "s"
+[profile.release.package.http]
+opt-level = "s"
+[profile.release.package.percent-encoding]
+opt-level = "s"
