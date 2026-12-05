@@ -17,7 +17,7 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
   const grants: Grant[] = [];
   const event = {
     url: new URL(origin),
-    platform: { env: {
+    locals: { env: {
       DRIVE_CORE_SSO_ENABLED: 'true', DRIVE_LIFECYCLE_ENABLED: 'true',
       DRIVE_CORE_ISSUER: issuer, DRIVE_CORE_APP_ORIGIN: origin,
       DRIVE_CORE_CLIENT_ID: client, DRIVE_CORE_CLOSURE_KEY: token(), DRIVE_LIBRARY: {},
@@ -29,10 +29,10 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
       delete(name: string) { cookie.delete(name); }
     }
   } as unknown as RequestEvent;
-  event.platform!.env.DRIVE_PAID_PILOT_ENABLED = 'true';
+  event.locals.env.DRIVE_PAID_PILOT_ENABLED = 'true';
   assert.deepEqual(await beginCoreSignIn(event), { ok: false, problem: 'unavailable' });
   assert.equal(cookie.size, 0);
-  event.platform!.env.DRIVE_PAID_PILOT_ENABLED = 'false';
+  event.locals.env.DRIVE_PAID_PILOT_ENABLED = 'false';
   const invite = 'b'.repeat(64);
   const flow = await beginCoreSignIn(event, invite.toUpperCase());
   assert.ok(flow.ok);
@@ -80,10 +80,10 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
   let admissions = 0;
   let admitted = false;
   async function finish(change?: (query: URLSearchParams) => void) {
-    event.url = new URL(callback);
-    change?.(event.url.searchParams);
+    const url = new URL(callback);
+    change?.(url.searchParams);
     cookie.set(flowCookie, saved);
-    const result = await finishCoreSignIn(event, async (verified, presented) => {
+    const result = await finishCoreSignIn({ ...event, url }, async (verified, presented) => {
       assert.deepEqual(verified, identity);
       assert.equal(presented, proof);
       assert.equal(grants.length, 0);

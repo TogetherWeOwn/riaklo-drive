@@ -1,5 +1,5 @@
 import { error, json, type RequestEvent } from '@sveltejs/kit';
-import { problems, type Problem, type Result } from '$lib/drive';
+import { problems, type Problem, type Result } from '#lib/drive.ts';
 import { measuredDownload, Signals } from './signals';
 
 export function describe(problem: Problem, requestId: string) {
@@ -55,7 +55,7 @@ export function storageAttachment(
   result: Result<{ name: string; body: ReadableStream<Uint8Array> | null; size: number }>,
   event: RequestEvent, start: number, kind: 'file' | 'export'
 ) {
-  const dataset = event.platform?.env.DRIVE_SIGNALS;
+  const dataset = event.locals.env.DRIVE_SIGNALS;
   const signals = new Signals(dataset);
   if (!result.ok) signals.download(kind, 'error', 0, -1, Date.now() - start);
   const file = unwrap(result, event);

@@ -1,15 +1,15 @@
 import { json, type RequestEvent } from '@sveltejs/kit';
-import { ok, problem, type Result } from '$lib/drive';
-import { isPreview } from '$lib/server/core';
-import { coreSignInEnabled } from '$lib/server/core-oidc';
-import { validId } from '$lib/server/entry-input';
-import { boundedBody, reply } from '$lib/server/http';
-import { issueInvitation, maxInviteLifetimeSeconds, revokeInvitation } from '$lib/server/invitations';
-import { authorizedOperator } from '$lib/server/operator';
+import { ok, problem, type Result } from '#lib/drive.ts';
+import { isPreview } from '#lib/server/core.ts';
+import { coreSignInEnabled } from '#lib/server/core-oidc.ts';
+import { validId } from '#lib/server/entry-input.ts';
+import { boundedBody, reply } from '#lib/server/http.ts';
+import { issueInvitation, maxInviteLifetimeSeconds, revokeInvitation } from '#lib/server/invitations.ts';
+import { authorizedOperator } from '#lib/server/operator.ts';
 import type { RequestHandler } from './$types';
 
 async function input(event: RequestEvent): Promise<Result<{ db: D1Database; data: Record<string, unknown> }>> {
-  const env = event.platform?.env;
+  const env = event.locals.env;
   const db = env?.DRIVE_LIBRARY;
   const key = env?.DRIVE_INVITE_OPERATOR_KEY;
   if (!db || !key || key === env.DRIVE_ABUSE_OPERATOR_KEY || isPreview(event) ||

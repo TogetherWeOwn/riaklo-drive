@@ -6,12 +6,12 @@ mkdir -p "$bundle"/{api,web,tail}
 wrangler="$PWD/web/node_modules/.bin/wrangler"
 
 cp workers/api/build/{index.js,index_bg.wasm} "$bundle/api/"
-cp -R web/.svelte-kit/cloudflare "$bundle/assets"
+cp -R web/.svelte-kit/cloudflare/client "$bundle/assets"
 cp -R web/migrations "$bundle/migrations"
 
 (
   cd web
-  "$wrangler" deploy --env production --dry-run --outdir "$bundle/web"
+  "$wrangler" deploy --config wrangler.toml --env production --dry-run --outdir "$bundle/web"
 )
 (
   cd workers/telemetry

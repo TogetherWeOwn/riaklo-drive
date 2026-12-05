@@ -1,8 +1,8 @@
-import { problem } from '$lib/drive';
-import { validId } from '$lib/server/entry-input';
-import { attachment, unwrap } from '$lib/server/http';
-import { shareAccess } from '$lib/server/share-request';
-import { Storage } from '$lib/server/storage';
+import { problem } from '#lib/drive.ts';
+import { validId } from '#lib/server/entry-input.ts';
+import { attachment, unwrap } from '#lib/server/http.ts';
+import { shareAccess } from '#lib/server/share-request.ts';
+import { Storage } from '#lib/server/storage.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {

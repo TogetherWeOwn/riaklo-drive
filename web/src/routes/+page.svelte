@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { enhance } from '$app/forms';
+  import { enhance, type SubmitFunction } from '$app/forms';
   import { navigating, page } from '$app/state';
-  import type { SubmitFunction } from '@sveltejs/kit';
   import { tick } from 'svelte';
   import { invalidateAll } from '$app/navigation';
-  import type { Entry, UploadInput } from '$lib/drive';
-  import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '$lib/upload';
-  import RequestReference from '$lib/RequestReference.svelte';
+  import type { Entry, UploadInput } from '#lib/drive.ts';
+  import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '#lib/upload.ts';
+  import RequestReference from '#lib/RequestReference.svelte';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();

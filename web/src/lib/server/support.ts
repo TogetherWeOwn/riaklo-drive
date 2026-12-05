@@ -1,5 +1,5 @@
 import { fail, type ActionFailure, type RequestEvent } from '@sveltejs/kit';
-import { supportEmailLimit, supportMessageLimit, supportRequestId } from '$lib/support';
+import { supportEmailLimit, supportMessageLimit, supportRequestId } from '#lib/support.ts';
 import { boundedBody } from './http';
 
 type Kind = 'contact' | 'report';
@@ -14,9 +14,9 @@ export type SupportFormResult = SupportFailure | { saved: true };
 
 const unavailable = 'Support messages are temporarily unavailable. Try again later.';
 
-export function loadSupportForm({ platform, url, locals }: RequestEvent) {
+export function loadSupportForm({ url, locals }: RequestEvent) {
   return {
-    enabled: !!(platform?.env.SUPPORT_DB && platform.env.SUPPORT_RATE_LIMIT),
+    enabled: !!(locals.env.SUPPORT_DB && locals.env.SUPPORT_RATE_LIMIT),
     requestId: locals.requestId,
     submissionId: crypto.randomUUID(),
     reportedRequestId: supportRequestId(url.searchParams.get('requestId'))
@@ -24,10 +24,10 @@ export function loadSupportForm({ platform, url, locals }: RequestEvent) {
 }
 
 export async function submitSupport(event: RequestEvent, kind: Kind): Promise<ActionFailure<SupportFailure> | { saved: true }> {
-  const { request, platform, locals } = event;
+  const { request, locals } = event;
   const requestId = locals.requestId;
-  const database = platform?.env.SUPPORT_DB;
-  const rateLimit = platform?.env.SUPPORT_RATE_LIMIT;
+  const database = locals.env.SUPPORT_DB;
+  const rateLimit = locals.env.SUPPORT_RATE_LIMIT;
   if (!database || !rateLimit) return fail(503, { error: unavailable, requestId });
 
   if (request.headers.get('content-type')?.split(';', 1)[0].toLowerCase() !== 'application/x-www-form-urlencoded') {

@@ -2,11 +2,11 @@ import type { DriveEntitlement } from './paid-pilot';
 import type { RequestEvent } from '@sveltejs/kit';
 
 export function enrollmentPaused(event: RequestEvent) {
-  return event.platform?.env.DRIVE_ENROLLMENT_PAUSED === 'true';
+  return event.locals.env.DRIVE_ENROLLMENT_PAUSED === 'true';
 }
 
 export function driveReadOnly(event: RequestEvent, paid?: Pick<DriveEntitlement, 'plan'> | null) {
-  return event.platform?.env.DRIVE_READ_ONLY === 'true' || paid?.plan === null;
+  return event.locals.env.DRIVE_READ_ONLY === 'true' || paid?.plan === null;
 }
 
 // Record admission only after authenticating the account ID and applying enrollment limits.

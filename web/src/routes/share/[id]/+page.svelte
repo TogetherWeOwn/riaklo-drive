@@ -1,6 +1,6 @@
 <script lang="ts">
-  import RequestReference from '$lib/RequestReference.svelte';
-  import { reportReasons } from '$lib/shares';
+  import RequestReference from '#lib/RequestReference.svelte';
+  import { reportReasons } from '#lib/shares.ts';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();

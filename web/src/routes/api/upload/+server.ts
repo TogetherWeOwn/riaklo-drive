@@ -1,8 +1,8 @@
-import { problem } from '$lib/drive';
-import { activeSession } from '$lib/server/core';
-import { boundedBody, reply } from '$lib/server/http';
-import { driveReadOnly } from '$lib/server/release-controls';
-import { validId } from '$lib/server/entry-input';
+import { problem } from '#lib/drive.ts';
+import { activeSession } from '#lib/server/core.ts';
+import { boundedBody, reply } from '#lib/server/http.ts';
+import { driveReadOnly } from '#lib/server/release-controls.ts';
+import { validId } from '#lib/server/entry-input.ts';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async (event) => {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import Shell from 'suite-web-shell/Shell.svelte';
-  import SupportLinks from '$lib/SupportLinks.svelte';
+  import SupportLinks from '#lib/SupportLinks.svelte';
   import '../app.css';
   import type { LayoutProps } from './$types';
 

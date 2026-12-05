@@ -1,10 +1,10 @@
 import { json } from '@sveltejs/kit';
-import { problem } from '$lib/drive';
-import { activeSession, exportKey } from '$lib/server/core';
-import { validId } from '$lib/server/entry-input';
-import { exportLink, linkKey } from '$lib/server/export-links';
-import { unwrap } from '$lib/server/http';
-import { trashCutoff } from '$lib/server/lifecycle';
+import { problem } from '#lib/drive.ts';
+import { activeSession, exportKey } from '#lib/server/core.ts';
+import { validId } from '#lib/server/entry-input.ts';
+import { exportLink, linkKey } from '#lib/server/export-links.ts';
+import { unwrap } from '#lib/server/http.ts';
+import { trashCutoff } from '#lib/server/lifecycle.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {

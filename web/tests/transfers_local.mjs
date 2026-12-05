@@ -32,6 +32,7 @@ const webBundle = `.svelte-kit/${lifecycle ? 'lifecycle' : shares ? 'share' : 't
 if (lifecycle || beta || shares) {
   // Local-only entry point for invoking scheduled work and toggling a release control.
   await writeFile(webBundle + '/fixture-worker.mjs', `
+    import { withEnv } from 'cloudflare:workers';
     import app from './worker.js';
     export * from './worker.js';
     export default {
@@ -41,7 +42,9 @@ if (lifecycle || beta || shares) {
         if (url.searchParams.has('fixtureEnrollmentPaused')) env = { ...env, DRIVE_ENROLLMENT_PAUSED: 'true' };
         if (url.searchParams.has('fixtureBetaSharesOff')) env = { ...env, DRIVE_BETA_SHARES_ENABLED: 'false' };
         if (url.searchParams.has('fixtureReadOnly')) env = { ...env, DRIVE_READ_ONLY: 'true' };
-        if (url.pathname !== '/__scheduled') return app.fetch(request, env, ctx);
+        if (url.pathname !== '/__scheduled') {
+          return withEnv(env, () => app.fetch(request, env, ctx));
+        }
         if (url.searchParams.has('fixtureStorageUnavailable')) {
           env = { ...env, DRIVE_STORAGE: { fetch: () => new Response(null, { status: 503 }) } };
         }

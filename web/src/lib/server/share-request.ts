@@ -1,5 +1,5 @@
 import { redirect, type RequestEvent } from '@sveltejs/kit';
-import { problem } from '$lib/drive';
+import { problem } from '#lib/drive.ts';
 import { shareKeyHash, shareKeyPattern } from './abuse';
 import { shareConfig } from './core';
 import { validId } from './entry-input';

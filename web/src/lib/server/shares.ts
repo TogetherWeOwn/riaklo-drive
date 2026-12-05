@@ -1,4 +1,4 @@
-import { defaultShareHours, shareExpiry, type ReportReason } from '$lib/shares';
+import { defaultShareHours, shareExpiry, type ReportReason } from '#lib/shares.ts';
 import { newShareKey, shareKeyHash } from './abuse';
 
 const pageSize = 50;

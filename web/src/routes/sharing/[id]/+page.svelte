@@ -1,5 +1,5 @@
 <script lang="ts">
-  import RequestReference from '$lib/RequestReference.svelte';
+  import RequestReference from '#lib/RequestReference.svelte';
   import type { PageProps } from './$types';
   let { data, form }: PageProps = $props();
 </script>

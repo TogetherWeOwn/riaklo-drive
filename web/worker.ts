@@ -9,7 +9,7 @@ import { reportProblemHref } from './src/lib/support';
 import errorPage from './src/error.html';
 // The Cloudflare adapter generates this module during the SvelteKit build.
 // @ts-expect-error Generated JavaScript module has no declaration file.
-import app from './.svelte-kit/cloudflare-tmp/sveltekit.js';
+import app from './.svelte-kit/cloudflare/worker/index.js';
 export { CoreSession } from './src/lib/server/core-session';
 export { TransferUpload } from './src/lib/server/transfer-upload';
 export { PreviewWorkspace } from './src/lib/server/preview-workspace';
@@ -101,7 +101,7 @@ export default {
       if (publicShare && request.method === 'POST' && request.headers.get('origin') !== url.origin) {
         response = requestFailure('Report could not be submitted', 403);
       } else {
-        const resolved: Response = await app.fetch(new Request(request, { headers }), env, ctx);
+        const resolved: Response = await app.fetch(new Request(request, { headers }), env);
         response = new Response(resolved.body, resolved);
       }
     } catch {

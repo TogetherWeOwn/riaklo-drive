@@ -1,11 +1,11 @@
 import { fail, type RequestEvent } from '@sveltejs/kit';
-import { problem, type Problem } from '$lib/drive';
-import { activeSession } from '$lib/server/core';
-import { validId } from '$lib/server/entry-input';
-import { describe, readForm, unwrap } from '$lib/server/http';
-import { driveReadOnly } from '$lib/server/release-controls';
-import { shareStore } from '$lib/server/share-request';
-import { expiryHours } from '$lib/server/shares';
+import { problem, type Problem } from '#lib/drive.ts';
+import { activeSession } from '#lib/server/core.ts';
+import { validId } from '#lib/server/entry-input.ts';
+import { describe, readForm, unwrap } from '#lib/server/http.ts';
+import { driveReadOnly } from '#lib/server/release-controls.ts';
+import { shareStore } from '#lib/server/share-request.ts';
+import { expiryHours } from '#lib/server/shares.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 async function owner(event: RequestEvent) {

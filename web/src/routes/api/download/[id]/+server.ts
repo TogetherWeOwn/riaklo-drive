@@ -1,8 +1,8 @@
 import { redirect } from '@sveltejs/kit';
-import { problem } from '$lib/drive';
-import { activeSession, previewWorkspace } from '$lib/server/core';
-import { attachment, storageAttachment, unwrap } from '$lib/server/http';
-import { validId } from '$lib/server/entry-input';
+import { problem } from '#lib/drive.ts';
+import { activeSession, previewWorkspace } from '#lib/server/core.ts';
+import { attachment, storageAttachment, unwrap } from '#lib/server/http.ts';
+import { validId } from '#lib/server/entry-input.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {

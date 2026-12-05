@@ -149,11 +149,11 @@ jobs:
       - run: npm run build
       - name: Support smoke on a local Worker
         run: |
-          npx --no-install wrangler deploy --env support --dry-run --outdir .svelte-kit/support-worker
+          npx --no-install wrangler deploy --config wrangler.toml --env support --dry-run --outdir .svelte-kit/support-worker
           node tests/support_local.mjs
-      - run: npx --no-install wrangler deploy --env test --dry-run
-      - run: npx --no-install wrangler deploy --env library --dry-run
-      - run: npx --no-install wrangler deploy --env transfers --dry-run --outdir .svelte-kit/transfer-worker
+      - run: npx --no-install wrangler deploy --config wrangler.toml --env test --dry-run
+      - run: npx --no-install wrangler deploy --config wrangler.toml --env library --dry-run
+      - run: npx --no-install wrangler deploy --config wrangler.toml --env transfers --dry-run --outdir .svelte-kit/transfer-worker
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: ${{ needs.rust.result == 'success' }}
         with:
@@ -165,7 +165,7 @@ jobs:
       - name: Trash, export and retention smoke on local Workers
         if: ${{ needs.rust.result == 'success' }}
         run: |
-          npx --no-install wrangler deploy --env lifecycle --dry-run --outdir .svelte-kit/lifecycle-worker
+          npx --no-install wrangler deploy --config wrangler.toml --env lifecycle --dry-run --outdir .svelte-kit/lifecycle-worker
           node tests/transfers_local.mjs --lifecycle
       - name: Beta limits smoke on local Workers
         if: ${{ needs.rust.result == 'success' }}
@@ -176,7 +176,7 @@ jobs:
       - name: Share safety smoke on local Workers
         if: ${{ needs.rust.result == 'success' }}
         run: |
-          npx --no-install wrangler deploy --env shares --dry-run --outdir .svelte-kit/share-worker
+          npx --no-install wrangler deploy --config wrangler.toml --env shares --dry-run --outdir .svelte-kit/share-worker
           node tests/transfers_local.mjs --shares
       - name: Bundle and validate the dormant release
         if: ${{ needs.rust.result == 'success' }}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import SupportForm from '$lib/SupportForm.svelte';
+  import SupportForm from '#lib/SupportForm.svelte';
   import type { PageProps } from './$types';
   let { data, form }: PageProps = $props();
 </script>
