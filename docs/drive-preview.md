@@ -61,7 +61,7 @@ For a workers.dev smoke, deploy `workers/telemetry/wrangler.toml` with `--env tr
 
 ## Synthetic beta limits
 
-`BETA_LIMITS_ENABLED` defaults to false. The beta proof enables it on both Workers in the isolated library preview. The web Worker reads `BETA_INVITE_CAP` and `BETA_MAX_FILE_BYTES`. The private Rust Worker resolves the free evaluation from `BETA_BILLING_CATALOG` using the tagged shared billing API. The launch plan starts at 20 invitations and 5 decimal GB per member. The smoke uses one seat to exercise concurrent enrollment and a configurable file cap of 250,000,000 bytes.
+`BETA_LIMITS_ENABLED` defaults to false. The beta proof enables it on both Workers in the isolated library preview. The synthetic library preview reads `BETA_INVITE_CAP` and `BETA_MAX_FILE_BYTES`. The private Rust Worker resolves the free evaluation from `BETA_BILLING_CATALOG` using the tagged shared billing API. The launch plan starts at 20 invitations and 5 decimal GB per member. The smoke uses one seat to exercise concurrent enrollment and a configurable file cap of 250,000,000 bytes.
 
 A redeemed preview invitation consumes one seat for the account across sessions. Pending bytes reduce available storage as soon as the upload starts. Publishing moves the reservation into retained bytes in the same D1 write. Failed initiation releases the reservation immediately. Interrupted parts remain resumable for 24 hours, and an abort or expiry returns the space once storage deletion succeeds. Cleanup retries after a storage or database failure.
 
@@ -131,8 +131,40 @@ Keep the synthetic paid-pilot adapter off on this site.
 On the issuer, enable `ACCOUNT_CLOSURE_REQUESTS_ENABLED`. Set both test
 cron schedules to `* * * * *` for the rehearsal.
 
-Use two synthetic accounts and a separate browser context for each. Sign into
-Drive through the issuer. Create a distinguishable workspace in each account
+### Drive invitations
+
+Bind an independent `DRIVE_INVITE_OPERATOR_KEY` Worker secret with at least
+32 random bytes, encoded as base64url. Use the operator bearer key with
+`POST /api/operator/invites` and a JSON body containing `expiresInSeconds`
+(an integer from 1 to 2,592,000). The 201 response includes the invitation
+`id`, its one-time `code`, an `expiresAt` Unix timestamp in seconds, and a
+request ID. Share the code privately with the intended participant. Keep
+the ID for revocation. Send `DELETE /api/operator/invites` with that ID in
+the JSON body to revoke an unredeemed code. Repeat revocations are safe.
+Use account moderation to disable an enrolled member's access.
+A disabled account still occupies its seat until purge.
+
+First-time participants paste the code into the Drive sign-in form and
+continue through Core. Returning members can sign in without a code.
+Core sign-in has a fixed limit of 20 occupied seats. A paused or full cohort
+leaves valid unused codes available for a later attempt before expiry.
+Only redeemed invitations grant seats. Old preview enrollment rows do
+not grant shared Core accounts access. Codes are stored as hashes.
+Purging a Core account clears the invitation's account ID and frees its
+seat. The spent invitation remains unusable.
+
+On the test site, verify the operator endpoint refuses requests without
+its bearer key. Try signing in with a synthetic Core account before
+issuing invitations, then verify expiry, revocation and reuse
+refusals. Fill all 20 seats and test a 21st valid invitation. Check the
+refusal reason and request ID on the callback page. Purge one member,
+then confirm a sign-in without a code still fails with an open seat.
+Confirm the unused invitation from the capacity refusal can now take the
+open seat. Production activation and invitation retention require
+Privacy & Legal review before live member data is handled.
+
+Use two invited synthetic accounts and a separate browser context for each.
+Sign into Drive through the issuer. Create a distinguishable workspace in each account
 and verify the other account cannot find its entries. From Trash and export,
 follow **Close your account** and confirm on the issuer. Check that the
 Drive export deadline is 30 days from the request, writes are rejected, and

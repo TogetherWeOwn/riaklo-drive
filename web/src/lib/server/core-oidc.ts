@@ -2,6 +2,8 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { WorkerEnv } from './core';
 import { ok, problem, type Result } from '../drive.ts';
+import { hexSecretPattern } from './secret.ts';
+import { invitationProof } from './invitations.ts';
 
 const FLOW_COOKIE = '__Host-drive_oidc';
 const FLOW_SECONDS = 20 * 60;
@@ -50,14 +52,22 @@ function randomToken() {
   return encode(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-export async function beginCoreSignIn(event: RequestEvent) {
+export function coreSignInEnabled(event: RequestEvent) {
+  return !!clientConfig(event);
+}
+
+export async function beginCoreSignIn(event: RequestEvent, inviteCode?: string) {
   const config = clientConfig(event);
   if (!config) return problem('unavailable');
+  const code = inviteCode?.trim().toLowerCase();
+  if (code && !hexSecretPattern.test(code)) return problem('inviteInvalid');
   const state = randomToken();
   const nonce = randomToken();
   const verifier = randomToken();
   const challenge = encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
-  event.cookies.set(FLOW_COOKIE, [state, nonce, verifier].join('.'), {
+  const flow = [state, nonce, verifier];
+  if (code) flow.push(await invitationProof(code));
+  event.cookies.set(FLOW_COOKIE, flow.join('.'), {
     path: '/', httpOnly: true, secure: true, sameSite: 'lax', maxAge: FLOW_SECONDS
   });
   const url = new URL('/authorize', config.issuer);
@@ -110,16 +120,16 @@ function one(params: URLSearchParams, name: string) {
   if (values.length === 1) return values[0];
 }
 
-export async function finishCoreSignIn(event: RequestEvent): Promise<Result<{
-  credential: string; identity: CoreIdentity;
-}>> {
+export async function finishCoreSignIn(
+  event: RequestEvent, admit: (identity: CoreIdentity, proof?: string) => Promise<Result<null>>
+): Promise<Result<string>> {
   const config = clientConfig(event);
   if (!config) return problem('unavailable');
-  const [state, nonce, verifier, extra] = (event.cookies.get(FLOW_COOKIE) ?? '').split('.');
+  const [state, nonce, verifier, proof, extra] = (event.cookies.get(FLOW_COOKIE) ?? '').split('.');
   event.cookies.delete(FLOW_COOKIE, { path: '/' });
   const params = event.url.searchParams;
   const code = one(params, 'code');
-  if (extra !== undefined || !opaque(state) || !opaque(nonce) || !opaque(verifier) ||
+  if (extra !== undefined || (proof !== undefined && !hexSecretPattern.test(proof)) || !opaque(state) || !opaque(nonce) || !opaque(verifier) ||
       state !== one(params, 'state') || one(params, 'iss') !== config.issuer ||
       params.has('error') || !opaque(code)) return problem('unauthorized');
 
@@ -138,13 +148,16 @@ export async function finishCoreSignIn(event: RequestEvent): Promise<Result<{
   const identity = await accountSession(config.issuer, tokens.access_token);
   if (!identity || identity.sub !== payload.sub) return problem('unauthorized');
 
+  const admitted = await admit(identity, proof);
+  if (!admitted.ok) return admitted;
+
   const credential = randomToken();
   const { access_token, refresh_token, expires_in } = tokens;
   await config.sessions.getByName(credential).open({
     issuer: config.issuer, client: config.client, tokens: { access_token, refresh_token, expires_in },
     expires: issuedAfter + expires_in * 1000, until: issuedAfter + CORE_SESSION_SECONDS * 1000, sub: identity.sub
   });
-  return ok({ credential, identity });
+  return ok(credential);
 }
 
 export function coreSessionStore(event: RequestEvent, credential: string) {

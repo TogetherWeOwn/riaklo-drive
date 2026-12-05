@@ -19,6 +19,7 @@
   let submitting = $state(false);
   let signingIn = $state(false);
   let previewKey = $state<HTMLInputElement>();
+  let inviteCode = $state<HTMLInputElement>();
   let signInError = $state<{ requestId: string; local: boolean }>();
   let attempt = $state.raw<UploadAttempt>();
   let transfer = $state<'idle' | 'uploading' | 'failed'>('idle');
@@ -108,6 +109,7 @@
         } else {
           await update({ reset: false });
           if (result.type === 'failure' && result.data?.problem === 'forbidden') previewKey?.focus();
+          if (result.type === 'failure' && result.data?.problem === 'inviteInvalid') inviteCode?.focus();
         }
       } finally {
         signingIn = false;
@@ -492,6 +494,13 @@
           <input id="preview-key" type="password" name="previewKey" required maxlength="128"
             bind:this={previewKey} aria-invalid={!signInError && form?.problem === 'forbidden' ? true : undefined}
             aria-describedby={signInError || form?.requestId ? 'sign-in-error' : undefined} />
+        {:else if data.acceptsInvites}
+          <label for="invite-code">Drive invitation code</label>
+          <input id="invite-code" type="password" name="inviteCode" maxlength="64" autocomplete="one-time-code"
+            autocorrect="off" autocapitalize="none" spellcheck="false"
+            bind:this={inviteCode} aria-invalid={!signInError && form?.problem === 'inviteInvalid' ? true : undefined}
+            aria-describedby="invite-help sign-in-error" />
+          <small id="invite-help">Enter your code on your first sign-in. Returning members can leave it blank.</small>
         {/if}
         <div id="sign-in-error" aria-live="polite">
           {#if signInError}

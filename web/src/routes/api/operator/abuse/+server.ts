@@ -4,19 +4,14 @@ import { abuseFor, isSyntheticMember } from '$lib/server/core';
 import { accountId as isCoreAccountId } from '$lib/server/core-oidc';
 import { validId } from '$lib/server/entry-input';
 import { boundedBody, reply, unwrap } from '$lib/server/http';
-import { shareKeyHash } from '$lib/server/abuse';
+import { authorizedOperator } from '$lib/server/operator';
 import type { RequestHandler } from './$types';
 
 async function operator(event: RequestEvent) {
   const abuse = abuseFor(event);
-  const secret = event.platform?.env.DRIVE_ABUSE_OPERATOR_KEY;
-  if (!abuse || !secret || !/^[a-zA-Z0-9_-]{43,128}$/.test(secret)) return unwrap(problem('missing'), event);
-  const header = event.request.headers.get('authorization');
-  if (!header || !/^Bearer [a-zA-Z0-9_-]{43,128}$/.test(header)) return unwrap(problem('missing'), event);
-  const [presented, expected] = await Promise.all([shareKeyHash(header.slice(7)), shareKeyHash(secret)]);
-  const encode = new TextEncoder();
-  const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean };
-  if (!subtle.timingSafeEqual(encode.encode(presented), encode.encode(expected))) return unwrap(problem('missing'), event);
+  if (!abuse || !await authorizedOperator(event.request, event.platform?.env.DRIVE_ABUSE_OPERATOR_KEY)) {
+    return unwrap(problem('missing'), event);
+  }
   return abuse;
 }
 

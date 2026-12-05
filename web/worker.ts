@@ -136,7 +136,7 @@ export default {
     response.headers.set('referrer-policy', pathname === '/' ? 'same-origin' : 'no-referrer');
     response.headers.set('x-content-type-options', 'nosniff');
     if (publicShare) response.headers.set('x-robots-tag', 'noindex, nofollow');
-    if (pathname.startsWith('/auth/') || publicShare || pathname === '/links' || pathname.startsWith('/sharing/') || pathname === '/api/operator/abuse') {
+    if (pathname.startsWith('/auth/') || publicShare || pathname === '/links' || pathname.startsWith('/sharing/') || pathname.startsWith('/api/operator/')) {
       response.headers.set('cache-control', 'private, no-store');
     }
     if (!response.body) return response;

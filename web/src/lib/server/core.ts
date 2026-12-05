@@ -8,6 +8,7 @@ import { Transfers } from './transfers';
 import { Signals } from './signals';
 import { admitMember, enrollmentPaused } from './release-controls';
 import { beginCoreSignIn, coreIssuer, coreSessionStore } from './core-oidc';
+import { claimDriveSeat, hasDriveSeat } from './invitations';
 import type { CoreSession } from './core-session';
 import { unwrap } from './http';
 import { pilotConfig } from './paid-pilot';
@@ -38,6 +39,7 @@ export interface WorkerEnv {
   DRIVE_CORE_APP_ORIGIN?: string;
   DRIVE_CORE_CLIENT_ID?: string;
   DRIVE_CORE_CLOSURE_KEY?: string;
+  DRIVE_INVITE_OPERATOR_KEY?: string;
   DRIVE_CORE_SESSIONS?: DurableObjectNamespace<CoreSession>;
   DRIVE_PAID_PILOT_ENABLED?: string;
   CORE_BILLING?: Fetcher;
@@ -126,13 +128,12 @@ export function coreClient(event: RequestEvent): Omit<CoreClient, 'session'> & {
   const config = previewConfig(event);
   if (!config) {
     return {
-      async signIn() { return beginCoreSignIn(event); },
+      async signIn({ inviteCode }) { return beginCoreSignIn(event, inviteCode); },
       async session(credential) {
         const config = libraryConfig(event);
         const identity = await coreSessionStore(event, credential)?.identity();
         if (!config || !identity || await isDisabled(config.db, 'account', identity.account_id) ||
-            !await admitMember(config.db, identity.account_id, true)) return null;
-        if (config.beta && !await new Library(config.db, identity.account_id).enrolled()) return null;
+            !await hasDriveSeat(config.db, identity.account_id)) return null;
         if (identity.delete_after !== null) {
           const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
           await new Lifecycle(config.db, identity.account_id, signals).recordCoreClosure(identity.delete_after * 1000);
@@ -246,7 +247,7 @@ export async function driveSession(event: RequestEvent) {
         checkout: () => pilot.checkout(slot).catch(() => problem('billingUnavailable'))
       };
       if ((!grant.plan && !grant.canExport) || !await files.enrolled()) {
-        const cap = config.beta?.inviteCap;
+        const cap = config.beta && 'inviteCap' in config.beta ? config.beta.inviteCap : undefined;
         return { mode: 'billing' as const, paid, enroll: () => grant.plan && cap
           ? enrollPaid(event, files, cap) : Promise.resolve(problem('forbidden')) };
       }
@@ -277,28 +278,15 @@ function libraryConfig(event: RequestEvent) {
   const db = env?.DRIVE_LIBRARY;
   if (!db || env.DRIVE_CORE_APP_ORIGIN !== event.url.origin || !coreIssuer(env)) return;
   if (env.BETA_LIMITS_ENABLED !== 'true') return { db, beta: null, paid: undefined };
-  const inviteCap = betaInteger(env.BETA_INVITE_CAP, Number.MAX_SAFE_INTEGER);
   const maxFileBytes = betaInteger(env.BETA_MAX_FILE_BYTES, MAX_TRANSFER_BYTES);
-  if (!inviteCap || !maxFileBytes || !env.DRIVE_UPLOADS || !env.DRIVE_STORAGE) return;
-  return { db, beta: { inviteCap, maxFileBytes }, paid: undefined };
+  if (!maxFileBytes || !env.DRIVE_UPLOADS || !env.DRIVE_STORAGE) return;
+  return { db, beta: { maxFileBytes }, paid: undefined };
 }
 
-export async function admitCoreMember(event: RequestEvent, accountId: string, closing: boolean) {
+export async function admitCoreMember(event: RequestEvent, accountId: string, closing: boolean, proof?: string) {
   const config = libraryConfig(event);
   if (!config) return problem('unavailable');
-  if (await isDisabled(config.db, 'account', accountId)) return problem('unauthorized');
-  const paused = enrollmentPaused(event) || closing;
-  if (paused && !await admitMember(config.db, accountId, true)) return problem('enrollmentPaused');
-  if (config.beta) {
-    const library = new Library(config.db, accountId);
-    if (paused) {
-      if (!await library.enrolled()) return problem('enrollmentPaused');
-    } else if (!await library.enroll(config.beta.inviteCap)) {
-      return problem('cohortFull');
-    }
-  }
-  if (!paused) await admitMember(config.db, accountId, false);
-  return ok(null);
+  return claimDriveSeat(config.db, accountId, closing || enrollmentPaused(event), proof);
 }
 
 export function exportKey(event: RequestEvent) {
