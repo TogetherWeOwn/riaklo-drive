@@ -1,11 +1,11 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { cleanSupportUrl } from 'suite-web-shell/support-navigation';
 import { Abuse } from './src/lib/server/abuse';
 import { routeLabel, Signals } from './src/lib/server/signals';
 import { purgeExpired } from './src/lib/server/lifecycle';
 import { receiveCoreClosures } from './src/lib/server/core-closures';
 import { Storage } from './src/lib/server/storage';
 import type { WorkerEnv } from './src/lib/server/core';
-import { reportProblemHref } from './src/lib/support';
 import errorPage from './src/error.html';
 // The Cloudflare adapter generates this module during the SvelteKit build.
 // @ts-expect-error Generated JavaScript module has no declaration file.
@@ -85,6 +85,8 @@ export default {
   async fetch(request, env, ctx) {
     const start = Date.now();
     const requestId = crypto.randomUUID();
+    const cleanup = cleanSupportUrl(request, requestId);
+    if (cleanup) return cleanup;
     const headers = new Headers(request.headers);
     headers.set('x-request-id', requestId);
     headers.set('cache-control', 'no-cache');
@@ -171,9 +173,6 @@ export default {
       })
       .on('[data-request-reference]', {
         element() { hasReference = true; }
-      })
-      .on('[data-report-problem]', {
-        element(element) { element.setAttribute('href', reportProblemHref(requestId)); }
       });
     if (response.status >= 400) {
       rewrite.on('body', {

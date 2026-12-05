@@ -2,7 +2,6 @@
 import json
 import re
 import sys
-import urllib.parse
 
 from smoke import browser
 
@@ -16,7 +15,7 @@ def prove(base, revision=None):
     links = (
         b'href="/support"',
         b'href="/support/export"',
-        b'href="/support/report',
+        b'href="/support/report"',
         b'href="/support/contact"',
     )
     for path in ("/", "/support", "/support/export", "/support/contact", "/support/report"):
@@ -32,10 +31,9 @@ def prove(base, revision=None):
         assert all(link in page for link in links)
         request_id = headers["x-request-id"].encode()
         assert b">" + request_id + b"</code>" in page
-        report_url = re.search(rb'href="(/support/report\?requestId=[^"]+)"', page)[1]
-        assert report_url.endswith(b"=" + request_id)
-        report, _ = request(report_url.decode(), html=True)
-        assert re.search(rb'name="reportedRequestId"[^>]+value="' + request_id + rb'"', report)
+        assert b'href="/support/report?' not in page
+        report, _ = request("/support/report", html=True)
+        assert re.search(rb'name="reportedRequestId"[^>]+value=""', report)
         return request_id.decode(), report
 
     request_id, report = follow_error(*request("/support/unknown", 404, html=True))
@@ -51,8 +49,25 @@ def prove(base, revision=None):
     assert b"Report could not be submitted" in share_error
     assert "noindex" in share_headers["X-Robots-Tag"] and "no-store" in share_headers["Cache-Control"]
     follow_error(share_error, share_headers)
-    invalid, _ = request("/support/report?requestId=invalid", html=True)
-    assert re.search(rb'name="reportedRequestId"[^>]+value=""', invalid)
+    crafted = f"?%72equestId={request_id}&requestId=duplicate&title=%ZZ&next=%2F%2Fexample.test"
+    for path, query, method in (
+        ("/support", crafted, "GET"),
+        ("/support/", crafted, "HEAD"),
+        ("/support/report", crafted, "GET"),
+        ("/%73upport", crafted, "GET"),
+        ("/support%2F", crafted, "GET"),
+        ("/%2573upport%252freport", crafted, "GET"),
+        ("/SuPpOrT/Report", crafted, "GET"),
+        ("/support", "?", "GET"),
+    ):
+        body, redirected = request(path + query, 303, method=method)
+        assert body == b"" and redirected["Location"] == path + "#", path
+        assert redirected["Referrer-Policy"] == "no-referrer", path
+        assert redirected["Cache-Control"] == "no-store", path
+        assert redirected["X-Request-ID"] != request_id, path
+    rejected, headers = request("/support%2Freport" + crafted, 400, method="POST")
+    assert headers["Location"] is None
+    assert rejected == f"Use the support page URL.\nRequest ID {headers['X-Request-ID']}".encode()
 
     def submission_id(page):
         return re.search(rb'name="submissionId" value="([a-f\d-]{36})"', page)[1].decode()

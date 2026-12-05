@@ -8,7 +8,7 @@
   let { data, children }: LayoutProps = $props();
 </script>
 
-{#snippet footer()}<SupportLinks requestId={page.error?.requestId} />{/snippet}
+{#snippet footer()}<SupportLinks />{/snippet}
 
 {#if page.error || page.route.id?.startsWith('/support')}
   <Shell appName={data?.appName ?? ''} {footer}>{@render children()}</Shell>

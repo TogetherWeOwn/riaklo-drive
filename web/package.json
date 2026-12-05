@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "jose": "6.2.19",
-    "suite-web-shell": "github:TogetherWeOwn/riaklo#91d46a9ea5d9af613ac1b05c5f168a2b53fbba6a"
+    "suite-web-shell": "github:TogetherWeOwn/riaklo#16e68ff60a5a8aeed67f46e2032eb6ad3cb82979"
   },
   "imports": {
     "#lib/*": "./src/lib/*"

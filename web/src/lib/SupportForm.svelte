@@ -22,7 +22,7 @@
 
     <label for="support-request-id">Request ID (optional)</label>
     <input id="support-request-id" name="reportedRequestId" type="text"
-      value={values?.reportedRequestId ?? data.reportedRequestId}
+      value={values?.reportedRequestId ?? ''}
       maxlength="36" pattern={supportRequestIdPattern} aria-describedby="support-request-id-hint"
       autocomplete="off" autocapitalize="none" spellcheck="false" />
     <p id="support-request-id-hint" class="hint">Use the ID shown with the error, if you have one.</p>

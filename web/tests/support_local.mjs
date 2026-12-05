@@ -42,7 +42,7 @@ try {
     { id: ids.reportId, kind: 'report', request_id: ids.reportRequestId,
       reported_request_id: ids.reportedRequestId, reply_email: null, message: 'Synthetic problem report.' }
   ]);
-  console.log('Support smoke passed: public pages, RUM, prefills, validation, durable writes and retry deduplication.');
+  console.log('Support smoke passed: public pages, RUM, clean report URLs, validation, durable writes and retry deduplication.');
 } finally {
   await runtime.dispose();
 }
