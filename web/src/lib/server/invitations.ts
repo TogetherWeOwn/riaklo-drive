@@ -36,6 +36,14 @@ export async function hasDriveSeat(db: D1Database, accountId: string) {
     .bind(accountId).first();
 }
 
+export async function hasActiveDriveSeat(db: D1Database, accountId: string) {
+  return !!await db.prepare(`
+    SELECT 1 FROM drive_invitations WHERE account_id = ?1
+      AND NOT EXISTS (SELECT 1 FROM drive_disabled
+        WHERE target = 'account' AND account_id = ?1 AND target_id = ?1)
+  `).bind(accountId).first();
+}
+
 export async function claimDriveSeat(db: D1Database, accountId: string, paused: boolean, proof?: string) {
   if (await isDisabled(db, 'account', accountId)) return problem('unauthorized');
   if (await hasDriveSeat(db, accountId)) return ok(null);
