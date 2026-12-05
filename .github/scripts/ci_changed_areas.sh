@@ -19,9 +19,10 @@ trap 'rm -f -- "$paths"' EXIT
 if git diff --no-renames --name-only -z "$1" "$2" -- > "$paths"; then
   while IFS= read -r -d '' path; do
     case "$path" in
-      .github/scripts/test_site_sweep.py|.github/scripts/test_site_selftest.py|.github/scripts/tests/test_test_site_sweep.py|.github/workflows/test-site-sweep.yml)
+      .github/scripts/test_site_selftest.py|.github/scripts/tests/test_test_site_sweep.py|.github/workflows/test-site-sweep.yml)
         sweeper=true
         ;;
+      # The release scripts import test_site_sweep.py, so it selects all checks.
       .github/*|crates/core/*|*/migrations/*|*/support-migrations/*|\
       Cargo.lock|*/Cargo.lock|package-lock.json|*/package-lock.json|\
       npm-shrinkwrap.json|*/npm-shrinkwrap.json|pnpm-lock.yaml|*/pnpm-lock.yaml|\
