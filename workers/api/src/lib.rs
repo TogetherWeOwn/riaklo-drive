@@ -1,5 +1,6 @@
 use drive_core::tenant::TenantConfig;
 use suite_core::billing::{Catalog, Subscriptions};
+use suite_core::edge_security::{LOCKED_CSP, RESPONSE_HEADERS};
 use uuid::Uuid;
 use worker::*;
 
@@ -24,6 +25,15 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         response = Response::error(format!("{message} (request ID {request_id})"), status)?;
         response.headers_mut().set("cache-control", "no-store")?;
         response.headers_mut().set("x-request-id", &request_id)?;
+    }
+    let headers = response.headers_mut();
+    for (name, value) in RESPONSE_HEADERS {
+        if !headers.has(name)? {
+            headers.set(name, value)?;
+        }
+    }
+    if !headers.has("Content-Security-Policy")? {
+        headers.set("Content-Security-Policy", LOCKED_CSP)?;
     }
     Ok(response)
 }

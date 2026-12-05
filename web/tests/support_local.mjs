@@ -27,6 +27,30 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
 
 try {
   const url = await runtime.ready;
+  for (const [path, status, referrer] of [
+    ['/', 200, 'same-origin'],
+    ['/support/report', 200, 'no-referrer'],
+    ['/edge-security-missing', 404, 'no-referrer'],
+    ['/health', 200, 'no-referrer']
+  ]) {
+    const response = await fetch(new URL(path, url), { headers: { accept: 'text/html' } });
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get('strict-transport-security'), 'max-age=31536000');
+    assert.equal(response.headers.get('x-frame-options'), 'DENY');
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(response.headers.get('permissions-policy'), 'camera=(), geolocation=(), microphone=()');
+    assert.equal(response.headers.get('referrer-policy'), referrer);
+    const policy = response.headers.get('content-security-policy');
+    assert.match(policy, /frame-ancestors 'none'/);
+    const body = await response.text();
+    if (path !== '/health') {
+      const nonce = policy.match(/script-src 'nonce-([^']+)' 'strict-dynamic'/)[1];
+      assert.match(policy, /connect-src 'self' https:\/\/cloudflareinsights\.com/);
+      const scripts = [...body.matchAll(/<script\b[^>]*>/g)].map(([tag]) => tag);
+      assert.ok(scripts.some((tag) => tag.includes('beacon.min.js')));
+      assert.ok(scripts.every((tag) => tag.includes(`nonce="${nonce}"`)));
+    }
+  }
   const db = await runtime.getD1Database('SUPPORT_DB');
   const statements = unstable_splitSqlQuery(await readFile('support-migrations/0001_messages.sql', 'utf8'));
   await db.batch(statements.map((statement) => db.prepare(statement)));

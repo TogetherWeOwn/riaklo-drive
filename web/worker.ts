@@ -1,4 +1,5 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { secureResponse } from 'suite-web-shell/edge-security';
 import { cleanSupportUrl } from 'suite-web-shell/support-navigation';
 import { Abuse } from './src/lib/server/abuse';
 import { routeLabel, Signals } from './src/lib/server/signals';
@@ -139,13 +140,20 @@ export default {
     if (env.GIT_SHA) response.headers.set('x-app-revision', env.GIT_SHA);
     // Native workspace forms need their same-origin Origin header.
     response.headers.set('referrer-policy', ['/', '/data'].includes(pathname) ? 'same-origin' : 'no-referrer');
-    response.headers.set('x-content-type-options', 'nosniff');
     if (publicShare) response.headers.set('x-robots-tag', 'noindex, nofollow');
     if (pathname.startsWith('/auth/') || publicShare || pathname === '/links' || pathname.startsWith('/sharing/') || pathname.startsWith('/api/operator/')) {
       response.headers.set('cache-control', 'private, no-store');
     }
+    const formRedirectOrigins = [];
+    if (pathname === '/' && env.DRIVE_CORE_SSO_ENABLED === 'true' && env.DRIVE_CORE_ISSUER) {
+      formRedirectOrigins.push(env.DRIVE_CORE_ISSUER);
+    }
+    if (pathname === '/' && env.DRIVE_PAID_PILOT_ENABLED === 'true') {
+      formRedirectOrigins.push('https://checkout.stripe.com');
+    }
+    const nonce = secureResponse(response.headers, formRedirectOrigins);
     if (cleanup || request.method === 'HEAD') return response;
-    const contentType = response.headers.get('content-type')?.split(';')[0];
+    const contentType = response.headers.get('content-type')?.split(';', 1)[0].toLowerCase();
     if (response.status >= 400 && (contentType === 'application/json' || contentType?.endsWith('+json'))) {
       // SvelteKit can reject a request before the request hook has run.
       const body = await response.json<unknown>().catch(() => ({ message: 'Request failed' }));
@@ -162,7 +170,6 @@ export default {
     }
     if (!response.body || contentType !== 'text/html') return response;
 
-    response.headers.delete('etag');
     response.headers.delete('content-length');
     let hasReference = false;
     const rewrite = new HTMLRewriter()
@@ -193,7 +200,7 @@ export default {
     if (token && /^[a-f\d]{32}$/i.test(token)) {
       rewrite.on('body', {
         element(element) {
-          element.append(`<script defer fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"${token}"}'></script>`, { html: true });
+          element.append(`<script nonce="${nonce}" defer fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"${token}"}'></script>`, { html: true });
         }
       });
     }

@@ -42,6 +42,7 @@ async function localSite(previewKey) {
         },
         serviceBindings: { DRIVE_STORAGE: 'storage' },
         d1Databases: ['DRIVE_LIBRARY'],
+        ratelimits: { SIGNIN_RATE_LIMIT: { namespace_id: '21203', simple: { limit: 20, period: 60 } } },
         durableObjects: {
           PREVIEW_WORKSPACES: { className: 'PreviewWorkspace', useSQLite: true },
           DRIVE_UPLOADS: { className: 'TransferUpload', useSQLite: true }
@@ -109,6 +110,7 @@ try {
   }
 
   await routePage(page, origin);
+  assert.equal(await page.locator('#svelte-announcer').evaluate((element) => getComputedStyle(element).position), 'absolute');
   await audit('Preview sign-in');
   const key = page.getByLabel('Preview key');
   await tabTo(page, key);

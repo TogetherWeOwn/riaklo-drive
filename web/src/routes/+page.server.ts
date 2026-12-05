@@ -4,7 +4,7 @@ import { abuseFor, activeSession, coreClient, driveSession, isPreview, sessionCo
 import { describe, readForm, unwrap } from '#lib/server/http.ts';
 import { validId } from '#lib/server/entry-input.ts';
 import { Signals } from '#lib/server/signals.ts';
-import { coreSignInEnabled } from '#lib/server/core-oidc.ts';
+import { checkSignInRate, coreSignInEnabled } from '#lib/server/core-oidc.ts';
 import { driveReadOnly } from '#lib/server/release-controls.ts';
 import { parseLibraryPage } from '#lib/server/library.ts';
 import { PREVIEW_SESSION_SECONDS } from '#lib/server/preview-files.ts';
@@ -127,6 +127,7 @@ export const actions: Actions = {
   signIn: async (event) => {
     const signals = new Signals(event.locals.env.DRIVE_SIGNALS);
     signals.signIn('attempt');
+    await checkSignInRate(event, 'signin');
     const preview = isPreview(event);
     const form = event.request.body ? await readForm(event.request).catch(() => undefined) : undefined;
     if (!form && (preview || event.request.body)) return actionError(event, 'invalid', 'signIn');

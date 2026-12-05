@@ -347,3 +347,48 @@ simple = { limit = 10, period = 60 }
 type = "Text"
 globs = ["**/error.html"]
 fallthrough = true
+
+[[ratelimits]]
+name = "SIGNIN_RATE_LIMIT"
+namespace_id = "21200"
+simple = { limit = 20, period = 60 }
+
+[[env.production.ratelimits]]
+name = "SIGNIN_RATE_LIMIT"
+namespace_id = "21201"
+simple = { limit = 20, period = 60 }
+
+[[env.production.ratelimits]]
+name = "SUPPORT_RATE_LIMIT"
+namespace_id = "21202"
+simple = { limit = 10, period = 60 }
+
+[[env.test.ratelimits]]
+name = "SIGNIN_RATE_LIMIT"
+namespace_id = "21203"
+simple = { limit = 20, period = 60 }
+
+[[env.library.ratelimits]]
+name = "SIGNIN_RATE_LIMIT"
+namespace_id = "21204"
+simple = { limit = 20, period = 60 }
+
+[[env.transfers.ratelimits]]
+name = "SIGNIN_RATE_LIMIT"
+namespace_id = "21205"
+simple = { limit = 20, period = 60 }
+
+[[env.lifecycle.ratelimits]]
+name = "SIGNIN_RATE_LIMIT"
+namespace_id = "21206"
+simple = { limit = 20, period = 60 }
+
+[[env.shares.ratelimits]]
+name = "SIGNIN_RATE_LIMIT"
+namespace_id = "21207"
+simple = { limit = 20, period = 60 }
+
+[[env.support.ratelimits]]
+name = "SIGNIN_RATE_LIMIT"
+namespace_id = "21208"
+simple = { limit = 20, period = 60 }

@@ -4,7 +4,38 @@ import { test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import type { RequestEvent } from '@sveltejs/kit';
 import { ok, problem } from '../src/lib/drive.ts';
-import { beginCoreSignIn, finishCoreSignIn, type Grant } from '../src/lib/server/core-oidc.ts';
+import { beginCoreSignIn, checkSignInRate, finishCoreSignIn, type Grant } from '../src/lib/server/core-oidc.ts';
+
+test('sign-in and callback quotas reject before handling credentials', async () => {
+  for (const [operation, allowed, status] of [
+    ['signin', true, null], ['signin', false, 429],
+    ['signin-callback', true, null], ['signin-callback', false, 429],
+    ['signin', undefined, 503]
+  ] as const) {
+    const sent = new Headers();
+    const env = allowed === undefined ? {} : { SIGNIN_RATE_LIMIT: {
+      async limit({ key }: { key: string }) {
+        assert.equal(key, `drive.example.test:${operation}:192.0.2.1`);
+        return { success: allowed };
+      }
+    } };
+    const event = {
+      request: new Request('https://drive.example.test', { headers: { 'cf-connecting-ip': '192.0.2.1' } }),
+      locals: { env, requestId: 'fixture-request' },
+      setHeaders: (headers: Record<string, string>) => new Headers(headers).forEach((value, name) => sent.set(name, value))
+    } as unknown as RequestEvent;
+    if (status) {
+      await assert.rejects(checkSignInRate(event, operation), {
+        status, body: { status, message: status === 429
+          ? 'Too many sign-in requests. Try again in a minute.' : 'Sign-in is temporarily unavailable.',
+        requestId: 'fixture-request' }
+      });
+    } else {
+      await checkSignInRate(event, operation);
+    }
+    assert.equal(sent.get('retry-after'), status === 429 ? '60' : null);
+  }
+});
 
 test('Drive binds the OIDC callback to its issuer, browser flow and verified core identity', async (t) => {
   const issuer = 'https://account.example.test';
@@ -24,7 +55,12 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
       DRIVE_CORE_SESSIONS: { getByName: () => ({ open(grant: Grant) { grants.push(grant); } }) }
     } },
     cookies: {
-      set(name: string, value: string) { cookie.set(name, value); },
+      set(name: string, value: string, options: Record<string, unknown>) {
+        assert.deepEqual(options, {
+          path: '/', httpOnly: true, secure: true, sameSite: 'lax', maxAge: 20 * 60
+        });
+        cookie.set(name, value);
+      },
       get(name: string) { return cookie.get(name); },
       delete(name: string) { cookie.delete(name); }
     }
