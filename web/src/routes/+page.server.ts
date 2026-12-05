@@ -32,30 +32,40 @@ export const load: PageServerLoad = async (event) => {
     const listing = await session.files.list(folder).catch(() => filesUnavailable(event));
     return { preview, readOnly, billing, workspace: { mode: session.mode, member, listing: unwrap(listing, event) } };
   }
-  const closure = await session.lifecycle?.state().catch(() => filesUnavailable(event));
-  if (closure && closure.deleteAfter <= Date.now()) redirect(303, '/data');
-  const moving = closure || readOnly ? null : event.url.searchParams.get('move');
-  if (moving !== null && !validId(moving)) unwrap(problem('missing'), event);
   const page = unwrap(parseLibraryPage(event.url.searchParams), event);
+  const requested = readOnly ? null : event.url.searchParams.get('move');
+  // Read the closure alongside the listing. Only a move needs it first.
+  const closureRead = Promise.resolve(session.lifecycle?.state()).catch(() => filesUnavailable(event));
+  const moving = requested !== null && !await closureRead ? requested : null;
+  if (moving !== null && !validId(moving)) unwrap(problem('missing'), event);
   const signals = new Signals(event.locals.env.DRIVE_SIGNALS);
-  const [folderResult, source, quota] = await Promise.all([
-    session.files.list(folder, page, {
-      foldersOnly: moving !== null,
-      includePending: !!session.uploads && !moving && !readOnly
-    }).then(
-      (result) => {
-        signals.listing(result.ok ? 'ok' : 'error', Date.now() - start);
-        return result;
-      },
-      (error: unknown) => {
-        signals.listing('error', Date.now() - start);
-        throw error;
-      }
-    ),
+  const listed = session.files.list(folder, page, {
+    foldersOnly: moving !== null,
+    includePending: !!session.uploads && !moving && !readOnly
+  }).then(
+    (result) => {
+      signals.listing(result.ok ? 'ok' : 'error', Date.now() - start);
+      return result;
+    },
+    (error: unknown) => {
+      signals.listing('error', Date.now() - start);
+      throw error;
+    }
+  );
+  const [closure, folderResult, source, quota] = await Promise.all([
+    closureRead,
+    listed,
     moving ? session.files.find(moving) : null,
-    session.uploads?.quota()
-  ]).catch(() => filesUnavailable(event));
-  const { pendingUploads, ...listing } = unwrap(folderResult, event);
+    session.uploads?.quota(() => listed.then((result) => {
+      if (!result.ok) throw new Error('Listing unavailable');
+      return result.value.usage;
+    }))
+  ]).catch((failure: unknown) => {
+    if (isHttpError(failure)) throw failure;
+    return filesUnavailable(event);
+  });
+  if (closure && closure.deleteAfter <= Date.now()) redirect(303, '/data');
+  const { pendingUploads, usage: _usage, ...listing } = unwrap(folderResult, event);
   return { preview, readOnly, billing, workspace: {
     mode: session.mode, member, shares: !!shareConfig(event), sharing: !!abuseFor(event), lifecycle: !!session.lifecycle, canExport: session.paid?.canExport ?? true, closure: closure ?? null, listing, moving: source ? unwrap(source, event) : null,
     uploads: session.uploads ? { pendingUploads, maxUploadBytes: session.uploads.maxUploadBytes } : null,

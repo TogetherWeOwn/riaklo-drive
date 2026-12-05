@@ -15,6 +15,7 @@ const storageUsage = `
 type Row = Omit<Entry, 'kind' | 'stored'> & { kind: 'folder' | 'file'; size: number; addedAt: number; stored: 0 | 1 };
 type TransferRow = Row & { objectKey: string; pendingSize: number | null };
 type PendingUpload = Pick<UploadInput, 'id' | 'name' | 'size'>;
+export type StorageUsage = { used: number; reserved: number };
 type ReservationFailure = 'duplicate' | 'quota' | 'pendingUploadsFull';
 type Position = { addedAt: number; id: string };
 export type LibraryPage = Position & { direction: 'after' | 'before' };
@@ -95,7 +96,7 @@ export class Library {
   }
 
   async storageUsage() {
-    const usage = await this.first<{ used: number; reserved: number }>(
+    const usage = await this.first<StorageUsage>(
       this.db.prepare(storageUsage).bind(this.accountId)
     );
     if (!usage) throw new Error('Missing storage totals');
@@ -110,7 +111,7 @@ export class Library {
 
   async list(
     folder: FolderId, page?: LibraryPage, { foldersOnly = false, includePending = false } = {}
-  ): Promise<Result<LibraryListing & { pendingUploads: PendingUpload[] }>> {
+  ): Promise<Result<LibraryListing & { pendingUploads: PendingUpload[]; usage: StorageUsage }>> {
     const backwards = page?.direction === 'before';
     const direction = backwards ? 'ASC' : 'DESC';
     const boundary = page ? `AND (added_at, id) ${backwards ? '>' : '<'} (?, ?)` : '';
@@ -130,8 +131,9 @@ export class Library {
       )
       SELECT id, name FROM path ORDER BY depth DESC
     `).bind(this.accountId, folder, this.accountId);
-    const usage = this.db.prepare('SELECT bytes FROM drive_usage WHERE account_id = ?').bind(this.accountId);
-    const statements = [list, path, usage];
+    // Return the quota totals with the page so a folder load needs no second usage query.
+    const totals = this.db.prepare(storageUsage).bind(this.accountId);
+    const statements = [list, path, totals];
     if (includePending) {
       statements.push(this.db.prepare(`
         SELECT id, name, pending_size AS size FROM drive_entries INDEXED BY drive_pending_uploads
@@ -149,10 +151,14 @@ export class Library {
     if (backwards) rows.reverse();
     const first = rows[0] ?? page;
     const last = rows.at(-1) ?? page;
+    const measuredUsage = measured.results[0] as StorageUsage | undefined;
+    if (!measuredUsage) throw new Error('Missing storage totals');
+    const usage = { used: measuredUsage.used, reserved: measuredUsage.reserved };
     return ok({
       entries: rows.map(entry),
       path: walked.results as LibraryListing['path'],
-      used: Number(measured.results[0]?.bytes ?? 0),
+      used: usage.used,
+      usage,
       pendingUploads: (pending?.results ?? []) as PendingUpload[],
       previous: first && (backwards ? hasMore : !!page) ? cursor(first) : null,
       next: last && (backwards ? !!page : hasMore) ? cursor(last) : null

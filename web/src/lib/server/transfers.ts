@@ -1,6 +1,6 @@
 import { ok, problem, type Result, type Upload, type UploadInput } from '../drive';
 import { MAX_TRANSFER_BYTES } from '../transfer-limits';
-import type { Library } from './library';
+import type { Library, StorageUsage } from './library';
 import { Storage } from './storage';
 import type { TransferUpload } from './transfer-upload';
 
@@ -26,11 +26,12 @@ export class Transfers {
     return this.pilotLimit ?? new Storage(this.service).evaluationLimit();
   }
 
-  async quota() {
+  // A folder load passes the totals it read with the listing.
+  async quota(totals?: () => Promise<StorageUsage>) {
     if (this.betaMaxFileBytes === undefined) return null;
     try {
       const [limit, usage] = await Promise.all([
-        this.storageLimit(), this.library.storageUsage()
+        this.storageLimit(), totals ? totals() : this.library.storageUsage()
       ]);
       return ok({ ...usage, limit });
     } catch {
