@@ -60,10 +60,4 @@ export class Transfers {
   abortUpload(id: string) {
     return this.upload(id).abort({ accountId: this.accountId, id });
   }
-
-  async download(id: string) {
-    const row = await this.library.downloadable(id, Date.now());
-    if (!row) return problem('missing');
-    return new Storage(this.service).download(row);
-  }
 }
