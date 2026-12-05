@@ -2,6 +2,7 @@ import { ok, problem } from '../drive.ts';
 
 const testHost = /^ts-[a-z\d-]+\.[a-z\d-]+\.workers\.dev$/;
 const tokenShape = /^[A-Za-z0-9_-]{43}$/;
+export const stripeCheckoutOrigin = 'https://checkout.stripe.com';
 
 export type PilotSlot = 'first' | 'second';
 
@@ -76,7 +77,7 @@ class PaidPilot {
     }
     const body = await response.json<{ url?: unknown }>();
     const url = typeof body?.url === 'string' ? URL.parse(body.url) : null;
-    if (url?.origin !== 'https://checkout.stripe.com' || url.username || url.password) {
+    if (url?.origin !== stripeCheckoutOrigin || url.username || url.password) {
       return problem('billingUnavailable');
     }
     return ok(url.href);

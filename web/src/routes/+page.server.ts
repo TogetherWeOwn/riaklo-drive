@@ -6,6 +6,7 @@ import { validId } from '#lib/server/entry-input.ts';
 import { Signals } from '#lib/server/signals.ts';
 import { checkSignInRate, coreSignInEnabled } from '#lib/server/core-oidc.ts';
 import { driveReadOnly } from '#lib/server/release-controls.ts';
+import { stripeCheckoutOrigin } from '#lib/server/paid-pilot.ts';
 import { parseLibraryPage } from '#lib/server/library.ts';
 import { PREVIEW_SESSION_SECONDS } from '#lib/server/preview-files.ts';
 import type { Actions, PageServerLoad } from './$types';
@@ -174,7 +175,7 @@ export const actions: Actions = {
     if (!session.paid || session.paid.plan) return actionError(event, 'checkoutUnavailable', 'upgrade');
     const result = await session.paid.checkout();
     if (!result.ok) return actionError(event, result.problem, 'upgrade');
-    redirect(303, result.value);
+    redirect(303, result.value, { external: [stripeCheckoutOrigin] });
   },
   signOut: async (event) => {
     const credential = event.cookies.get(sessionCookie(event.url));
