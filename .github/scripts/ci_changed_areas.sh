@@ -4,13 +4,11 @@ set -euo pipefail
 rust=false
 web=false
 workers=false
-docs=false
 
 run_all() {
   rust=true
   web=true
   workers=true
-  docs=true
 }
 
 # Include both paths of a rename. NUL delimiters preserve unusual file names.
@@ -26,12 +24,14 @@ if git diff --no-renames --name-only -z "$1" "$2" -- > "$paths"; then
         run_all
         break
         ;;
-      docs/*|*.md|*.mdx)
-        docs=true
+      docs/*|AGENTS.md)
         ;;
       workers/api/src/*)
         rust=true
         workers=true
+        web=true
+        ;;
+      web/tests/*.test.ts|web/tests/support_local.mjs|web/tests/support_smoke.py)
         web=true
         ;;
       web/src/*|web/tests/*|web/worker.ts|workers/telemetry/worker.ts)
@@ -51,4 +51,4 @@ else
   run_all
 fi
 
-printf 'rust=%s\nweb=%s\nworkers=%s\ndocs=%s\n' "$rust" "$web" "$workers" "$docs"
+printf 'rust=%s\nweb=%s\nworkers=%s\n' "$rust" "$web" "$workers"
