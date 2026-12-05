@@ -50,7 +50,7 @@ async function purgeCoreAccountMetadata(db: D1Database, id: string, signals: Sig
         WHERE target = 'share' AND account_id = drive_shares.account_id AND target_id = drive_shares.id)`,
     'DELETE FROM drive_usage WHERE account_id = ?',
     'DELETE FROM drive_beta_members WHERE account_id = ?',
-    'UPDATE drive_invitations SET account_id = NULL WHERE account_id = ?',
+    'DELETE FROM drive_invitations WHERE account_id = ?1 OR recipient_account_id = ?1',
     'DELETE FROM drive_preview_enrollment WHERE account_id = ?'
   ];
   const results = await db.batch(statements.map((sql) => db.prepare(sql).bind(id)));

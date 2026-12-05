@@ -5,6 +5,7 @@ import { Abuse } from './src/lib/server/abuse';
 import { routeLabel, Signals } from './src/lib/server/signals';
 import { purgeExpired } from './src/lib/server/lifecycle';
 import { receiveCoreClosures } from './src/lib/server/core-closures';
+import { purgeModerationAndInvitations, purgeSupportRecords } from './src/lib/server/retention';
 import { Storage } from './src/lib/server/storage';
 import { stripeCheckoutOrigin } from './src/lib/server/paid-pilot';
 import type { WorkerEnv } from './src/lib/server/core';
@@ -45,9 +46,22 @@ async function notifyAbuse(env: WorkerEnv, now: number) {
   await new Abuse(env.DRIVE_LIBRARY).notify(url, notifyKey, now);
 }
 
+async function purgeRecords(env: WorkerEnv, scheduledTime: number) {
+  const log = { event: 'drive_record_retention', requestId: crypto.randomUUID(), scheduledTime };
+  try {
+    const supportDeleted = env.SUPPORT_DB && await purgeSupportRecords(env.SUPPORT_DB, scheduledTime);
+    const library = env.DRIVE_LIBRARY && await purgeModerationAndInvitations(env.DRIVE_LIBRARY, scheduledTime);
+    if (library || supportDeleted !== undefined) console.log({ ...log, ...library, supportDeleted });
+  } catch {
+    console.error({ ...log, error: 'record_purge_failed' });
+    throw new Error(`Record retention failed (${log.requestId})`);
+  }
+  if (env.DRIVE_ABUSE_ENABLED === 'true') await notifyAbuse(env, scheduledTime);
+}
+
 export default {
   async scheduled(event, env, ctx) {
-    if (env.DRIVE_ABUSE_ENABLED === 'true') ctx.waitUntil(notifyAbuse(env, event.scheduledTime));
+    ctx.waitUntil(purgeRecords(env, event.scheduledTime));
     const signals = new Signals(env.DRIVE_SIGNALS);
     if (env.DRIVE_LIFECYCLE_ENABLED === 'true') {
       const log = { event: 'drive_retention_sweep', requestId: crypto.randomUUID(), scheduledTime: event.scheduledTime };

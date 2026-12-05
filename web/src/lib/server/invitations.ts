@@ -10,14 +10,17 @@ export async function invitationProof(code: string) {
   return hashSecret(code);
 }
 
-export async function issueInvitation(db: D1Database, lifetimeSeconds: number) {
+export async function issueInvitation(db: D1Database, lifetimeSeconds: number, recipientAccountId?: string) {
   const id = crypto.randomUUID();
   const code = randomHexSecret();
   const expiresAt = Math.floor(Date.now() / 1000) + lifetimeSeconds;
   const codeHash = await hashSecret(await invitationProof(code));
-  await db.prepare('INSERT INTO drive_invitations (id, code_hash, expires_at) VALUES (?, ?, ?)')
-    .bind(id, codeHash, expiresAt).run();
-  return { id, code, expiresAt };
+  const { meta } = await db.prepare(`
+    INSERT INTO drive_invitations (id, code_hash, expires_at, recipient_account_id)
+    SELECT ?1, ?2, ?3, ?4
+    WHERE NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?4)
+  `).bind(id, codeHash, expiresAt, recipientAccountId ?? null).run();
+  if (meta.changes) return { id, code, expiresAt };
 }
 
 export async function revokeInvitation(db: D1Database, id: string) {
@@ -54,6 +57,7 @@ export async function claimDriveSeat(db: D1Database, accountId: string, paused: 
   const claimed = await db.prepare(`
     UPDATE drive_invitations SET account_id = ?2, redeemed_at = unixepoch()
     WHERE code_hash = ?1 AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at > unixepoch()
+      AND (recipient_account_id IS NULL OR recipient_account_id = ?2)
       AND NOT EXISTS (SELECT 1 FROM drive_invitations WHERE account_id = ?2)
       AND NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?2)
       AND NOT EXISTS (SELECT 1 FROM drive_disabled WHERE target = 'account' AND account_id = ?2 AND target_id = ?2)
@@ -69,8 +73,8 @@ export async function claimDriveSeat(db: D1Database, accountId: string, paused: 
   }
   const invite = await db.prepare(`
     SELECT redeemed_at IS NOT NULL AS used, revoked_at IS NOT NULL AS revoked, expires_at <= unixepoch() AS expired
-    FROM drive_invitations WHERE code_hash = ?
-  `).bind(hash).first<{ used: number; revoked: number; expired: number }>();
+    FROM drive_invitations WHERE code_hash = ?1 AND (recipient_account_id IS NULL OR recipient_account_id = ?2)
+  `).bind(hash, accountId).first<{ used: number; revoked: number; expired: number }>();
   if (!invite) return problem('inviteInvalid');
   if (invite.used) return problem('inviteUsed');
   if (invite.revoked) return problem('inviteRevoked');

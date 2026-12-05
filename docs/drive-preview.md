@@ -45,7 +45,7 @@ The identity seam is `CoreClient.session`, which returns a trusted opaque `Membe
 
 The `transfers` environment uses the versioned `kofra-s3-v0.1.0` client through a private Rust service binding. The web Worker resolves the account from the session and coordinates each upload in a Durable Object keyed by account and entry ID. Pending data consists of metadata, digests and S3 part ETags. Completed object bytes live in S3. Only completed, stored entries can be downloaded through this adapter. The web Worker authorizes the entry before using a 60-second presigned GET to stream an attachment.
 
-S3 parts use 5 MiB chunks and files can be up to 256 MiB in this preview. A retry in the same page starts at the last acknowledged byte. To resume from another session, select **Resume upload** in the original folder and choose the original file. The browser checks the accepted chunks against their saved digests before sending the remaining bytes. Starting or reopening a pending upload gives the member 24 hours to finish. An initiation whose response is lost before the upload ID can be saved requires a bucket lifecycle rule to reclaim incomplete multipart data because the pinned client has no operation to list multipart sessions.
+S3 parts use 5 MiB chunks and files can be up to 256 MiB in this preview. A retry in the same page starts at the last acknowledged byte. To resume from another session, select **Resume upload** in the original folder and choose the original file. The browser checks the accepted chunks against their saved digests before sending the remaining bytes. An upload can be resumed for 24 hours from the initial reservation. Drive then expires the reservation and aborts the upload if it recorded the upload ID. The Core API sweeps the Drive prefix on Kofra and aborts incomplete uploads that began at least 36 hours earlier, including uploads whose initiation response was lost.
 
 To run the integration smoke locally, run `worker-build --release -- --locked` in `workers/api/`. From `web/`, run:
 
@@ -141,7 +141,10 @@ Bind an independent `DRIVE_INVITE_OPERATOR_KEY` Worker secret with at least
 `id`, its one-time `code`, an `expiresAt` Unix timestamp in seconds, and a
 request ID. Share the code privately with the intended participant. Keep
 the ID for revocation. Send `DELETE /api/operator/invites` with that ID in
-the JSON body to revoke an unredeemed code. Repeat revocations are safe.
+the JSON body to revoke an unredeemed code. The scheduled job removes unused
+codes after expiry or revocation. Include the optional `recipientAccountId`
+(opaque Core account ID) to restrict a pending invitation to that account.
+Account purge deletes its redeemed and assigned pending invitations.
 Use account moderation to disable an enrolled member's access.
 A disabled account still occupies its seat until purge.
 

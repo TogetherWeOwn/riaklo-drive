@@ -1,7 +1,7 @@
 import { json, type RequestEvent } from '@sveltejs/kit';
 import { ok, problem, type Result } from '#lib/drive.ts';
 import { isPreview } from '#lib/server/core.ts';
-import { coreSignInEnabled } from '#lib/server/core-oidc.ts';
+import { accountId, coreSignInEnabled } from '#lib/server/core-oidc.ts';
 import { validId } from '#lib/server/entry-input.ts';
 import { boundedBody, reply } from '#lib/server/http.ts';
 import { issueInvitation, maxInviteLifetimeSeconds, revokeInvitation } from '#lib/server/invitations.ts';
@@ -32,11 +32,15 @@ async function input(event: RequestEvent): Promise<Result<{ db: D1Database; data
 export const POST: RequestHandler = async (event) => {
   const request = await input(event);
   if (!request.ok) return reply(request, event);
-  const { db, data: { expiresInSeconds } } = request.value;
+  const { db, data: { expiresInSeconds, recipientAccountId } } = request.value;
   if (typeof expiresInSeconds !== 'number' || !Number.isSafeInteger(expiresInSeconds) || expiresInSeconds < 1 || expiresInSeconds > maxInviteLifetimeSeconds) {
     return reply(problem('inviteRequestInvalid'), event);
   }
-  const invite = await issueInvitation(db, expiresInSeconds);
+  if (recipientAccountId !== undefined && !accountId(recipientAccountId)) {
+    return reply(problem('inviteRequestInvalid'), event);
+  }
+  const invite = await issueInvitation(db, expiresInSeconds, recipientAccountId);
+  if (!invite) return reply(problem('accountClosed'), event);
   return json({ ...invite, requestId: event.locals.requestId }, { status: 201 });
 };
 
