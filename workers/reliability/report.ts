@@ -1,0 +1,109 @@
+export const PROBE_INTERVAL = 5 * 60_000;
+const DAY = 24 * 60 * 60_000;
+
+export const probes = [
+  { label: 'home', path: '/', status: 200, marker: 'id="sign-in-title"' },
+  { label: 'support', path: '/support', status: 200, marker: '<h1>Help and FAQs</h1>' },
+  { label: 'account', path: '/data', status: 401, marker: 'Sign in to continue.' }
+] as const;
+
+export const uptimeLabels = ['public', ...probes.map(({ label }) => label)] as const;
+
+type Query = (query: string, params: Record<string, string | number>) => Promise<Record<string, unknown>[]>;
+
+interface Config {
+  DRIVE_SIGNALS_DATASET: string;
+  DRIVE_UPTIME_DATASET: string;
+  DRIVE_RELIABILITY_START: string;
+}
+
+function table(name: string) {
+  if (!/^[a-zA-Z0-9_-]+$/.test(name)) throw new Error('Invalid Analytics Engine dataset');
+  return `events.analyticsEngine."${name}"`;
+}
+
+function count(value: unknown) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value))) {
+    throw new Error('Invalid Analytics Engine count');
+  }
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < 0) throw new Error('Invalid Analytics Engine count');
+  return number;
+}
+
+export async function readout(config: Config, query: Query, now: number, includeWeek = true) {
+  const started = Date.parse(config.DRIVE_RELIABILITY_START);
+  if (!Number.isFinite(started) || started % PROBE_INTERVAL !== 0) {
+    throw new Error('Monitoring start must be a UTC five-minute boundary');
+  }
+  // Leave time for the scheduled invocation and Analytics Engine ingestion.
+  const until = Math.floor((now - PROBE_INTERVAL) / PROBE_INTERVAL) * PROBE_INTERVAL;
+  const end = new Date(until).toISOString();
+
+  async function uptime(days: number) {
+    const windowStart = until - days * DAY;
+    const from = Math.min(until, Math.max(windowStart, started));
+    const expected = (until - from) / PROBE_INTERVAL;
+    const rows = expected ? await query(`
+      SELECT blob1 AS probe, COUNT(DISTINCT double1) AS observed,
+        COUNT(DISTINCT CASE WHEN double2 = 0 THEN double1 END) AS failed
+      FROM ${table(config.DRIVE_UPTIME_DATASET)}
+      WHERE timestamp >= $start AND index1 = 'uptime'
+        AND double1 >= $firstSlot AND double1 < $endSlot
+      GROUP BY blob1
+    `, { start: new Date(from).toISOString(), firstSlot: from / 1000, endSlot: until / 1000 }) : [];
+    return uptimeLabels.map((label) => {
+      const row = rows.find((item) => item.probe === label);
+      const observed = row ? count(row.observed) : 0;
+      const failed = row ? count(row.failed) : 0;
+      if (failed > observed || observed > expected) throw new Error('Inconsistent probe counts');
+      const missing = expected - observed;
+      const percent = observed ? 100 * (observed - failed) / observed : null;
+      const breach = observed > 0 && failed * 1000 > observed;
+      const completeWindow = started <= windowStart;
+      return { probe: label, completeWindow, expected, observed, failed, missing, percent, breach };
+    });
+  }
+
+  async function signedIn() {
+    const windowStart = until - 7 * DAY;
+    const from = Math.min(until, Math.max(windowStart, started));
+    // SQL API COUNT(*) applies the Analytics Engine sample weights.
+    const rows = from === until ? [] : await query(`
+      SELECT double1 AS status, COUNT(*) AS requests
+      FROM ${table(config.DRIVE_SIGNALS_DATASET)}
+      WHERE timestamp >= $start AND timestamp < $end
+        AND index1 = 'request' AND blob2 = 'signed_in'
+      GROUP BY double1
+    `, { start: new Date(from).toISOString(), end });
+    let requests = 0;
+    let errors = 0;
+    for (const row of rows) {
+      const status = count(row.status);
+      const total = count(row.requests);
+      requests += total;
+      if (status >= 500 && status < 600) errors += total;
+    }
+    return {
+      completeWindow: started <= windowStart,
+      requests, errors, percent: requests ? 100 * errors / requests : null,
+      breach: requests > 0 && errors * 200 >= requests
+    };
+  }
+
+  const [uptime30d, uptime7d, signedIn7d] = await Promise.all([
+    uptime(30), includeWeek ? uptime(7) : undefined, signedIn()
+  ]);
+  return { started: new Date(started).toISOString(), end, uptime30d, uptime7d, signedIn7d };
+}
+
+export function breaches(report: Awaited<ReturnType<typeof readout>>) {
+  const issues: string[] = [];
+  for (const { probe, breach, missing } of report.uptime30d) {
+    if (probe !== 'public' && probe !== 'account') continue;
+    if (breach) issues.push(`${probe}_uptime_breach`);
+    if (missing) issues.push(`${probe}_probe_gaps`);
+  }
+  if (report.signedIn7d.breach) issues.push('signed_in_5xx_breach');
+  return issues;
+}

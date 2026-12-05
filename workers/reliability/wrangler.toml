@@ -1,0 +1,55 @@
+name = "riaklo-drive-reliability-local"
+main = "worker.ts"
+compatibility_date = "2026-12-04"
+compatibility_flags = ["global_fetch_strictly_public"]
+workers_dev = false
+preview_urls = false
+routes = []
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+[observability.traces]
+enabled = true
+
+[analytics]
+binding = "ANALYTICS_SQL"
+
+[[analytics_engine_datasets]]
+binding = "DRIVE_UPTIME"
+dataset = "drive_local_uptime"
+
+[vars]
+DRIVE_ORIGIN = "https://drive.riaklo.com"
+DRIVE_SIGNALS_DATASET = "drive_beta_signals"
+DRIVE_UPTIME_DATASET = "drive_local_uptime"
+
+[env.production]
+name = "riaklo-drive-reliability"
+workers_dev = false
+preview_urls = false
+routes = []
+
+[env.production.analytics]
+binding = "ANALYTICS_SQL"
+
+[[env.production.analytics_engine_datasets]]
+binding = "DRIVE_UPTIME"
+dataset = "drive_beta_uptime"
+
+[env.production.vars]
+DRIVE_ORIGIN = "https://drive.riaklo.com"
+DRIVE_SIGNALS_DATASET = "drive_beta_signals"
+DRIVE_UPTIME_DATASET = "drive_beta_uptime"
+# Set DRIVE_RELIABILITY_START to the first live five-minute UTC slot at release.
+
+[env.production.triggers]
+# Activate with the Drive beta release.
+crons = []
+# crons = ["*/5 * * * *", "2,17,32,47 * * * *"]
