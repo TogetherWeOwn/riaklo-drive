@@ -4,7 +4,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import type { WorkerEnv } from '../src/lib/server/core.ts';
 import { receiveCoreClosures } from '../src/lib/server/core-closures.ts';
-import { purgeModerationAndInvitations } from '../src/lib/server/retention.ts';
+import { Abuse } from '../src/lib/server/abuse.ts';
+import { MAX_RECORD_AGE_MS, purgeModerationAndInvitations } from '../src/lib/server/retention.ts';
 import { claimDriveSeat, invitationProof, issueInvitation } from '../src/lib/server/invitations.ts';
 import { Signals } from '../src/lib/server/signals.ts';
 
@@ -21,7 +22,10 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
       return {
         bind(...args: SQLInputValue[]) {
           return {
-            first() { return sqlite.prepare(sql).get(...args); },
+            first(column?: string) {
+              const row = sqlite.prepare(sql).get(...args);
+              return column ? row?.[column] : row;
+            },
             run() { return { meta: sqlite.prepare(sql).run(...args) }; }
           };
         }
@@ -120,7 +124,19 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
   assert.ok(expired);
   sqlite.prepare('UPDATE drive_invitations SET expires_at = 1 WHERE id = ?').run(expired.id);
   const recent = Date.now();
-  share.run('recent', 'hash', 'b'.repeat(64), entry, recent + 60_000);
+  const restricted = 'c'.repeat(64);
+  share.run('recent', 'hash', restricted, entry, recent + 60_000);
+  sqlite.prepare(`
+    INSERT INTO drive_entries (account_id, id, name, kind, size, added_at, modified_at, object_key)
+    VALUES (?, ?, 'Restricted file', 'file', 1, 1, 1, 'restricted-object')
+  `).run(restricted, entry);
+  const oldAction = sqlite.prepare(`
+    INSERT INTO drive_abuse_actions (target, account_id, target_id, disabled, actor, request_id, created_at)
+    VALUES (?, ?, ?, 1, 'operator', ?, ?)
+  `);
+  for (const [target, targetId] of [['account', restricted], ['file', entry], ['share', 'recent']]) {
+    oldAction.run(target, restricted, targetId, target + '-old', recent - MAX_RECORD_AGE_MS);
+  }
   sqlite.prepare(`
     INSERT INTO drive_abuse_reports (request_id, share_id, reason, created_at)
     VALUES ('recent-report', 'recent', 'other', ?)
@@ -131,4 +147,10 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
   assert.deepEqual(sqlite.prepare('SELECT request_id FROM drive_abuse_actions').all(), []);
   assert.deepEqual(sqlite.prepare('SELECT id FROM drive_shares').all().map(row => row.id), ['recent']);
   assert.deepEqual(sqlite.prepare('SELECT id FROM drive_invitations').all().map(row => row.id), [unassigned.id]);
+  const restrictions = () => sqlite.prepare('SELECT target FROM drive_disabled ORDER BY target').all().map(row => row.target);
+  assert.deepEqual(restrictions(), ['account', 'file', 'share']);
+  assert.ok((await new Abuse(db).moderate('account', restricted, restricted, false, 'new-enable'))?.changed);
+  assert.deepEqual(restrictions(), ['file', 'share']);
+  sqlite.prepare('DELETE FROM drive_entries WHERE account_id = ? AND id = ?').run(restricted, entry);
+  assert.deepEqual(restrictions(), ['share']);
 });

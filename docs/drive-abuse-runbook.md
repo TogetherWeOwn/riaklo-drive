@@ -8,3 +8,9 @@ Apply all D1 migrations, including `0005_abuse.sql`, to every library, transfer,
 4. After the incident lead authorizes restoration, send the same target with `disabled: false`, verify the change, and record its request ID. The other disable scopes, revocation, expiry, and closure still apply. Moving a file to Trash permanently revokes its links. In-flight downloads that already started can finish.
 
 The preview uses one synthetic operator identity. Production release requires Privacy & Legal review of member-data handling, report retention, observability, and the escalation procedure. The owner decides the copyright agent and DMCA counter-notice and repeat-infringer terms.
+
+
+Drive deletes content reports and moderation action history once the records
+are 1,095 days old. Active restrictions keep only the enforcement scope, account
+and target IDs. Removing the underlying file or share, purging the account or
+lifting the restriction removes that state.

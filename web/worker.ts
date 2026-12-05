@@ -49,19 +49,21 @@ async function notifyAbuse(env: WorkerEnv, now: number) {
 async function purgeRecords(env: WorkerEnv, scheduledTime: number) {
   const log = { event: 'drive_record_retention', requestId: crypto.randomUUID(), scheduledTime };
   try {
-    const supportDeleted = env.SUPPORT_DB && await purgeSupportRecords(env.SUPPORT_DB, scheduledTime);
-    const library = env.DRIVE_LIBRARY && await purgeModerationAndInvitations(env.DRIVE_LIBRARY, scheduledTime);
+    const [supportDeleted, library] = await Promise.all([
+      env.SUPPORT_DB && purgeSupportRecords(env.SUPPORT_DB, scheduledTime),
+      env.DRIVE_LIBRARY && purgeModerationAndInvitations(env.DRIVE_LIBRARY, scheduledTime)
+    ]);
     if (library || supportDeleted !== undefined) console.log({ ...log, ...library, supportDeleted });
   } catch {
     console.error({ ...log, error: 'record_purge_failed' });
     throw new Error(`Record retention failed (${log.requestId})`);
   }
-  if (env.DRIVE_ABUSE_ENABLED === 'true') await notifyAbuse(env, scheduledTime);
 }
 
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(purgeRecords(env, event.scheduledTime));
+    if (env.DRIVE_ABUSE_ENABLED === 'true') ctx.waitUntil(notifyAbuse(env, event.scheduledTime));
     const signals = new Signals(env.DRIVE_SIGNALS);
     if (env.DRIVE_LIFECYCLE_ENABLED === 'true') {
       const log = { event: 'drive_retention_sweep', requestId: crypto.randomUUID(), scheduledTime: event.scheduledTime };
