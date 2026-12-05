@@ -36,6 +36,7 @@ Riaklo Drive at drive.riaklo.com: file storage, sync and sharing on Kofra S3, bu
 
 ## Engineering discipline
 - Follow `/home/ubuntu/t3-handoff/T3-WORKING-MODEL.md` for task execution, reviews and the release gate.
+- Before pushing web or web CI changes, install the locked dependencies with `npm ci --prefix web` on Node 24 using Git access to the pinned shared core. Run `bash scripts/pre-push.sh` to sync SvelteKit, build the web Worker and bundle the Worker and its static assets with Wrangler in dry-run mode. The check needs no Cloudflare credentials.
 - Run `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` and the wasm32 build locally before pushing. Keep CI lean with concurrency cancellation.
 
 ## Drive beta release and rollback
