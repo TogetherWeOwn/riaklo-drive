@@ -11,8 +11,11 @@ import type { RequestHandler } from './$types';
 async function input(event: RequestEvent): Promise<Result<{ db: D1Database; data: Record<string, unknown> }>> {
   const env = event.platform?.env;
   const db = env?.DRIVE_LIBRARY;
-  if (!db || isPreview(event) || !coreSignInEnabled(event) ||
-      !await authorizedOperator(event.request, env.DRIVE_INVITE_OPERATOR_KEY)) return problem('inviteNotFound');
+  const key = env?.DRIVE_INVITE_OPERATOR_KEY;
+  if (!db || !key || key === env.DRIVE_ABUSE_OPERATOR_KEY || isPreview(event) ||
+      !coreSignInEnabled(event) || !await authorizedOperator(event.request, key)) {
+    return problem('inviteNotFound');
+  }
 
   const body = await boundedBody(event.request, 1024);
   if (body) {

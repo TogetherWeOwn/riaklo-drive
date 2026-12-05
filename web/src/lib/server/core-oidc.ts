@@ -59,13 +59,14 @@ export function coreSignInEnabled(event: RequestEvent) {
 export async function beginCoreSignIn(event: RequestEvent, inviteCode?: string) {
   const config = clientConfig(event);
   if (!config) return problem('unavailable');
-  if (inviteCode && !hexSecretPattern.test(inviteCode)) return problem('inviteInvalid');
+  const code = inviteCode?.trim().toLowerCase();
+  if (code && !hexSecretPattern.test(code)) return problem('inviteInvalid');
   const state = randomToken();
   const nonce = randomToken();
   const verifier = randomToken();
   const challenge = encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
   const flow = [state, nonce, verifier];
-  if (inviteCode) flow.push(await invitationProof(inviteCode));
+  if (code) flow.push(await invitationProof(code));
   event.cookies.set(FLOW_COOKIE, flow.join('.'), {
     path: '/', httpOnly: true, secure: true, sameSite: 'lax', maxAge: FLOW_SECONDS
   });

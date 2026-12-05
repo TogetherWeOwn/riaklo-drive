@@ -34,7 +34,7 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
   assert.equal(cookie.size, 0);
   event.platform!.env.DRIVE_PAID_PILOT_ENABLED = 'false';
   const invite = 'b'.repeat(64);
-  const flow = await beginCoreSignIn(event, invite);
+  const flow = await beginCoreSignIn(event, invite.toUpperCase());
   assert.ok(flow.ok);
   const authorization = new URL(flow.value.url);
   const params = authorization.searchParams;

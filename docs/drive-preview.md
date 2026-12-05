@@ -61,7 +61,7 @@ For a workers.dev smoke, deploy `workers/telemetry/wrangler.toml` with `--env tr
 
 ## Synthetic beta limits
 
-`BETA_LIMITS_ENABLED` defaults to false. The beta proof enables it on both Workers in the isolated library preview. The web Worker reads `BETA_INVITE_CAP` and `BETA_MAX_FILE_BYTES`. The private Rust Worker resolves the free evaluation from `BETA_BILLING_CATALOG` using the tagged shared billing API. The launch plan starts at 20 invitations and 5 decimal GB per member. The smoke uses one seat to exercise concurrent enrollment and a configurable file cap of 250,000,000 bytes.
+`BETA_LIMITS_ENABLED` defaults to false. The beta proof enables it on both Workers in the isolated library preview. The synthetic library preview reads `BETA_INVITE_CAP` and `BETA_MAX_FILE_BYTES`. The private Rust Worker resolves the free evaluation from `BETA_BILLING_CATALOG` using the tagged shared billing API. The launch plan starts at 20 invitations and 5 decimal GB per member. The smoke uses one seat to exercise concurrent enrollment and a configurable file cap of 250,000,000 bytes.
 
 A redeemed preview invitation consumes one seat for the account across sessions. Pending bytes reduce available storage as soon as the upload starts. Publishing moves the reservation into retained bytes in the same D1 write. Failed initiation releases the reservation immediately. Interrupted parts remain resumable for 24 hours, and an abort or expiry returns the space once storage deletion succeeds. Cleanup retries after a storage or database failure.
 
@@ -142,10 +142,11 @@ request ID. Share the code privately with the intended participant. Keep
 the ID for revocation. Send `DELETE /api/operator/invites` with that ID in
 the JSON body to revoke an unredeemed code. Repeat revocations are safe.
 Use account moderation to disable an enrolled member's access.
+A disabled account still occupies its seat until purge.
 
 First-time participants paste the code into the Drive sign-in form and
 continue through Core. Returning members can sign in without a code.
-Core sign-in allows up to 20 occupied seats. A paused or full cohort
+Core sign-in has a fixed limit of 20 occupied seats. A paused or full cohort
 leaves valid unused codes available for a later attempt before expiry.
 Only redeemed invitations grant seats. Old preview enrollment rows do
 not grant shared Core accounts access. Codes are stored as hashes.

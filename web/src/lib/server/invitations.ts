@@ -6,7 +6,7 @@ const cohortCap = 20;
 export const maxInviteLifetimeSeconds = 30 * 24 * 60 * 60;
 
 export async function invitationProof(code: string) {
-  // The flow cookie carries one hash. D1 stores a second hash that cannot be replayed as a proof.
+  // The proof in the flow cookie is a bearer credential. D1 stores its hash, which cannot redeem a code.
   return hashSecret(code);
 }
 

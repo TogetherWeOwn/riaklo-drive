@@ -496,7 +496,7 @@
             aria-describedby={signInError || form?.requestId ? 'sign-in-error' : undefined} />
         {:else if data.acceptsInvites}
           <label for="invite-code">Drive invitation code</label>
-          <input id="invite-code" type="password" name="inviteCode" maxlength="64"
+          <input id="invite-code" type="password" name="inviteCode" maxlength="64" autocomplete="one-time-code"
             autocorrect="off" autocapitalize="none" spellcheck="false"
             bind:this={inviteCode} aria-invalid={!signInError && form?.problem === 'inviteInvalid' ? true : undefined}
             aria-describedby="invite-help sign-in-error" />

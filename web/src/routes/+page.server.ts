@@ -144,7 +144,7 @@ export const actions: Actions = {
     const result = await core.signIn({
       returnTo: event.url.origin,
       previewKey: typeof key === 'string' ? key : undefined,
-      inviteCode: typeof invite === 'string' ? invite.trim() : undefined
+      inviteCode: typeof invite === 'string' ? invite : undefined
     })
       .catch(() => problem('unavailable'));
     if (!result.ok) return actionError(event, result.problem, 'signIn');
