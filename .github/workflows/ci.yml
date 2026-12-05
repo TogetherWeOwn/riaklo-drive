@@ -20,7 +20,7 @@ concurrency:
 jobs:
   changes:
     if: github.event_name == 'pull_request'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_HEAVY_RUNNER == 'boat' && 'boat' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["Rick7C2","two-ops-riaklo[bot]"]'), github.actor) && vars.CI_HEAVY_RUNNER || 'ubuntu-latest' }}
     outputs:
       rust: ${{ steps.areas.outputs.rust }}
       web: ${{ steps.areas.outputs.web }}
@@ -271,7 +271,7 @@ jobs:
     name: Rust checks
     if: ${{ always() }}
     needs: [changes, rust, web]
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_HEAVY_RUNNER == 'boat' && 'boat' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["Rick7C2","two-ops-riaklo[bot]"]'), github.actor) && vars.CI_HEAVY_RUNNER || 'ubuntu-latest' }}
     permissions: {}
     steps:
       - name: Verify CI results
