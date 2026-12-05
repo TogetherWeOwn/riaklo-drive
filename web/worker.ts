@@ -22,10 +22,11 @@ export class RequestLog extends WorkerEntrypoint {
   }
 }
 
-function requestFailure(title: string, status: number) {
-  const response = new Response(errorPage, {
-    status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' }
-  });
+function requestFailure(title: string, status: number, headers = new Headers()) {
+  headers.set('content-type', 'text/html; charset=utf-8');
+  headers.set('cache-control', 'private, no-store');
+  headers.delete('content-length');
+  const response = new Response(errorPage, { status, headers });
   return new HTMLRewriter().on('[data-error-title]', {
     element(element) { element.setInnerContent(title); }
   }).transform(response);
@@ -109,11 +110,8 @@ export default {
     const originalType = response.headers.get('content-type');
     if (response.status >= 400 && (!originalType || originalType.startsWith('text/plain')) &&
         request.headers.get('accept')?.includes('text/html')) {
-      const errorHeaders = new Headers(response.headers);
-      errorHeaders.set('content-type', 'text/html; charset=utf-8');
-      errorHeaders.set('cache-control', 'private, no-store');
-      errorHeaders.delete('content-length');
-      response = new Response(errorPage, { status: response.status, headers: errorHeaders });
+      await response.body?.cancel();
+      response = requestFailure('Request failed', response.status, new Headers(response.headers));
     }
     const route = routeLabel(request);
     const status = response.status;

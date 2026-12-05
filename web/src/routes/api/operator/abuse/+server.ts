@@ -1,6 +1,7 @@
 import { json, type RequestEvent } from '@sveltejs/kit';
 import { problem } from '$lib/drive';
 import { abuseFor, isSyntheticMember } from '$lib/server/core';
+import { accountId as isCoreAccountId } from '$lib/server/core-oidc';
 import { validId } from '$lib/server/entry-input';
 import { boundedBody, reply, unwrap } from '$lib/server/http';
 import { shareKeyHash } from '$lib/server/abuse';
@@ -47,9 +48,10 @@ export const POST: RequestHandler = async (event) => {
     const { results: [report] } = await abuse.inbox(input.reportId);
     if (!report) return reply(problem('missing'), event);
     accountId = report.accountId;
+    if (!isCoreAccountId(accountId) && !isSyntheticMember(accountId)) return reply(problem('invalid'), event);
     id = input.target === 'share' ? report.shareId : input.target === 'file' ? report.fileId : accountId;
-  }
-  if (typeof accountId !== 'string' || !isSyntheticMember(accountId) || typeof id !== 'string' || !validId(id)) {
+    if (input.target !== 'account' && !validId(id)) return reply(problem('invalid'), event);
+  } else if (typeof accountId !== 'string' || !isSyntheticMember(accountId) || typeof id !== 'string' || !validId(id)) {
     return reply(problem('invalid'), event);
   }
   const result = await abuse.moderate(input.target, accountId, id, input.disabled, event.locals.requestId);
