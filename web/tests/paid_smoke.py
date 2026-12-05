@@ -100,7 +100,7 @@ class Drive:
     def write_fixture(self):
         self.form("/?/enroll", 303)
         page, headers = self.request("/", html=True)
-        require(b"Drive plan" in page and b"Upload file" in page, "Paid member could not open Drive", headers)
+        require(b"<p>Drive plan</p>" in page and b"Upload file" in page, "Paid member could not open Drive", headers)
         self.upload("start", id=self.file_id, name=NAME, size=len(PAYLOAD), parent=None)
         self.request(f"/api/upload/{self.file_id}/1", method="PUT", body=PAYLOAD, content="application/octet-stream")
         result, headers = self.upload("complete", id=self.file_id)
@@ -141,10 +141,13 @@ def main():
     if not re.fullmatch(r"drivepaidsmoke[a-z0-9]{1,18}", args.lane):
         parser.error("Expected a fresh lowercase lane starting with drivepaidsmoke (maximum 32 characters)")
     sys.path.insert(0, str(args.core_checkout.resolve() / "scripts"))
-    from paid_smoke import Core, Site, Stripe, revision
+    from paid_smoke import API as CORE_API, Core, Site, Stripe, revision, run_build
 
     core_sha, drive_sha = revision(args.core_checkout.resolve()), revision(ROOT)
     print(f"Testing Core {core_sha} and Drive {drive_sha} on lane {args.lane}", flush=True)
+    for api in (CORE_API, API):
+        run_build(api, "worker-build", "--release", ".", "--locked")
+    run_build(WEB, "npm", "run", "build")
     with TemporaryDirectory(prefix="paid-smoke-") as temp, ExitStack() as cleanup:
         site = Site(Path(temp), args.lane, cleanup)
         stripe = Stripe(cleanup)
