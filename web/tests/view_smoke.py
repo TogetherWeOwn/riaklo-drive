@@ -122,6 +122,13 @@ head, headers = view(owner, files["image"], method="HEAD")
 assert head == b"" and headers["content-length"] == str(len(image)) and headers["content-type"] == "image/png"
 etag = headers["etag"]
 assert view(owner, files["image"], 304, extra_headers={"If-None-Match": etag})[0] == b""
+# A browser copies a 304's headers into its stored response, so the sealed policy must repeat.
+pdf_etag = view(owner, files["pdf"], method="HEAD")[1]["etag"]
+_, revalidated = view(owner, files["pdf"], 304, extra_headers={"If-None-Match": pdf_etag})
+assert revalidated["content-security-policy"] == PDF_POLICY and revalidated["x-frame-options"] == "SAMEORIGIN"
+assert revalidated["x-content-type-options"] == "nosniff" and revalidated["content-type"] == "application/pdf"
+_, revalidated = view(owner, files["image"], 304, extra_headers={"If-None-Match": etag})
+assert revalidated["content-security-policy"] == POLICIES["image"] and revalidated["x-frame-options"] == "DENY"
 # The inline view and the attachment never share a validator or a disposition.
 _, download = request(owner, f"/api/download/{files['image']}", method="HEAD")
 assert download["content-disposition"].startswith("attachment;") and download["etag"] != etag

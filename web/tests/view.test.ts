@@ -196,7 +196,7 @@ function setup(t: TestContext) {
       return statements.map((statement) => statement.all());
     }
   } as unknown as D1Database;
-  return { a: new Library(db, memberA), b: new Library(db, memberB) };
+  return { a: new Library(db, memberA), b: new Library(db, memberB), sqlite };
 }
 
 const objects = new Map<string, Uint8Array>();
@@ -279,6 +279,33 @@ test('another member cannot view or load a file they do not own', async (t) => {
   assert.equal((await refusal(loadViewer(event(service, '/view/x'), sessionFor(a), 'not-an-id'))).status, 404);
 });
 
+test('trashed, purge-pending and moderation-disabled files are missing to the viewer too', async (t) => {
+  const { a, sqlite } = setup(t);
+  const service = stubStorage(t);
+  const ids = {
+    live: await publish(a, 'live.png', new Uint8Array([1])),
+    trashed: await publish(a, 'trashed.png', new Uint8Array([2])),
+    purging: await publish(a, 'purging.png', new Uint8Array([3])),
+    disabled: await publish(a, 'disabled.png', new Uint8Array([4]))
+  };
+  const accountId = (sqlite.prepare('SELECT account_id AS id FROM drive_entries WHERE id = ?').get(ids.live) as { id: string }).id;
+  sqlite.prepare("UPDATE drive_entries SET trash_root = id, trashed_at = 1 WHERE id = ?").run(ids.trashed);
+  sqlite.prepare('UPDATE drive_entries SET purge_attempt_at = 1 WHERE id = ?').run(ids.purging);
+  sqlite.prepare("INSERT INTO drive_abuse_actions (target, account_id, target_id, disabled, actor, request_id, created_at) VALUES ('file', ?, ?, 1, 'test', 'r1', 1)")
+    .run(accountId, ids.disabled);
+
+  assert.equal((await serveLibraryFile(event(service, `/api/view/${ids.live}`), sessionFor(a), ids.live, Date.now(), true)).status, 200);
+  for (const key of ['trashed', 'purging', 'disabled'] as const) {
+    const id = ids[key];
+    const view = event(service, `/api/view/${id}`);
+    const denied = await refusal(serveLibraryFile(view, sessionFor(a), id, Date.now(), true));
+    assert.equal(denied.status, 404, key);
+    assert.equal(denied.body.requestId, view.locals.requestId);
+    const page = event(service, `/view/${id}`);
+    assert.equal((await refusal(loadViewer(page, sessionFor(a), id))).status, 404, key);
+  }
+});
+
 test('an allow-listed file streams inline with its fixed type and the exact bytes', async (t) => {
   const { a } = setup(t);
   const service = stubStorage(t);
@@ -343,6 +370,12 @@ test('ranges, HEAD and revalidation work for inline media', async (t) => {
   const etag = head.headers.get('etag')!;
   const cached = await serveLibraryFile(event(service, path, { headers: { 'if-none-match': etag } }), sessionFor(a), id, Date.now(), true);
   assert.equal(cached.status, 304);
+  // A browser merges a 304's headers into its stored copy, so the sealed policy repeats on it.
+  for (const [key, value] of Object.entries(inlineHeaders('clip.mp4', viewable('clip.mp4')!))) {
+    assert.equal(cached.headers.get(key), value, key);
+  }
+  assert.equal(sealInlineView(cached.headers), true);
+  assert.equal(cached.headers.get('content-security-policy'), viewPolicy('video'));
 
   // A rename that changes the type changes the validator.
   assert.ok((await a.rename(id, 'clip.webm')).ok);

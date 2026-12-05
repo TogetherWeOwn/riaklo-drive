@@ -1,5 +1,5 @@
 import { problem } from '#lib/drive.ts';
-import { viewable } from '#lib/view.ts';
+import { inlineHeaders, viewable } from '#lib/view.ts';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { activeSession } from './core.ts';
 import { downloadEtag, downloadRange, matchesDownloadEtag } from './download.ts';
@@ -34,6 +34,9 @@ export async function serveLibraryFile(
   });
   const request = event.request;
   if (matchesDownloadEtag(request.headers.get('if-none-match'), etag)) {
+    // A browser merges a 304's headers into its stored copy, so an inline file repeats its
+    // sealed policy here instead of leaving the stored response with the download lock.
+    if (inline) for (const [key, value] of Object.entries(inlineHeaders(row.name, inline))) headers.set(key, value);
     return new Response(null, { status: 304, headers });
   }
   if (request.method === 'HEAD') {

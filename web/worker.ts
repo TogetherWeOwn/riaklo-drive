@@ -173,7 +173,7 @@ export default {
     }
     const nonce = secureResponse(response.headers, formRedirectOrigins);
     // An allow-listed inline file gets its own sealed policy in place of the download lock.
-    if (pathname.startsWith('/api/view/') && (status === 200 || status === 206)) sealInlineView(response.headers);
+    if (pathname.startsWith('/api/view/') && (status === 200 || status === 206 || status === 304)) sealInlineView(response.headers);
     if (cleanup || request.method === 'HEAD') return response;
     const contentType = response.headers.get('content-type')?.split(';', 1)[0].toLowerCase();
     if (response.status >= 400 && (contentType === 'application/json' || contentType?.endsWith('+json'))) {
