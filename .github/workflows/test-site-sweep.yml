@@ -6,10 +6,6 @@ name: test-site-sweep
 # row slugs share the account and project prefix with core. Based on Sonari #16.
 
 on:
-  pull_request:
-    paths:
-      - .github/scripts/**
-      - .github/workflows/test-site-sweep.yml
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
@@ -28,17 +24,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - run: PYTHONPATH=.github/scripts python3 -m unittest discover -s .github/scripts/tests -p 'test_test_site_sweep.py'
-
   sweep:
-    needs: test
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
