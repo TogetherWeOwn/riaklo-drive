@@ -2,11 +2,24 @@ import { ok, problem } from '../drive';
 import type { ByteRange } from './download';
 
 const serviceUrl = 'https://storage.internal/objects/';
+// The allowance comes from the storage Worker's deployed catalog. Reuse it briefly
+// so folder loads and upload starts skip a service call on a warm isolate. Cache
+// the value, not a promise: workerd ties pending I/O to the request that started it.
+const EVALUATION_TTL = 60 * 1000;
+const evaluations = new WeakMap<Fetcher, { limit: number; until: number }>();
 
 export class Storage {
   constructor(private readonly service: Fetcher) {}
 
   async evaluationLimit(): Promise<number> {
+    const cached = evaluations.get(this.service);
+    if (cached && cached.until > Date.now()) return cached.limit;
+    const limit = await this.fetchEvaluationLimit();
+    evaluations.set(this.service, { limit, until: Date.now() + EVALUATION_TTL });
+    return limit;
+  }
+
+  private async fetchEvaluationLimit(): Promise<number> {
     const response = await this.service.fetch('https://storage.internal/beta/evaluation');
     if (!response.ok) throw new Error('Evaluation allowance unavailable');
     const limit = await response.json<number>();
