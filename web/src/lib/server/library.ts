@@ -236,13 +236,30 @@ export class Library {
     });
   }
 
-  async publish(id: string) {
+  async referencesObject(objectKey: string) {
+    return !!await this.first(this.db.prepare('SELECT 1 FROM drive_entries WHERE object_key = ? LIMIT 1')
+      .bind(objectKey));
+  }
+
+  async publish(id: string, hash: string | null = null, reuseOnly = false): Promise<Result<Entry> & { objectKey?: string }> {
     try {
-      const [published, activated] = await this.db.batch<Row>([
+      // Resolve and attach the winning key in one statement. A concurrent publish
+      // can reuse it, and a key whose last reference is claimed for purge cannot win.
+      const [published, activated] = await this.db.batch<Row & { objectKey: string }>([
         this.db.prepare(`
-          UPDATE drive_entries SET size = pending_size, pending_size = NULL, modified_at = ?
-          WHERE account_id = ? AND id = ? AND pending_size IS NOT NULL RETURNING ${columns}
-        `).bind(Date.now(), this.accountId, id),
+          WITH reusable AS MATERIALIZED (
+            SELECT object_key FROM drive_entries
+            WHERE account_id = ?1 AND content_hash = ?3 AND purge_attempt_at IS NULL
+              AND pending_size IS NULL AND object_key IS NOT NULL
+              AND size = (SELECT pending_size FROM drive_entries WHERE account_id = ?1 AND id = ?2)
+            LIMIT 1
+          )
+          UPDATE drive_entries SET size = pending_size, pending_size = NULL, modified_at = ?4,
+            content_hash = ?3, object_key = coalesce((SELECT object_key FROM reusable), object_key)
+          WHERE account_id = ?1 AND id = ?2 AND pending_size IS NOT NULL
+            AND (?5 = 0 OR EXISTS (SELECT 1 FROM reusable))
+          RETURNING ${columns}, object_key AS objectKey
+        `).bind(this.accountId, id, hash, Date.now(), Number(reuseOnly)),
         this.db.prepare(`
           UPDATE drive_usage SET activated = 1 WHERE account_id = ? AND activated = 0 AND EXISTS (
             SELECT 1 FROM drive_entries WHERE account_id = ? AND id = ?
@@ -254,9 +271,9 @@ export class Library {
       this.signals.d1(activated.meta);
       if (activated.meta.changes === 1) this.signals.activation();
       const row = published.results[0];
-      if (!row) return this.find(id);
+      if (!row) return reuseOnly ? problem('incomplete') : this.find(id);
       this.signals.upload('completed', row.size);
-      return ok(entry(row));
+      return { ...ok(entry(row)), objectKey: row.objectKey };
     } catch (error) {
       return writeProblem(error);
     }

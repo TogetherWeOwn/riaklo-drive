@@ -16,6 +16,7 @@ type DiscardOutcome = 'cancelled' | 'expired';
 type UploadState = {
   owner: Owner;
   uploadId?: string;
+  stagingKey?: string;
   parts: { digest: string; etag?: string }[];
   startFailed?: boolean;
   // Persist deletion intent before the first destructive S3 call.
@@ -149,7 +150,11 @@ export class TransferUpload extends DurableObject<Binding> {
       const library = this.library(owner);
       const row = await library.transfer(owner.id);
       if (!row) return problem('missing');
-      if (row.pendingSize === null) return library.find(owner.id);
+      if (row.pendingSize === null) {
+        const saved = await this.ctx.storage.get<UploadState>('upload');
+        if (saved?.stagingKey) await this.finishPublished(saved, row.objectKey);
+        return library.find(owner.id);
+      }
       if (row.addedAt + UPLOAD_LIFETIME <= Date.now()) return problem('expired');
       if (allowance !== undefined && await this.overAllowance(library, allowance)) return problem('quota');
       const state = await this.ctx.storage.get<UploadState>('upload');
@@ -161,15 +166,49 @@ export class TransferUpload extends DurableObject<Binding> {
         if (!state.uploadId || parts.length !== Math.ceil(size / PART_BYTES)) return problem('incomplete');
         completion = { uploadId: state.uploadId, body: JSON.stringify({ size, parts }) };
       }
+      // The fixed-size parts and ordered server-computed SHA-256 digests identify
+      // the content without buffering the file. The size also binds the last part.
+      const hash = await partDigest(new TextEncoder().encode(
+        `v1:${size}:${state.parts.map(({ digest }) => digest).join('')}`
+      ).buffer);
+      if (!state.stagingKey) {
+        state.stagingKey = row.objectKey;
+        await this.save(state);
+      }
+      const reused = await library.publish(owner.id, hash, true);
+      if (reused.ok) {
+        await this.finishPublished(state, reused.objectKey);
+        return ok(reused.value);
+      }
+      if (reused.problem !== 'incomplete') return reused;
       try {
         await this.storage().request<null>(row.objectKey, completion ? 'POST' : 'PUT', completion);
       } catch {
         return problem('unavailable');
       }
-      const result = await library.publish(owner.id);
-      if (result.ok) await this.ctx.storage.delete('upload');
-      return result;
+      const result = await library.publish(owner.id, hash);
+      if (!result.ok) return result;
+      await this.finishPublished(state, result.objectKey);
+      return ok(result.value);
     });
+  }
+
+  private async finishPublished(state: UploadState, publishedKey?: string) {
+    try {
+      const key = state.stagingKey;
+      // The alarm may recover after publication committed but its reply was lost.
+      // Once the staging key has no references, nothing can attach it again.
+      if (key && (publishedKey === undefined
+        ? !await this.library(state.owner).referencesObject(key)
+        : key !== publishedKey)) {
+        await this.storage().discard(key, state.uploadId);
+      }
+      await this.ctx.storage.delete('upload');
+      return true;
+    } catch {
+      await this.ctx.storage.setAlarm(Date.now() + CLEANUP_RETRY);
+      return false;
+    }
   }
 
   abort(owner: Owner, outcome: DiscardOutcome = 'cancelled') {
@@ -196,9 +235,7 @@ export class TransferUpload extends DurableObject<Binding> {
       state.discarding = true;
       state.discardOutcome ??= outcome;
       await this.save(state);
-      if (state.uploadId) await this.storage().request<null>(row.objectKey, 'DELETE', { uploadId: state.uploadId });
-      // Completion may have succeeded at S3 before publication failed at D1.
-      await this.storage().request<null>(row.objectKey, 'DELETE');
+      await this.storage().discard(row.objectKey, state.uploadId);
       await this.ctx.storage.put('discarded', true);
     }
     if (await library.discard(owner.id) && state.discardOutcome) {
@@ -213,7 +250,9 @@ export class TransferUpload extends DurableObject<Binding> {
       const state = await this.ctx.storage.get<UploadState>('upload');
       if (state) {
         const result = await this.discardWithRetry(state.owner, 'expired');
-        if (!result.ok && result.problem === 'unavailable') return;
+        if (!result.ok) {
+          if (result.problem === 'unavailable' || !await this.finishPublished(state)) return;
+        }
       }
       await this.ctx.storage.deleteAll();
     });

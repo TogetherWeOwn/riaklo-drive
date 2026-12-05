@@ -93,8 +93,10 @@ export default {
     }
     if (!env.DRIVE_SIGNALS || !env.DRIVE_LIBRARY) return;
     const result = await env.DRIVE_LIBRARY.prepare(`
-      SELECT coalesce(sum(size), 0) AS bytes FROM drive_entries
-      WHERE object_key IS NOT NULL AND pending_size IS NULL
+      SELECT coalesce(sum(size), 0) AS bytes FROM (
+        SELECT max(size) AS size FROM drive_entries
+        WHERE object_key IS NOT NULL AND pending_size IS NULL GROUP BY object_key
+      )
     `).all<{ bytes: number }>();
     signals.d1(result.meta);
     signals.stored(result.results[0].bytes);

@@ -26,6 +26,12 @@ export class Storage {
     return response.json<T>();
   }
 
+  async discard(objectKey: string, uploadId?: string) {
+    if (uploadId) await this.request<null>(objectKey, 'DELETE', { uploadId });
+    // Completion may have succeeded at S3 before its result reached the caller.
+    await this.request<null>(objectKey, 'DELETE');
+  }
+
   async download(row: { objectKey: string; name: string; size: number }, range?: ByteRange) {
     try {
       const url = await this.request<string>(row.objectKey, 'GET');

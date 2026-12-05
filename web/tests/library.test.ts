@@ -7,7 +7,7 @@ import { type Result } from '../src/lib/drive.ts';
 
 const fixture = readFileSync(new URL('./fixtures/library.sql', import.meta.url), 'utf8');
 const scaleFixture = readFileSync(new URL('./fixtures/library-scale-local.sql', import.meta.url), 'utf8');
-const schema = ['0001_library', '0002_transfers', '0003_lifecycle', '0004_activation', '0005_abuse', '0007_beta_enrollment'].map((migration) =>
+const schema = ['0001_library', '0002_transfers', '0003_lifecycle', '0004_activation', '0005_abuse', '0007_beta_enrollment', '0012_content_reuse'].map((migration) =>
   readFileSync(new URL(`../migrations/${migration}.sql`, import.meta.url), 'utf8')
 ).join('\n');
 const memberA = '4fb28b99-fb58-4396-8ca6-cc8450dee650';
