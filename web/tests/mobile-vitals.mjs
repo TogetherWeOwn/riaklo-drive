@@ -63,8 +63,10 @@ try {
       }
     ]
   });
-  assert.ok(report.every(({ p75 }) => p75.blockingCss === 0), 'First render requires a stylesheet fetch');
-  assert.ok(report.filter(({ route }) => route === '/support').every(({ p75 }) => p75.js === 0), 'Help requires hydration');
+  assert.ok(report.every(({ visits }) => visits.every(({ blockingCss }) => blockingCss === 0)),
+    'First render requires a stylesheet fetch');
+  assert.ok(report.filter(({ route }) => route === '/support').every(({ visits }) => visits.every(({ js }) => js === 0)),
+    'Help requires hydration');
   if (MOBILE_REPORT) await writeFile(MOBILE_REPORT, JSON.stringify(report, null, 2) + '\n');
 } finally {
   await worker?.dispose();
