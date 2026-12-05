@@ -67,6 +67,7 @@ try {
   const worker = await runtime.getWorker('web');
   const { origin } = await runtime.ready;
   if (process.argv.includes('--duplicates')) {
+    // Use --baseline with a Worker bundle built before content reuse.
     await proveDuplicateCopies(origin, keys, db, worker, fake, process.argv.includes('--baseline'));
   } else if (readLatency) {
     for (const fixture of ['library', 'library-scale-local']) {
