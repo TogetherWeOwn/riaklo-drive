@@ -6,6 +6,7 @@ import { routeLabel, Signals } from './src/lib/server/signals';
 import { purgeExpired } from './src/lib/server/lifecycle';
 import { receiveCoreClosures } from './src/lib/server/core-closures';
 import { Storage } from './src/lib/server/storage';
+import { stripeCheckoutOrigin } from './src/lib/server/paid-pilot';
 import type { WorkerEnv } from './src/lib/server/core';
 import errorPage from './src/error.html';
 // The Cloudflare adapter generates this module during the SvelteKit build.
@@ -149,7 +150,7 @@ export default {
       formRedirectOrigins.push(env.DRIVE_CORE_ISSUER);
     }
     if (pathname === '/' && env.DRIVE_PAID_PILOT_ENABLED === 'true') {
-      formRedirectOrigins.push('https://checkout.stripe.com');
+      formRedirectOrigins.push(stripeCheckoutOrigin);
     }
     const nonce = secureResponse(response.headers, formRedirectOrigins);
     if (cleanup || request.method === 'HEAD') return response;
