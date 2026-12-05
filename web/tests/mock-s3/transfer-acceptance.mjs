@@ -85,7 +85,7 @@ export function s3Fixture(access) {
     }
     const object = objects.get(key);
     if (!object) return error(response, 404, 'NoSuchKey');
-    if (method === 'GET' && consume('latency_timeout')) {
+    if (method === 'GET' && consume('delayed_504')) {
       await setTimeout(125);
       return error(response, 504, 'GatewayTimeout');
     }

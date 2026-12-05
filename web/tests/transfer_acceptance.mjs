@@ -159,14 +159,14 @@ async function workload(origin, keys, local, pending) {
     'Resume did not publish exactly one visible file');
   const multipartUpload = performance.now() - uploadStarted;
   if (local) {
-    local.arm('latency_timeout');
+    local.arm('delayed_504');
     const before = performance.now();
     const response = await returning('/api/download/' + resume.id, { headers: { accept: 'text/html' } });
     assert.equal(response.status, 503);
     const body = await response.text();
-    faultRequests.latency_timeout = response.headers.get('x-request-id');
-    assert.ok(body.includes(faultRequests.latency_timeout));
-    assert.match(body, /Retry the download from your files/);
+    faultRequests.delayed_504 = response.headers.get('x-request-id');
+    assert.ok(body.includes(faultRequests.delayed_504));
+    assert.match(body, /Try the download again/);
     assert.ok(performance.now() - before >= 100, 'S3 latency was not observed');
   }
   results.push({ upload: multipartUpload, ...await download(returning, resume.id, bytes) });
@@ -236,19 +236,25 @@ export async function proveTransfers(origin, keys, local) {
   const pending = new Set();
   try {
     return await workload(origin, keys, local, pending);
-  } finally {
-    if (!local && pending.size) {
+  } catch (workloadError) {
+    if (local || !pending.size) throw workloadError;
+    const cleanupErrors = [];
+    try {
       const send = await member(origin, keys.PREVIEW_KEY);
-      const failures = [];
       for (const id of pending) {
         try {
           await cancelUpload({ id }, send);
         } catch (error) {
-          if (!(error instanceof UploadError && error.status === 404)) failures.push(error);
+          if (!(error instanceof UploadError && error.status === 404)) cleanupErrors.push(error);
         }
       }
-      if (failures.length) throw new AggregateError(failures, 'Hosted pending upload cleanup failed');
+    } catch (error) {
+      cleanupErrors.push(error);
     }
+    if (cleanupErrors.length) {
+      throw new AggregateError([workloadError, ...cleanupErrors], 'Hosted transfer and cleanup failed');
+    }
+    throw workloadError;
   }
 }
 
