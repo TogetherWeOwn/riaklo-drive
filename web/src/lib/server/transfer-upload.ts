@@ -58,13 +58,18 @@ export class TransferUpload extends DurableObject<Binding> {
       if (input.size > MAX_TRANSFER_BYTES) return problem('tooLarge');
       const owner = { accountId, id: input.id };
       const library = this.library(owner);
-      let row = await library.transfer(input.id);
+      const [row, discarded, saved] = await Promise.all([
+        library.transfer(input.id),
+        this.ctx.storage.get('discarded'),
+        this.ctx.storage.get<UploadState>('upload')
+      ]);
       if (row && row.pendingSize === null) return problem('duplicate');
       if (row && row.addedAt + UPLOAD_LIFETIME <= Date.now()) return problem('expired');
-      if (await this.ctx.storage.get('discarded')) return problem('expired');
-      const state = await this.ctx.storage.get<UploadState>('upload') ?? { owner, parts: [] };
+      if (discarded) return problem('expired');
+      const state: UploadState = saved ?? { owner, parts: [] };
       if (state.discarding) return problem('expired');
       if (state.startFailed) return problem('unavailable');
+      const objectKey = row?.objectKey ?? crypto.randomUUID();
       if (row) {
         if (row.name !== name || row.parent !== input.parent || row.pendingSize !== input.size) {
           return problem('duplicate');
@@ -76,15 +81,13 @@ export class TransferUpload extends DurableObject<Binding> {
       } else {
         await this.ctx.storage.setAlarm(Date.now() + UPLOAD_LIFETIME);
         await this.save(state);
-        const reserved = await library.reserve({ ...input, name }, crypto.randomUUID(), storageLimit);
+        const reserved = await library.reserve({ ...input, name }, objectKey, storageLimit);
         if (!reserved.ok) return reserved;
         new Signals(this.env.DRIVE_SIGNALS).upload('started');
-        row = await library.transfer(input.id);
-        if (!row) throw new Error('Missing upload reservation');
       }
       if (!state.uploadId && input.size > 0) {
         try {
-          state.uploadId = await this.storage().request<string>(row.objectKey, 'POST');
+          state.uploadId = await this.storage().request<string>(objectKey, 'POST');
         } catch {
           // No part can be sent before initiation succeeds. Set the retry alarm
           // before D1 cleanup so an interrupted request can release the reservation.

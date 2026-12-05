@@ -114,9 +114,17 @@ try {
   await audit('Preview sign-in');
   const key = page.getByLabel('Preview key');
   await tabTo(page, key);
+  await page.keyboard.insertText('incorrect-preview-key');
+  await page.keyboard.press('Enter');
+  const signInError = page.getByText('Sign-in could not finish.', { exact: false });
+  await signInError.waitFor();
+  assert.match(await signInError.textContent(), /Request ID [a-f0-9-]{36}/);
+  await page.getByRole('button', { name: 'Retry sign-in' }).waitFor();
+  await key.fill('');
   await page.keyboard.insertText(previewKey);
   await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'No files yet' }).waitFor();
 
   await audit('File library');
   await page.reload();
@@ -140,6 +148,25 @@ try {
   assert.equal(await folder.evaluate((button) => document.activeElement === button), true);
 
   const upload = page.getByRole('button', { name: 'Upload file' });
+  const failedCommands = new Map([['start', crypto.randomUUID()], ['complete', crypto.randomUUID()]]);
+  const requestIds = new Map(failedCommands);
+  let quotaFull = true;
+  await page.route('**/api/upload', async (route) => {
+    const { operation } = route.request().postDataJSON();
+    if (operation === 'start' && quotaFull) {
+      quotaFull = false;
+      await route.fulfill({ status: 409, json: { problem: 'quota', requestId: crypto.randomUUID() } });
+      return;
+    }
+    const requestId = failedCommands.get(operation);
+    if (!requestId) {
+      await route.continue();
+      return;
+    }
+    failedCommands.delete(operation);
+    await route.fulfill({ status: 503, headers: { 'x-request-id': requestId },
+      json: { message: 'Test failure.' } });
+  });
   let firstPart = true;
   const secondPart = Promise.withResolvers();
   await page.route('**/api/upload/*/*', async (route) => {
@@ -152,17 +179,29 @@ try {
     await route.continue();
   });
   const filename = 'Synthetic-' + 'longfilename'.repeat(7) + '.txt';
-  const chooser = page.waitForEvent('filechooser');
-  await tabTo(page, upload);
+  async function pickFile() {
+    const chooser = page.waitForEvent('filechooser');
+    await tabTo(page, upload);
+    await page.keyboard.press('Enter');
+    await (await chooser).setFiles({
+      name: filename, mimeType: 'text/plain', buffer: Buffer.alloc(6 * 1024 * 1024, 97)
+    });
+  }
+  await pickFile();
+  await page.getByRole('alert').filter({ hasText: 'Select Upload file to choose a file that fits.' }).waitFor();
+  assert.equal(await upload.isEnabled(), true);
+  await pickFile();
+  const retry = page.getByRole('button', { name: 'Retry upload' });
+  const startError = page.getByRole('alert').filter({ hasText: 'Could not start the upload.' });
+  await startError.waitFor();
+  assert.ok((await startError.textContent()).includes(requestIds.get('start')));
+  await tabTo(page, retry);
   await page.keyboard.press('Enter');
-  await (await chooser).setFiles({
-    name: filename, mimeType: 'text/plain', buffer: Buffer.alloc(6 * 1024 * 1024, 97)
-  });
   const error = page.getByRole('alert').filter({ hasText: 'Could not send file data' });
   await error.waitFor();
-  assert.match(await error.textContent(), /[a-f0-9-]{36}/);
+  assert.match(await error.textContent(), /Client request ID [a-f0-9-]{36}/);
+  assert.match(await error.textContent(), /Select Retry upload to continue/);
   await audit('Upload error');
-  const retry = page.getByRole('button', { name: 'Retry upload' });
   await tabTo(page, retry);
   await page.keyboard.press('Enter');
   try {
@@ -173,6 +212,10 @@ try {
   } finally {
     secondPart.resolve();
   }
+  const finishError = page.getByRole('alert').filter({ hasText: 'Could not finish saving the file.' });
+  await finishError.waitFor();
+  assert.ok((await finishError.textContent()).includes(requestIds.get('complete')));
+  await retry.click();
   await page.getByRole('status').filter({ hasText: 'Uploaded ' + filename }).waitFor();
   await audit('Populated library');
   const row = page.getByRole('row').filter({ hasText: filename });

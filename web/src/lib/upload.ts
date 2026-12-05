@@ -27,8 +27,9 @@ export class UploadError extends Error {
 }
 
 async function send<T>(step: UploadStep, url: string, request: RequestInit, fetcher: typeof fetch): Promise<T> {
-  const response = await fetcher(url, request).catch(() => {
-    throw new UploadError(step, 'Check your connection.', null, 0);
+  const signal = step === 'transfer' ? undefined : AbortSignal.timeout(30_000);
+  const response = await fetcher(url, { ...request, signal }).catch(() => {
+    throw new UploadError(step, signal?.aborted ? 'The request timed out.' : 'Check your connection.', null, 0);
   });
   const requestId = response.headers.get('x-request-id');
   if (!response.ok) {

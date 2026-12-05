@@ -27,7 +27,7 @@ export async function boundedBody(request: Request, limit: number) {
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (done) return bytes.buffer.slice(0, length);
+      if (done) return length === limit ? bytes.buffer : bytes.buffer.slice(0, length);
       if (length + value.byteLength > limit) {
         await reader.cancel();
         return;

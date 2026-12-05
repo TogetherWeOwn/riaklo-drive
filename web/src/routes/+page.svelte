@@ -8,6 +8,8 @@
   import RequestReference from '#lib/RequestReference.svelte';
   import type { PageProps } from './$types';
 
+  type FileStep = UploadStep | 'refresh';
+
   let { data, form }: PageProps = $props();
   let dialog = $state<HTMLDialogElement>();
   let resume = $state<Pick<UploadInput, 'id' | 'name' | 'size'>>();
@@ -29,7 +31,7 @@
   let canRetry = $state(false);
   let handledDialogErrorId = $state<string>();
   let dialogError = $state<{ message: string; requestId: string }>();
-  let uploadProblem = $state<{ message: string; requestId: string; local: boolean }>();
+  let uploadProblem = $state<{ message: string; requestId: string; local: boolean; retryFiles: boolean }>();
   const listing = $derived(data.workspace?.listing);
   const transfers = $derived(data.workspace?.mode === 'transfers' ? data.workspace.listing : null);
   const library = $derived(data.workspace?.mode === 'library' ? data.workspace : null);
@@ -40,6 +42,9 @@
   const writable = $derived(!data.readOnly && !library?.closure);
   const folder = $derived(listing?.path.at(-1)?.id ?? null);
   const title = $derived(listing?.path.at(-1)?.name ?? 'My files');
+  const firstUpload = $derived(!!uploads && writable && !folder && !moving && !listing?.entries.length &&
+    !uploads.pendingUploads.some((pending) => pending.id !== attempt?.id) &&
+    !library?.listing.previous && !library?.listing.next);
   function folderUrl(id: string | null, moveId: string | null | undefined = moving?.id, page?: { key: 'before' | 'after'; value: string }) {
     const params = new URLSearchParams();
     if (id) params.set('folder', id);
@@ -101,14 +106,20 @@
     }
   };
 
-  const submitSignIn: SubmitFunction = ({ cancel }) => {
+  const submitSignIn: SubmitFunction = ({ cancel, controller }) => {
     if (signingIn) {
       cancel();
       return;
     }
     signingIn = true;
     signInError = undefined;
+    const deadline = window.setTimeout(() => {
+      controller.abort();
+      signInError = { requestId: crypto.randomUUID(), local: true };
+      signingIn = false;
+    }, 30_000);
     return async ({ result, update }) => {
+      window.clearTimeout(deadline);
       try {
         if (result.type === 'error') {
           const requestId = result.error?.requestId;
@@ -120,36 +131,42 @@
           if (result.type === 'failure' && result.data?.problem === 'forbidden') previewKey?.focus();
           if (result.type === 'failure' && result.data?.problem === 'inviteInvalid') inviteCode?.focus();
         }
+      } catch {
+        signInError = { requestId: crypto.randomUUID(), local: true };
       } finally {
         signingIn = false;
       }
     };
   };
 
-  const failedStep: Record<UploadStep, string> = {
+  const failedStep: Record<FileStep, string> = {
     prepare: 'Could not start the upload.',
     verify: 'Could not verify the selected file.',
     transfer: 'Could not send file data.',
     finish: 'Could not finish saving the file.',
-    discard: 'Could not discard the upload.'
+    discard: 'Could not discard the upload.',
+    refresh: 'Could not reopen your files.'
   };
 
-  function showUploadError(error: unknown, fallback: UploadStep) {
+  function showUploadError(error: unknown, fallback: FileStep, recovery = '') {
     const response = error instanceof UploadError ? error : null;
-    const message = response?.message ?? 'Try again.';
+    const step = response?.step ?? fallback;
+    const detail = response?.problem === 'expired' ? 'This upload has expired.' : response?.message;
+    const message = [failedStep[step], detail, recovery].filter(Boolean).join(' ');
     uploadProblem = {
-      message: failedStep[response?.step ?? fallback] + ' ' + message,
+      message,
       requestId: response?.requestId ?? crypto.randomUUID(),
-      local: !response?.requestId
+      local: !response?.requestId,
+      retryFiles: step === 'refresh'
     };
   }
 
   async function sendUpload(invoker?: HTMLElement) {
     const current = attempt;
     if (!current || !writable) return;
-    transfer = invoker ? 'retrying' : 'uploading';
+    transfer = transfer === 'failed' ? 'retrying' : 'uploading';
     status = '';
-    uploadStatus = `Uploading ${current.file.name}.`;
+    uploadStatus = !current.ticket ? 'Preparing upload.' : current.sent === current.file.size ? 'Saving file.' : 'Sending file data.';
     uploadProblem = undefined;
     try {
       let refreshReservation = !!library?.quota && !current.ticket;
@@ -157,11 +174,13 @@
       const file = await uploadFile(current, (count) => {
         sent = count;
         const nextMilestone = Math.floor(count / Math.max(current.file.size, 1) * 4);
-        if (nextMilestone > milestone) {
+        if (count === current.file.size) {
+          uploadStatus = 'Saving file.';
+        } else if (nextMilestone > milestone) {
           milestone = nextMilestone;
-          uploadStatus = count === current.file.size
-            ? `Saving ${current.file.name}.`
-            : `${Math.floor(count * 100 / current.file.size)}% uploaded.`;
+          uploadStatus = `${Math.floor(count * 100 / current.file.size)}% uploaded.`;
+        } else if (uploadStatus === 'Preparing upload.') {
+          uploadStatus = 'Sending file data.';
         }
         if (refreshReservation) {
           refreshReservation = false;
@@ -174,19 +193,31 @@
     } catch (error) {
       const response = error instanceof UploadError ? error : null;
       canRetry = !response || response.status === 0 || response.problem === 'incomplete' ||
+        (response.problem === 'quota' && !!current.ticket) ||
         (response.status >= 500 && response.problem !== 'readOnly');
       if (response?.problem === 'incomplete') current.ticket = undefined;
-      if (response?.problem === 'partMismatch' || response?.problem === 'readOnly' ||
-          response?.status === 401 || (!canRetry && !current.ticket)) {
+      if (response?.problem === 'partMismatch' || response?.problem === 'readOnly' || response?.problem === 'expired' ||
+          response?.problem === 'missing' || response?.status === 401 || (!canRetry && !current.ticket)) {
         attempt = undefined;
       }
       transfer = attempt ? 'failed' : 'idle';
-      showUploadError(error, 'transfer');
+      let recovery = '';
+      if (attempt) {
+        recovery = canRetry ? 'Select Retry upload to continue.' : 'Discard this attempt, then select Upload file to try again.';
+      } else if (response?.problem === 'quota') {
+        recovery = 'Select Upload file to choose a file that fits.';
+      } else if (response?.problem !== 'partMismatch' && response?.problem !== 'readOnly' && response?.status !== 401) {
+        recovery = 'Select Upload file to try again.';
+      }
+      showUploadError(error, 'transfer', recovery);
     } finally {
       uploadStatus = '';
     }
-    if (library?.quota) await invalidateAll().catch(() => {});
-    else if (!attempt) await invalidateAll();
+    if (library?.quota || !attempt) {
+      await invalidateAll().catch((error: unknown) => {
+        if (!uploadProblem) showUploadError(error, 'refresh');
+      });
+    }
     await focusAfterUpload(invoker);
   }
 
@@ -225,7 +256,7 @@
     }
     attempt = { file, parent: folder, id: pending?.id ?? crypto.randomUUID(), sent: 0 };
     sent = 0;
-    await sendUpload();
+    await sendUpload(uploadButton);
   }
 
   async function discardUpload() {
@@ -243,7 +274,7 @@
     } catch (error) {
       if (error instanceof UploadError && error.status >= 400 && error.status < 500) attempt = undefined;
       transfer = attempt ? 'failed' : 'idle';
-      showUploadError(error, 'discard');
+      showUploadError(error, 'discard', attempt ? 'Select Discard upload again.' : 'Reload your files to check for pending uploads.');
     } finally {
       uploadStatus = '';
       await focusAfterUpload(focused);
@@ -260,9 +291,16 @@
     {#if uploadProblem}
       <p class="notice error">{uploadProblem.message}
         <small><RequestReference requestId={uploadProblem.requestId} local={uploadProblem.local} /></small>
+        {#if uploadProblem.retryFiles}
+          <a href={folderUrl(folder)} data-sveltekit-reload>Retry opening files</a>
+        {/if}
       </p>
     {/if}
   </div>
+{/snippet}
+
+{#snippet uploadAction()}
+  <button type="button" class="primary" aria-disabled={!!attempt} bind:this={uploadButton} onclick={() => chooseFile()}>Upload file</button>
 {/snippet}
 
 {#snippet plan(active: 'drive' | 'bundle' | null)}
@@ -343,7 +381,7 @@
           <div class="actions">
             <button type="button" class="secondary" onclick={() => show('folder')}>New folder</button>
             {#if uploads}
-              <button type="button" class="primary" aria-disabled={!!attempt} bind:this={uploadButton} onclick={() => chooseFile()}>Upload file</button>
+              {#if !firstUpload}{@render uploadAction()}{/if}
               <input type="file" aria-label="Choose a file to upload" hidden bind:this={uploadInput} onchange={pick} />
             {/if}
           </div>
@@ -382,8 +420,7 @@
       {/if}
 
       {@render uploadNotice()}
-      <div role="status" class="visually-hidden">{uploadStatus}</div>
-      <div role="status">{#if status}<p class="notice">{status}</p>{/if}</div>
+      <div role="status">{#if uploadStatus || status}<p class="notice">{uploadStatus || status}</p>{/if}</div>
       <div role="status">
         {#if form && form.action !== 'signIn' && !form.requestId}<p class="notice">{form.message}</p>{/if}
       </div>
@@ -464,11 +501,17 @@
               No items on this page
             {:else if moving}
               No subfolders
+            {:else if firstUpload}
+              No files yet
             {:else}
               {uploads?.pendingUploads.length ? 'No completed files' : 'This folder is empty'}
             {/if}
           </h2>
-          {#if !moving && writable}<p>{uploads ? 'Upload a file or create a folder here.' : 'Create a folder here.'}</p>{/if}
+          {#if firstUpload}
+            {@render uploadAction()}
+          {:else if !moving && writable}
+            <p>{uploads ? 'Upload a file or create a folder here.' : 'Create a folder here.'}</p>
+          {/if}
         </div>
       {/if}
       {#if library && (library.listing.previous || library.listing.next)}
@@ -560,7 +603,7 @@
               <small><RequestReference requestId={signInError.requestId} local={signInError.local} /></small>
             </p>
           {:else if form?.requestId}
-            <p class="notice error">{form.message} <small><RequestReference requestId={form.requestId} /></small></p>
+            <p class="notice error">Sign-in could not finish. {form.message} <small><RequestReference requestId={form.requestId} /></small></p>
           {/if}
         </div>
         <button type="submit" class="primary" disabled={signingIn}>
