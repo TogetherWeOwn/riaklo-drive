@@ -64,9 +64,13 @@ def prove(base, revision=None):
         assert body == b"" and redirected["Location"] == path + "#", path
         assert redirected["Referrer-Policy"] == "no-referrer", path
         assert redirected["Cache-Control"] == "no-store", path
+        assert redirected["X-Content-Type-Options"] == "nosniff", path
         assert redirected["X-Request-ID"] != request_id, path
     rejected, headers = request("/support%2Freport" + crafted, 400, method="POST")
     assert headers["Location"] is None
+    assert headers["Cache-Control"] == "no-store"
+    assert headers["Referrer-Policy"] == "no-referrer"
+    assert headers["X-Content-Type-Options"] == "nosniff"
     assert rejected == f"Use the support page URL.\nRequest ID {headers['X-Request-ID']}".encode()
 
     def submission_id(page):
