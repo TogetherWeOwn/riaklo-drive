@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import tempfile
 import time
@@ -96,11 +97,15 @@ def smoke(origin, sha, rum_token):
     health = json.loads(body)
     if health.get("status") != "ok" or health.get("revision") != sha:
         raise RuntimeError("Web health did not report the candidate SHA")
-    for path, status in (("/", 200), ("/data", 401), ("/release-proof-missing", 404)):
+    pages = (
+        ("/", 200), ("/support", 200), ("/support/contact", 200), ("/support/export", 200),
+        ("/support/report", 200), ("/data", 401), ("/release-proof-missing", 404),
+    )
+    for path, status in pages:
         headers, body = smoke_request(origin, path, status)
         if headers.get("X-App-Revision") != sha or not headers.get("Content-Type", "").startswith("text/html"):
             raise RuntimeError(f"{path} did not serve HTML from the candidate SHA")
-        if rum_token and (body.count(BEACON) != 1 or rum_token.encode() not in body):
+        if body.count(BEACON) != 1 or rum_token.encode() not in body:
             raise RuntimeError(f"{path} did not inject the expected Web Analytics beacon")
         if status >= 400:
             request_id = str(uuid.UUID(headers["X-Request-ID"]))
@@ -143,6 +148,13 @@ def stage(config, sha, site_key, rum_token):
         cleanup.callback(cf, "DELETE", scripts["web"], statuses=delete_statuses)
         deploy(api)
         deploy(web, rum_token=rum_token)
+        for role, script in scripts.items():
+            _, settings = cf("GET", f"{script}/settings")
+            observability = settings.get("observability") or {}
+            if not (observability.get("enabled") and observability.get("logs", {}).get("enabled")
+                    and observability.get("traces", {}).get("enabled")):
+                raise RuntimeError(f"The test {role} Worker must enable Workers Logs and Traces")
+        print("Workers Logs and Traces are enabled on both test Workers.", flush=True)
         headers, body = smoke_request(f"https://{api['name']}.{subdomain}.workers.dev", "/not-found", 404)
         api_request_id = str(uuid.UUID(headers["X-Request-ID"]))
         if f"request ID {api_request_id}".encode() not in body:
@@ -169,7 +181,7 @@ def main():
     if args.target == "test":
         if not re.fullmatch(r"drive[a-z0-9]{1,30}", args.site_key):
             parser.error("The test site needs a Drive row key")
-        stage(config, sha, args.site_key, token)
+        stage(config, sha, args.site_key, token or secrets.token_hex(16))
         return
     if (os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_SHA") != sha
             or os.environ.get("DRIVE_CORE_PROD_LIVE") != "true"):
