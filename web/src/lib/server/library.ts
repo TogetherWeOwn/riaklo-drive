@@ -176,6 +176,8 @@ export class Library {
       WHERE account_id = ?1 AND id = ?2 AND object_key IS NOT NULL AND pending_size IS NULL
         AND trash_root IS NULL AND purge_attempt_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM drive_closures c WHERE c.account_id = e.account_id AND c.delete_after <= ?3)
+        AND NOT EXISTS (SELECT 1 FROM drive_disabled d
+          WHERE d.target = 'file' AND d.account_id = e.account_id AND d.target_id = e.id)
     `).bind(this.accountId, id, now));
   }
 

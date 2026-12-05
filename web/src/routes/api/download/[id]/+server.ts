@@ -1,4 +1,3 @@
-import { isDisabled } from '$lib/server/abuse';
 import { redirect } from '@sveltejs/kit';
 import { problem } from '$lib/drive';
 import { activeSession, previewWorkspace } from '$lib/server/core';
@@ -15,8 +14,6 @@ export const GET: RequestHandler = async (event) => {
   const grant = event.url.searchParams.get('grant');
   if (session.mode === 'library') {
     if (!session.uploads) return unwrap(problem('unavailable'), event);
-    const db = event.platform?.env.DRIVE_LIBRARY;
-    if (!db || await isDisabled(db, 'file', session.member.accountId, id)) return unwrap(problem('missing'), event);
     if (grant !== null) return unwrap(problem('missing'), event);
     return storageAttachment(await session.uploads.download(id), event, start, 'file');
   }

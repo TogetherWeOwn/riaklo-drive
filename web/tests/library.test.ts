@@ -6,7 +6,7 @@ import { Library, parseLibraryPage } from '../src/lib/server/library.ts';
 import { type Result } from '../src/lib/drive.ts';
 
 const fixture = readFileSync(new URL('./fixtures/library.sql', import.meta.url), 'utf8');
-const schema = ['0001_library', '0002_transfers', '0003_lifecycle', '0004_activation'].map((migration) =>
+const schema = ['0001_library', '0002_transfers', '0003_lifecycle', '0004_activation', '0005_abuse'].map((migration) =>
   readFileSync(new URL(`../migrations/${migration}.sql`, import.meta.url), 'utf8')
 ).join('\n');
 const memberA = '4fb28b99-fb58-4396-8ca6-cc8450dee650';
@@ -150,6 +150,28 @@ test('pending uploads reserve an owner-scoped entry and publish its size exactly
   assert.deepEqual(await a.pending(id(3)), []);
   await a.discard(input.id);
   assert.deepEqual(value(await a.find(input.id)), published);
+});
+
+test('download lookup applies the latest file moderation action within the owning account', async (t) => {
+  const { a, b, sqlite } = setup(t);
+  const input = { id: id(7), parent: null, name: 'Moderated file.txt', size: 20 };
+  const key = crypto.randomUUID();
+  value(await a.reserve(input, key));
+  value(await a.publish(input.id));
+  value(await b.reserve(input, crypto.randomUUID()));
+  value(await b.publish(input.id));
+  const now = Date.now();
+  const action = sqlite.prepare(`
+    INSERT INTO drive_abuse_actions (target, account_id, target_id, disabled, actor, request_id, created_at)
+    VALUES ('file', ?, ?, ?, 'test-operator', ?, ?)
+  `);
+
+  assert.equal((await a.downloadable(input.id, now))?.objectKey, key);
+  action.run(memberA, input.id, 1, crypto.randomUUID(), now);
+  assert.equal(await a.downloadable(input.id, now), null);
+  assert.ok(await b.downloadable(input.id, now));
+  action.run(memberA, input.id, 0, crypto.randomUUID(), now);
+  assert.equal((await a.downloadable(input.id, now))?.objectKey, key);
 });
 
 test('pending upload capacity is shared across folders and scoped to the account', async (t) => {
