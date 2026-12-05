@@ -19,13 +19,13 @@ function sample(values) {
   return { p50: at(.5), p95: at(.95), max: at(1) };
 }
 
-async function member(origin, key) {
+export async function member(origin, key, timeout = 30_000) {
   let cookie;
   const send = async (path, init = {}) => {
     const headers = new Headers(init.headers);
     headers.set('origin', origin);
     if (cookie) headers.set('cookie', cookie);
-    const response = await fetch(origin + path, { ...init, headers, redirect: 'manual', signal: AbortSignal.timeout(30_000) });
+    const response = await fetch(origin + path, { ...init, headers, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
     const requestId = response.headers.get('x-request-id');
     assert.match(requestId ?? '', /^[a-f0-9-]{36}$/, 'Missing request ID');
     if (!response.ok && path.startsWith('/api/upload')) {
@@ -151,6 +151,18 @@ async function workload(origin, keys, local, pending) {
   assert.equal(published.id, resume.id);
   assert.equal(published.size, bytes.length);
   assert.deepEqual(await command(returning, 'complete', resume.id), published);
+  const replay = { ...resume, ticket: undefined, sent: 0 };
+  assert.deepEqual(await uploadFile(replay, ignoreProgress, (path, init) => {
+    assert.equal(path, '/api/upload');
+    assert.equal(JSON.parse(init.body).operation, 'start');
+    return returning(path, init);
+  }), published);
+  const changed = await returning('/api/upload', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ operation: 'start', id: resume.id, name: resume.file.name, parent: null, size: bytes.length + 1 })
+  });
+  assert.equal(changed.status, 409);
+  await changed.body?.cancel();
   const listing = await returning('/', { headers: { accept: 'text/html' } });
   assert.equal(listing.status, 200);
   const page = await listing.text();

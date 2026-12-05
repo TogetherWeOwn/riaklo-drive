@@ -63,7 +63,13 @@ export class TransferUpload extends DurableObject<Binding> {
         this.ctx.storage.get('discarded'),
         this.ctx.storage.get<UploadState>('upload')
       ]);
-      if (row && row.pendingSize === null) return problem('duplicate');
+      if (row && (row.name !== name || row.parent !== input.parent || (row.pendingSize ?? row.size) !== input.size)) {
+        return problem('duplicate');
+      }
+      if (row?.pendingSize === null) {
+        const completed = await library.find(input.id);
+        return completed.ok ? ok({ id: input.id, partBytes: PART_BYTES, completed: completed.value }) : completed;
+      }
       if (row && row.addedAt + UPLOAD_LIFETIME <= Date.now()) return problem('expired');
       if (discarded) return problem('expired');
       const state: UploadState = saved ?? { owner, parts: [] };
@@ -71,9 +77,6 @@ export class TransferUpload extends DurableObject<Binding> {
       if (state.startFailed) return problem('unavailable');
       const objectKey = row?.objectKey ?? crypto.randomUUID();
       if (row) {
-        if (row.name !== name || row.parent !== input.parent || row.pendingSize !== input.size) {
-          return problem('duplicate');
-        }
         if (checkExisting && storageLimit !== null && await this.overAllowance(library, storageLimit)) {
           return problem('quota');
         }

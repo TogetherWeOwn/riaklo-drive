@@ -16,12 +16,6 @@ function s3error(status, code) {
   return xml(status, `<Error><Code>${code}</Code><Message>Fixture response</Message></Error>`);
 }
 
-// The baseline stores only sizes of verified runs of 'a' bytes.
-function validBaselinePart(bytes, part) {
-  return part >= 1 && part <= 52 && bytes.length > 0 && bytes.length <= FIRST_PART_BYTES &&
-    bytes.every((byte) => byte === 97);
-}
-
 export class Fixture extends DurableObject {
   failOnce(operation) {
     return this.ctx.storage.transactionSync(() => {
@@ -45,13 +39,16 @@ export class Fixture extends DurableObject {
       if (request.method === 'PUT') {
         const part = Number(query.get('partNumber'));
         const bytes = new Uint8Array(await request.arrayBuffer());
-        const fixed = PARTS[part - 1];
-        const baseline = this.env.FIXTURE_PROFILE === 'baseline';
-        if (baseline ? !validBaselinePart(bytes, part) :
-          !fixed || bytes.length !== fixed.size || !bytes.every((byte) => byte === fixed.byte)) {
+        const profile = this.env.FIXTURE_PROFILE;
+        const variable = profile === 'baseline' || profile === 'reliability';
+        const byte = profile === 'reliability' ? part : 97;
+        const fixture = variable && Number.isInteger(part) && part >= 1 && part <= 52 &&
+          bytes.length > 0 && bytes.length <= FIRST_PART_BYTES
+          ? { size: bytes.length, byte, etag: `part-${part}` }
+          : variable ? undefined : PARTS[part - 1];
+        if (!fixture || bytes.length !== fixture.size || !bytes.every((byte) => byte === fixture.byte)) {
           return s3error(400, 'InvalidPart');
         }
-        const fixture = baseline ? { size: bytes.length, byte: 97, etag: `part-${part}` } : fixed;
         upload.parts[part - 1] = fixture;
         await this.ctx.storage.put('upload', upload);
         return new Response(null, { headers: { etag: fixture.etag } });
@@ -61,7 +58,8 @@ export class Fixture extends DurableObject {
         return new Response(null, { status: 204 });
       }
       const manifest = await request.text();
-      const parts = this.env.FIXTURE_PROFILE === 'baseline' ? upload.parts : PARTS;
+      const parts = this.env.FIXTURE_PROFILE === 'baseline' || this.env.FIXTURE_PROFILE === 'reliability'
+        ? upload.parts : PARTS;
       if (!parts.length || parts.includes(undefined)) return s3error(400, 'InvalidPart');
       const expected = '<CompleteMultipartUpload>' + parts.map(({ etag }, index) =>
         `<Part><PartNumber>${index + 1}</PartNumber><ETag>${etag}</ETag></Part>`
