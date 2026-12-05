@@ -14,6 +14,7 @@ const storageUsage = `
 
 type Row = Omit<Entry, 'kind' | 'stored'> & { kind: 'folder' | 'file'; size: number; addedAt: number; stored: 0 | 1 };
 type TransferRow = Row & { objectKey: string; pendingSize: number | null };
+type PendingUpload = Pick<UploadInput, 'id' | 'name' | 'size'>;
 type ReservationFailure = 'duplicate' | 'quota' | 'pendingUploadsFull';
 type Position = { addedAt: number; id: string };
 export type LibraryPage = Position & { direction: 'after' | 'before' };
@@ -83,6 +84,16 @@ export class Library {
       .bind(this.accountId));
   }
 
+  async previewAccess(requiresEnrollment: boolean) {
+    return !!await this.first(this.db.prepare(`
+      SELECT 1 WHERE NOT EXISTS (
+        SELECT 1 FROM drive_disabled WHERE target = 'account' AND account_id = ?1 AND target_id = ?1
+      ) AND (?2 = 0 OR EXISTS (
+        SELECT 1 FROM drive_beta_members WHERE account_id = ?1
+      ))
+    `).bind(this.accountId, requiresEnrollment ? 1 : 0));
+  }
+
   async storageUsage() {
     const usage = await this.first<{ used: number; reserved: number }>(
       this.db.prepare(storageUsage).bind(this.accountId)
@@ -97,7 +108,9 @@ export class Library {
     return row ? ok(entry(row)) : problem('missing');
   }
 
-  async list(folder: FolderId, page?: LibraryPage, foldersOnly = false): Promise<Result<LibraryListing>> {
+  async list(
+    folder: FolderId, page?: LibraryPage, { foldersOnly = false, includePending = false } = {}
+  ): Promise<Result<LibraryListing & { pendingUploads: PendingUpload[] }>> {
     const backwards = page?.direction === 'before';
     const direction = backwards ? 'ASC' : 'DESC';
     const boundary = page ? `AND (added_at, id) ${backwards ? '>' : '<'} (?, ?)` : '';
@@ -118,8 +131,16 @@ export class Library {
       SELECT id, name FROM path ORDER BY depth DESC
     `).bind(this.accountId, folder, this.accountId);
     const usage = this.db.prepare('SELECT bytes FROM drive_usage WHERE account_id = ?').bind(this.accountId);
-    const [listed, walked, measured] = await this.db.batch<Record<string, unknown>>([list, path, usage]);
-    for (const result of [listed, walked, measured]) this.signals.d1(result.meta);
+    const statements = [list, path, usage];
+    if (includePending) {
+      statements.push(this.db.prepare(`
+        SELECT id, name, pending_size AS size FROM drive_entries INDEXED BY drive_pending_uploads
+        WHERE account_id = ? AND parent_id IS ? AND pending_size IS NOT NULL
+      `).bind(this.accountId, folder));
+    }
+    const results = await this.db.batch<Record<string, unknown>>(statements);
+    for (const result of results) this.signals.d1(result.meta);
+    const [listed, walked, measured, pending] = results;
     if (folder && !walked.results.length) return problem('missing');
 
     const rows = listed.results as Row[];
@@ -132,6 +153,7 @@ export class Library {
       entries: rows.map(entry),
       path: walked.results as LibraryListing['path'],
       used: Number(measured.results[0]?.bytes ?? 0),
+      pendingUploads: (pending?.results ?? []) as PendingUpload[],
       previous: first && (backwards ? hasMore : !!page) ? cursor(first) : null,
       next: last && (backwards ? !!page : hasMore) ? cursor(last) : null
     });
@@ -179,15 +201,6 @@ export class Library {
         AND NOT EXISTS (SELECT 1 FROM drive_disabled d
           WHERE d.target = 'file' AND d.account_id = e.account_id AND d.target_id = e.id)
     `).bind(this.accountId, id, now));
-  }
-
-  async pending(folder: FolderId) {
-    const { results, meta } = await this.db.prepare(`
-      SELECT id, name, pending_size AS size FROM drive_entries
-      WHERE account_id = ? AND parent_id IS ? AND pending_size IS NOT NULL
-    `).bind(this.accountId, folder).all<Pick<UploadInput, 'id' | 'name' | 'size'>>();
-    this.signals.d1(meta);
-    return results;
   }
 
   async reserve(input: UploadInput, objectKey: string, storageLimit: number | null = null) {

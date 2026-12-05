@@ -7,7 +7,7 @@ import { type Result } from '../src/lib/drive.ts';
 
 const fixture = readFileSync(new URL('./fixtures/library.sql', import.meta.url), 'utf8');
 const scaleFixture = readFileSync(new URL('./fixtures/library-scale-local.sql', import.meta.url), 'utf8');
-const schema = ['0001_library', '0002_transfers', '0003_lifecycle', '0004_activation', '0005_abuse'].map((migration) =>
+const schema = ['0001_library', '0002_transfers', '0003_lifecycle', '0004_activation', '0005_abuse', '0007_beta_enrollment'].map((migration) =>
   readFileSync(new URL(`../migrations/${migration}.sql`, import.meta.url), 'utf8')
 ).join('\n');
 const memberA = '4fb28b99-fb58-4396-8ca6-cc8450dee650';
@@ -100,7 +100,7 @@ test('library scopes reads and writes to the authenticated account', async (t) =
   assert.equal(value(await a.list(id(3))).used, 500623);
   assert.equal(value(await b.list(id(5))).used, 456);
   assert.equal(value(await a.move(id(4), null)).parent, null);
-  assert.deepEqual(value(await a.list(null, undefined, true)).entries.map((entry) => entry.id), [id(2), id(1)]);
+  assert.deepEqual(value(await a.list(null, undefined, { foldersOnly: true })).entries.map((entry) => entry.id), [id(2), id(1)]);
   assert.deepEqual(await a.move(ownFolder.id, ownFolder.id), cycle);
   value(await a.createFolder(id(1), 'Projects'));
   assert.deepEqual(await a.move(id(2), id(1)), duplicate);
@@ -109,6 +109,23 @@ test('library scopes reads and writes to the authenticated account', async (t) =
   assert.equal(value(await a.move(id(2), target.id)).parent, target.id);
   assert.deepEqual(value(await a.list(ownFolder.id)).path.map((folder) => folder.name),
     ['Fixture files', 'Destination', 'Projects', 'Drafts', 'Review']);
+});
+
+test('preview access requires a current seat when beta enrollment applies and denies restricted accounts', async (t) => {
+  const { a, b, sqlite } = setup(t);
+  assert.equal(await a.previewAccess(false), true);
+  assert.equal(await a.previewAccess(true), false);
+  assert.equal(await a.enroll(20), true);
+  assert.equal(await a.previewAccess(true), true);
+  assert.equal(await b.previewAccess(true), false);
+
+  sqlite.prepare(`
+    INSERT INTO drive_abuse_actions (target, account_id, target_id, disabled, actor, request_id, created_at)
+    VALUES ('account', ?, ?, 1, 'fixture', 'fixture-disable', 1700000000000)
+  `).run(memberA, memberA);
+  assert.equal(await a.previewAccess(false), false);
+  assert.equal(await a.previewAccess(true), false);
+  assert.equal(await b.previewAccess(false), true);
 });
 
 test('file recording and storage totals remain consistent across retries and rejected writes', async (t) => {
@@ -136,12 +153,16 @@ test('pending uploads reserve an owner-scoped entry and publish its size exactly
   value(await a.reserve(input, key));
   assert.equal((await a.transfer(input.id))?.objectKey, key);
   assert.equal(await b.transfer(input.id), null);
-  assert.deepEqual((await a.pending(id(3))).map((row) => ({ ...row })), [{ id: input.id, name: input.name, size: input.size }]);
-  assert.deepEqual(await b.pending(id(3)), []);
+  const pending = { includePending: true };
+  const folder = value(await a.list(id(3), undefined, pending));
+  assert.deepEqual(folder.pendingUploads.map((row) => ({ ...row })), [{ id: input.id, name: input.name, size: input.size }]);
+  assert.deepEqual(value(await b.list(null, undefined, pending)).pendingUploads, []);
+  assert.deepEqual(await b.list(id(3), undefined, pending), { ok: false, problem: 'missing' });
+  assert.deepEqual(value(await a.list(id(3))).pendingUploads, []);
   assert.deepEqual(await a.find(input.id), { ok: false, problem: 'missing' });
   assert.deepEqual(await a.move(input.id, null), { ok: false, problem: 'missing' });
   assert.deepEqual(await a.rename(input.id, 'Other name'), { ok: false, problem: 'missing' });
-  assert.ok(!value(await a.list(id(3))).entries.some((entry) => entry.id === input.id));
+  assert.ok(!folder.entries.some((entry) => entry.id === input.id));
   assert.equal(value(await a.list(null)).used, 500623);
   assert.deepEqual(await b.publish(input.id), { ok: false, problem: 'missing' });
 
@@ -149,7 +170,7 @@ test('pending uploads reserve an owner-scoped entry and publish its size exactly
   assert.deepEqual(value(await a.publish(input.id)), published);
   assert.equal((await a.transfer(input.id))?.pendingSize, null);
   assert.equal(value(await a.list(null)).used, 500643);
-  assert.deepEqual(await a.pending(id(3)), []);
+  assert.deepEqual(value(await a.list(id(3), undefined, pending)).pendingUploads, []);
   await a.discard(input.id);
   assert.deepEqual(value(await a.find(input.id)), published);
 });

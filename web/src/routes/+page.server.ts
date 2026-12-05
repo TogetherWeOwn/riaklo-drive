@@ -38,8 +38,11 @@ export const load: PageServerLoad = async (event) => {
   if (moving !== null && !validId(moving)) unwrap(problem('missing'), event);
   const page = unwrap(parseLibraryPage(event.url.searchParams), event);
   const signals = new Signals(event.locals.env.DRIVE_SIGNALS);
-  const [listing, source, pendingUploads, quota] = await Promise.all([
-    session.files.list(folder, page, moving !== null).then(
+  const [folderResult, source, quota] = await Promise.all([
+    session.files.list(folder, page, {
+      foldersOnly: moving !== null,
+      includePending: !!session.uploads && !moving && !readOnly
+    }).then(
       (result) => {
         signals.listing(result.ok ? 'ok' : 'error', Date.now() - start);
         return result;
@@ -50,11 +53,11 @@ export const load: PageServerLoad = async (event) => {
       }
     ),
     moving ? session.files.find(moving) : null,
-    session.uploads && !moving && !readOnly ? session.files.pending(folder) : [],
     session.uploads?.quota()
   ]).catch(() => filesUnavailable(event));
+  const { pendingUploads, ...listing } = unwrap(folderResult, event);
   return { preview, readOnly, billing, workspace: {
-    mode: session.mode, member, shares: !!shareConfig(event), sharing: !!abuseFor(event), lifecycle: !!session.lifecycle, canExport: session.paid?.canExport ?? true, closure: closure ?? null, listing: unwrap(listing, event), moving: source ? unwrap(source, event) : null,
+    mode: session.mode, member, shares: !!shareConfig(event), sharing: !!abuseFor(event), lifecycle: !!session.lifecycle, canExport: session.paid?.canExport ?? true, closure: closure ?? null, listing, moving: source ? unwrap(source, event) : null,
     uploads: session.uploads ? { pendingUploads, maxUploadBytes: session.uploads.maxUploadBytes } : null,
     quota: quota?.ok ? quota.value : null,
     quotaErrorId: quota?.ok === false ? event.locals.requestId : null

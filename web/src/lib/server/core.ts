@@ -195,9 +195,11 @@ export function coreClient(event: RequestEvent): Omit<CoreClient, 'session'> & {
       const session = workspaceCredential(namespace, credential);
       if (!session) return null;
       const member = await session.workspace.session(session.secret, !!library);
-      if (member && library && await isDisabled(library.db, 'account', member.accountId)) return null;
       if (member && !!member.pilotSlot !== !!library?.paid) return null;
-      if (member && library?.beta && !library.paid && !(await new Library(library.db, member.accountId).enrolled())) return null;
+      if (member && library) {
+        const files = new Library(library.db, member.accountId, new Signals(event.locals.env.DRIVE_SIGNALS));
+        if (!await files.previewAccess(!!library.beta && !library.paid)) return null;
+      }
       return member;
     },
     async signOut(credential) {
