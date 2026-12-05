@@ -20,7 +20,9 @@ WEB = Path(__file__).resolve().parents[1]
 ROOT = WEB.parent
 API = ROOT / "workers/api"
 MOCK = WEB / "tests/mock-s3"
-PAYLOAD = b"a" * 32
+# Match the existing mock S3 multipart fixture, which verifies both parts.
+PARTS = (b"a" * (5 * 1024 * 1024), b"b" * 31)
+PAYLOAD = b"".join(PARTS)
 NAME = "paid-smoke.txt"
 
 
@@ -31,7 +33,7 @@ def config(path):
 def deploy_drive(site, core, sha):
     mock = config(MOCK / "wrangler.toml")
     mock["main"] = str(MOCK / mock["main"])
-    mock["vars"] = {"MOCK_LANE": site.lane, "FIXTURE_PROFILE": "baseline"}
+    mock["vars"] = {"MOCK_LANE": site.lane}
     access_id = secrets.token_hex(16)
     site.deploy("s3", mock, {"MOCK_ACCESS_ID": access_id})
 
@@ -58,7 +60,7 @@ def deploy_drive(site, core, sha):
                        {"binding": "CORE_BILLING", "service": site.name("core")}]
     origin = site.origin("web")
     web["vars"].update(GIT_SHA=sha, PREVIEW_HOST=origin.removeprefix("https://"), CF_WEB_ANALYTICS_TOKEN=site.beacon,
-                       BETA_LIMITS_ENABLED="true", BETA_INVITE_CAP="1", BETA_MAX_FILE_BYTES="1048576",
+                       BETA_LIMITS_ENABLED="true", BETA_INVITE_CAP="1", BETA_MAX_FILE_BYTES=str(len(PAYLOAD)),
                        DRIVE_PAID_PILOT_ENABLED="true", CORE_BILLING_ORIGIN=core.origin)
     preview_key = secrets.token_hex(16)
     site.deploy("web", web, {"PREVIEW_KEY": preview_key, "PREVIEW_SECOND_KEY": secrets.token_hex(16),
@@ -102,7 +104,9 @@ class Drive:
         page, headers = self.request("/", html=True)
         require(b"<p>Drive plan</p>" in page and b"Upload file" in page, "Paid member could not open Drive", headers)
         self.upload("start", id=self.file_id, name=NAME, size=len(PAYLOAD), parent=None)
-        self.request(f"/api/upload/{self.file_id}/1", method="PUT", body=PAYLOAD, content="application/octet-stream")
+        for number, payload in enumerate(PARTS, start=1):
+            self.request(f"/api/upload/{self.file_id}/{number}", method="PUT", body=payload,
+                         content="application/octet-stream")
         result, headers = self.upload("complete", id=self.file_id)
         require(result.get("size") == len(PAYLOAD), "Drive did not retain the paid upload", headers)
         print(f"Paid workspace opened and retained a synthetic upload ({headers['x-request-id']})", flush=True)
