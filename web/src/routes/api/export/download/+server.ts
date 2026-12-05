@@ -1,17 +1,17 @@
-import { isDisabled } from '$lib/server/abuse';
-import { problem } from '$lib/drive';
-import { exportKey } from '$lib/server/core';
-import { linkKey, readGrant, verifyGrant } from '$lib/server/export-links';
-import { storageAttachment, unwrap } from '$lib/server/http';
-import { Signals } from '$lib/server/signals';
-import { Lifecycle } from '$lib/server/lifecycle';
-import { Storage } from '$lib/server/storage';
+import { isDisabled } from '#lib/server/abuse.ts';
+import { problem } from '#lib/drive.ts';
+import { exportKey } from '#lib/server/core.ts';
+import { linkKey, readGrant, verifyGrant } from '#lib/server/export-links.ts';
+import { storageAttachment, unwrap } from '#lib/server/http.ts';
+import { Signals } from '#lib/server/signals.ts';
+import { Lifecycle } from '#lib/server/lifecycle.ts';
+import { Storage } from '#lib/server/storage.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {
   const start = Date.now();
   const secret = exportKey(event);
-  const env = event.platform?.env;
+  const env = event.locals.env;
   if (!secret || !env?.DRIVE_LIBRARY || !env.DRIVE_STORAGE) return unwrap(problem('unavailable'), event);
   const now = Date.now();
   const grant = readGrant(event.url, now);

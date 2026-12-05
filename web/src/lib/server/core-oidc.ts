@@ -35,7 +35,7 @@ export function configuredCoreIssuer(env: WorkerEnv | undefined) {
 }
 
 function clientConfig(event: RequestEvent) {
-  const env = event.platform?.env;
+  const env = event.locals.env;
   const issuer = coreIssuer(env);
   const origin = env?.DRIVE_CORE_APP_ORIGIN;
   const client = env?.DRIVE_CORE_CLIENT_ID;

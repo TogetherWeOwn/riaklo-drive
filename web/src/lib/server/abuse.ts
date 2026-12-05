@@ -1,4 +1,4 @@
-import type { ReportReason } from '$lib/shares';
+import type { ReportReason } from '#lib/shares.ts';
 import { hashSecret, randomHexSecret } from './secret.ts';
 
 export type AbuseTarget = 'share' | 'file' | 'account';

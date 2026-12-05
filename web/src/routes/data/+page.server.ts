@@ -1,11 +1,11 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { problem, type Problem } from '$lib/drive';
-import { activeSession, isPreview } from '$lib/server/core';
-import { coreCloseUrl } from '$lib/server/core-oidc';
-import { validId } from '$lib/server/entry-input';
-import { boundedBody, describe, unwrap } from '$lib/server/http';
-import { RETENTION_MS, trashCutoff } from '$lib/server/lifecycle';
-import { driveReadOnly } from '$lib/server/release-controls';
+import { problem, type Problem } from '#lib/drive.ts';
+import { activeSession, isPreview } from '#lib/server/core.ts';
+import { coreCloseUrl } from '#lib/server/core-oidc.ts';
+import { validId } from '#lib/server/entry-input.ts';
+import { boundedBody, describe, unwrap } from '#lib/server/http.ts';
+import { RETENTION_MS, trashCutoff } from '#lib/server/lifecycle.ts';
+import { driveReadOnly } from '#lib/server/release-controls.ts';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
 async function workspace(event: RequestEvent) {

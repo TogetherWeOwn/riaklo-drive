@@ -1,9 +1,9 @@
 import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
-import { problem } from '$lib/drive';
-import { abuseFor, activeSession } from '$lib/server/core';
-import { validId } from '$lib/server/entry-input';
-import { readForm, unwrap } from '$lib/server/http';
-import { driveReadOnly } from '$lib/server/release-controls';
+import { problem } from '#lib/drive.ts';
+import { abuseFor, activeSession } from '#lib/server/core.ts';
+import { validId } from '#lib/server/entry-input.ts';
+import { readForm, unwrap } from '#lib/server/http.ts';
+import { driveReadOnly } from '#lib/server/release-controls.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 async function owner(event: RequestEvent<{ id: string }>) {

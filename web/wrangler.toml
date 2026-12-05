@@ -8,7 +8,7 @@ routes = []
 tail_consumers = [{ service = "riaklo-drive-telemetry-local" }]
 
 [assets]
-directory = ".svelte-kit/cloudflare"
+directory = ".svelte-kit/cloudflare/client"
 binding = "ASSETS"
 
 [observability]
@@ -55,7 +55,7 @@ routes = []
 tail_consumers = [{ service = "riaklo-drive-telemetry" }]
 
 [env.production.assets]
-directory = ".svelte-kit/cloudflare"
+directory = ".svelte-kit/cloudflare/client"
 binding = "ASSETS"
 run_worker_first = true
 
@@ -170,7 +170,7 @@ binding = "DRIVE_SIGNALS"
 dataset = "ts-riaklo-drivetransfers-signals"
 
 [env.transfers.assets]
-directory = ".svelte-kit/cloudflare"
+directory = ".svelte-kit/cloudflare/client"
 binding = "ASSETS"
 run_worker_first = ["/", "/health", "/api/*"]
 
@@ -221,7 +221,7 @@ binding = "DRIVE_SIGNALS"
 dataset = "ts-riaklo-drivetrashexport-signals"
 
 [env.lifecycle.assets]
-directory = ".svelte-kit/cloudflare"
+directory = ".svelte-kit/cloudflare/client"
 binding = "ASSETS"
 run_worker_first = true
 
@@ -272,7 +272,7 @@ preview_urls = false
 routes = []
 
 [env.shares.assets]
-directory = ".svelte-kit/cloudflare"
+directory = ".svelte-kit/cloudflare/client"
 binding = "ASSETS"
 run_worker_first = true
 
@@ -322,7 +322,7 @@ analytics_engine_datasets = []
 tail_consumers = []
 
 [env.support.assets]
-directory = ".svelte-kit/cloudflare"
+directory = ".svelte-kit/cloudflare/client"
 binding = "ASSETS"
 run_worker_first = true
 

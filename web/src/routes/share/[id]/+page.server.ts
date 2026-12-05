@@ -1,10 +1,10 @@
 import { fail, type RequestEvent } from '@sveltejs/kit';
-import { problem, type Problem } from '$lib/drive';
-import { reportReasons, type ReportReason } from '$lib/shares';
-import { validId } from '$lib/server/entry-input';
-import { describe, readForm, unwrap } from '$lib/server/http';
-import { findShare, shareCookie } from '$lib/server/share-access';
-import { findBetaShare, openShare } from '$lib/server/share-request';
+import { problem, type Problem } from '#lib/drive.ts';
+import { reportReasons, type ReportReason } from '#lib/shares.ts';
+import { validId } from '#lib/server/entry-input.ts';
+import { describe, readForm, unwrap } from '#lib/server/http.ts';
+import { findShare, shareCookie } from '#lib/server/share-access.ts';
+import { findBetaShare, openShare } from '#lib/server/share-request.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 export const csr = false;

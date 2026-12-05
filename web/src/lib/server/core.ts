@@ -1,5 +1,5 @@
 import { Abuse, isDisabled } from './abuse';
-import { ok, problem, type CoreClient } from '$lib/drive';
+import { ok, problem, type CoreClient } from '#lib/drive.ts';
 import { MAX_TRANSFER_BYTES } from '../transfer-limits';
 import { validId } from './entry-input';
 import { Library } from './library';
@@ -86,7 +86,7 @@ function betaInteger(value: string | undefined, max: number) {
 }
 
 function previewConfig(event: RequestEvent) {
-  const env = event.platform?.env;
+  const env = event.locals.env;
   const host = event.url.hostname;
   const local = host === '127.0.0.1' || host === 'localhost';
   const testSite = /^ts-[a-z\d-]+\.[a-z\d-]+\.workers\.dev$/.test(host);
@@ -135,7 +135,7 @@ export function coreClient(event: RequestEvent): Omit<CoreClient, 'session'> & {
         if (!config || !identity || await isDisabled(config.db, 'account', identity.account_id) ||
             !await hasDriveSeat(config.db, identity.account_id)) return null;
         if (identity.delete_after !== null) {
-          const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
+          const signals = new Signals(event.locals.env.DRIVE_SIGNALS);
           await new Lifecycle(config.db, identity.account_id, signals).recordCoreClosure(identity.delete_after * 1000);
         }
         return { accountId: identity.account_id, name: 'Your account' };
@@ -231,7 +231,7 @@ export async function driveSession(event: RequestEvent) {
   }
   const config = libraryConfig(event);
   if (config) {
-    const env = event.platform?.env;
+    const env = event.locals.env;
     const signals = new Signals(env?.DRIVE_SIGNALS);
     const files = new Library(config.db, member.accountId, signals);
     const pilot = config.paid;
@@ -274,7 +274,7 @@ function validExportKey(key?: string): key is string {
 function libraryConfig(event: RequestEvent) {
   const preview = previewConfig(event);
   if (preview) return preview.library;
-  const env = event.platform?.env;
+  const env = event.locals.env;
   const db = env?.DRIVE_LIBRARY;
   if (!db || env.DRIVE_CORE_APP_ORIGIN !== event.url.origin || !coreIssuer(env)) return;
   if (env.BETA_LIMITS_ENABLED !== 'true') return { db, beta: null, paid: undefined };
@@ -290,20 +290,20 @@ export async function admitCoreMember(event: RequestEvent, accountId: string, cl
 }
 
 export function exportKey(event: RequestEvent) {
-  const env = event.platform?.env;
+  const env = event.locals.env;
   const key = env?.DRIVE_EXPORT_KEY;
   if (env?.DRIVE_LIFECYCLE_ENABLED === 'true' && libraryConfig(event) && validExportKey(key)) return key;
 }
 
 export function shareConfig(event: RequestEvent) {
-  const env = event.platform?.env;
+  const env = event.locals.env;
   const library = libraryConfig(event);
   if (env?.DRIVE_BETA_SHARES_ENABLED === 'true' && env.DRIVE_ABUSE_ENABLED === 'true' && library && env.DRIVE_STORAGE) {
     return { db: library.db, storage: env.DRIVE_STORAGE };
   }
 }
 export function abuseFor(event: RequestEvent) {
-  const env = event.platform?.env;
+  const env = event.locals.env;
   const library = libraryConfig(event);
   if (env?.DRIVE_ABUSE_ENABLED === 'true' && library && env.DRIVE_STORAGE) {
     return new Abuse(library.db);

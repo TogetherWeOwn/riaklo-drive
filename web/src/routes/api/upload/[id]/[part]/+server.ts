@@ -1,10 +1,10 @@
-import { problem } from '$lib/drive';
-import { activeSession } from '$lib/server/core';
-import { boundedBody, reply } from '$lib/server/http';
-import { driveReadOnly } from '$lib/server/release-controls';
-import { validId } from '$lib/server/entry-input';
-import { PART_BYTES } from '$lib/transfer-limits';
-import { PREVIEW_PART_BYTES } from '$lib/server/preview-files';
+import { problem } from '#lib/drive.ts';
+import { activeSession } from '#lib/server/core.ts';
+import { boundedBody, reply } from '#lib/server/http.ts';
+import { driveReadOnly } from '#lib/server/release-controls.ts';
+import { validId } from '#lib/server/entry-input.ts';
+import { PART_BYTES } from '#lib/transfer-limits.ts';
+import { PREVIEW_PART_BYTES } from '#lib/server/preview-files.ts';
 import type { RequestHandler } from './$types';
 
 export const PUT: RequestHandler = async (event) => {

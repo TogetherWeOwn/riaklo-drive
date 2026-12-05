@@ -1,15 +1,15 @@
 import { json, type RequestEvent } from '@sveltejs/kit';
-import { problem } from '$lib/drive';
-import { abuseFor, isSyntheticMember } from '$lib/server/core';
-import { accountId as isCoreAccountId } from '$lib/server/core-oidc';
-import { validId } from '$lib/server/entry-input';
-import { boundedBody, reply, unwrap } from '$lib/server/http';
-import { authorizedOperator } from '$lib/server/operator';
+import { problem } from '#lib/drive.ts';
+import { abuseFor, isSyntheticMember } from '#lib/server/core.ts';
+import { accountId as isCoreAccountId } from '#lib/server/core-oidc.ts';
+import { validId } from '#lib/server/entry-input.ts';
+import { boundedBody, reply, unwrap } from '#lib/server/http.ts';
+import { authorizedOperator } from '#lib/server/operator.ts';
 import type { RequestHandler } from './$types';
 
 async function operator(event: RequestEvent) {
   const abuse = abuseFor(event);
-  if (!abuse || !await authorizedOperator(event.request, event.platform?.env.DRIVE_ABUSE_OPERATOR_KEY)) {
+  if (!abuse || !await authorizedOperator(event.request, event.locals.env.DRIVE_ABUSE_OPERATOR_KEY)) {
     return unwrap(problem('missing'), event);
   }
   return abuse;

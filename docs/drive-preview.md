@@ -28,8 +28,8 @@ The `library` Worker environment uses D1 for metadata and a Durable Object for s
 For local verification, build the web app, then run these commands from `web/` with a fresh local D1 database.
 
 ```sh
-npx wrangler d1 migrations apply DRIVE_LIBRARY --env library --local
-npx wrangler d1 execute DRIVE_LIBRARY --env library --local --file tests/fixtures/library.sql
+npx wrangler d1 migrations apply --config wrangler.toml DRIVE_LIBRARY --env library --local
+npx wrangler d1 execute --config wrangler.toml DRIVE_LIBRARY --env library --local --file tests/fixtures/library.sql
 npm run worker:dev -- --env library --ip 127.0.0.1 --var PREVIEW_HOST:127.0.0.1 --var CF_WEB_ANALYTICS_TOKEN:00000000000000000000000000000000
 ```
 
@@ -50,7 +50,7 @@ To run the integration smoke locally, run `worker-build --release -- --locked` i
 
 ```sh
 npm run build
-npx --no-install wrangler deploy --env transfers --dry-run --outdir .svelte-kit/transfer-worker
+npx --no-install wrangler deploy --config wrangler.toml --env transfers --dry-run --outdir .svelte-kit/transfer-worker
 node tests/transfers_local.mjs
 ```
 
@@ -82,7 +82,7 @@ Closing a synthetic workspace is permanent and stops edits and uploads. The sign
 After building both Workers as for transfers, run the focused integration proof from `web/`.
 
 ```sh
-npx --no-install wrangler deploy --env lifecycle --dry-run --outdir .svelte-kit/lifecycle-worker
+npx --no-install wrangler deploy --config wrangler.toml --env lifecycle --dry-run --outdir .svelte-kit/lifecycle-worker
 node tests/transfers_local.mjs --lifecycle
 ```
 
@@ -101,7 +101,7 @@ Read-only mode pauses creation of new links. Existing links remain accessible un
 Run the shared local acceptance with the built Rust Worker from `workers/api/` and the SvelteKit bundle from `web/`.
 
 ```sh
-npx --no-install wrangler deploy --env shares --dry-run --outdir .svelte-kit/share-worker
+npx --no-install wrangler deploy --config wrangler.toml --env shares --dry-run --outdir .svelte-kit/share-worker
 node tests/transfers_local.mjs --shares
 ```
 

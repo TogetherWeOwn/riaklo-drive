@@ -1,9 +1,9 @@
 import { redirect } from '@sveltejs/kit';
-import { problem } from '$lib/drive';
-import { admitCoreMember, isPreview, sessionCookie } from '$lib/server/core';
-import { CORE_SESSION_SECONDS, coreSessionStore, finishCoreSignIn } from '$lib/server/core-oidc';
-import { unwrap } from '$lib/server/http';
-import { Signals } from '$lib/server/signals';
+import { problem } from '#lib/drive.ts';
+import { admitCoreMember, isPreview, sessionCookie } from '#lib/server/core.ts';
+import { CORE_SESSION_SECONDS, coreSessionStore, finishCoreSignIn } from '#lib/server/core-oidc.ts';
+import { unwrap } from '#lib/server/http.ts';
+import { Signals } from '#lib/server/signals.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {
@@ -19,6 +19,6 @@ export const GET: RequestHandler = async (event) => {
   event.cookies.set(name, credential, {
     path: '/', httpOnly: true, secure: true, sameSite: 'lax', maxAge: CORE_SESSION_SECONDS
   });
-  new Signals(event.platform?.env.DRIVE_SIGNALS).signIn('session');
+  new Signals(event.locals.env.DRIVE_SIGNALS).signIn('session');
   redirect(303, '/');
 };

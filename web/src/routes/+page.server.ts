@@ -1,13 +1,13 @@
 import { error, fail, isHttpError, redirect, type RequestEvent } from '@sveltejs/kit';
-import { problem, type Problem } from '$lib/drive';
-import { abuseFor, activeSession, coreClient, driveSession, isPreview, sessionCookie, shareConfig } from '$lib/server/core';
-import { describe, readForm, unwrap } from '$lib/server/http';
-import { validId } from '$lib/server/entry-input';
-import { Signals } from '$lib/server/signals';
-import { coreSignInEnabled } from '$lib/server/core-oidc';
-import { driveReadOnly } from '$lib/server/release-controls';
-import { parseLibraryPage } from '$lib/server/library';
-import { PREVIEW_SESSION_SECONDS } from '$lib/server/preview-files';
+import { problem, type Problem } from '#lib/drive.ts';
+import { abuseFor, activeSession, coreClient, driveSession, isPreview, sessionCookie, shareConfig } from '#lib/server/core.ts';
+import { describe, readForm, unwrap } from '#lib/server/http.ts';
+import { validId } from '#lib/server/entry-input.ts';
+import { Signals } from '#lib/server/signals.ts';
+import { coreSignInEnabled } from '#lib/server/core-oidc.ts';
+import { driveReadOnly } from '#lib/server/release-controls.ts';
+import { parseLibraryPage } from '#lib/server/library.ts';
+import { PREVIEW_SESSION_SECONDS } from '#lib/server/preview-files.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 function filesUnavailable(event: RequestEvent): never {
@@ -36,7 +36,7 @@ export const load: PageServerLoad = async (event) => {
   const moving = closure || readOnly ? null : event.url.searchParams.get('move');
   if (moving !== null && !validId(moving)) unwrap(problem('missing'), event);
   const page = unwrap(parseLibraryPage(event.url.searchParams), event);
-  const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
+  const signals = new Signals(event.locals.env.DRIVE_SIGNALS);
   const [listing, source, pendingUploads, quota] = await Promise.all([
     session.files.list(folder, page, moving !== null).then(
       (result) => {
@@ -125,7 +125,7 @@ async function edit(event: RequestEvent, action: 'folder' | 'rename' | 'move' | 
 
 export const actions: Actions = {
   signIn: async (event) => {
-    const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
+    const signals = new Signals(event.locals.env.DRIVE_SIGNALS);
     signals.signIn('attempt');
     const preview = isPreview(event);
     const form = event.request.body ? await readForm(event.request).catch(() => undefined) : undefined;

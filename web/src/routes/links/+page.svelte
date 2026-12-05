@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { defaultShareHours, shareExpiry } from '$lib/shares';
+  import { defaultShareHours, shareExpiry } from '#lib/shares.ts';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
