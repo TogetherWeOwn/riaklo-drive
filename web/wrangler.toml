@@ -43,6 +43,7 @@ DRIVE_READ_ONLY = "false"
 DRIVE_ABUSE_ENABLED = "false"
 DRIVE_CORE_SSO_ENABLED = "false"
 DRIVE_PAID_PILOT_ENABLED = "false"
+DRIVE_SEARCH_ENABLED = "false"
 
 [env.production]
 compatibility_flags = ["global_fetch_strictly_public", "enable_ctx_exports"]
@@ -69,6 +70,7 @@ DRIVE_READ_ONLY = "false"
 DRIVE_ABUSE_ENABLED = "false"
 DRIVE_CORE_SSO_ENABLED = "false"
 DRIVE_PAID_PILOT_ENABLED = "false"
+DRIVE_SEARCH_ENABLED = "false"
 
 [[env.production.analytics_engine_datasets]]
 binding = "DRIVE_SIGNALS"

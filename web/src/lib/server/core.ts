@@ -53,6 +53,7 @@ export interface WorkerEnv {
   DRIVE_LIFECYCLE_ENABLED?: string;
   DRIVE_ENROLLMENT_PAUSED?: string;
   DRIVE_READ_ONLY?: string;
+  DRIVE_SEARCH_ENABLED?: string;
   DRIVE_SIGNALS?: AnalyticsEngineDataset;
   DRIVE_ABUSE_ENABLED?: string;
   DRIVE_ABUSE_OPERATOR_KEY?: string;

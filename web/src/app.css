@@ -199,3 +199,17 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
   display: inline-block;
   margin-inline-start: 0.5rem;
 }
+
+.search-page { width: min(100% - 2rem, 56rem); margin: 2rem auto; display: grid; gap: 1rem; justify-items: start; overflow-wrap: anywhere; }
+.search-page :is(form, ul, div, .crumbs) { inline-size: 100%; }
+.search { display: grid; gap: .3rem; }
+.search label { margin-block: 0; }
+.search small, .hint, .hit-path, .hit-meta { color: var(--muted); }
+.search-row { display: flex; gap: .5rem; }
+.search-row input { flex: 1; min-inline-size: 0; }
+.search.compact { max-inline-size: 36rem; margin-block-end: 1rem; }
+.search-results { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: .8rem; background: white; }
+.search-results li { display: grid; gap: .3rem; padding: .85rem 1rem; }
+.search-results li + li { border-block-start: 1px solid var(--line); }
+.hit-path, .hit-meta { display: flex; flex-wrap: wrap; gap: .1rem .5rem; font-size: .9rem; }
+.hit-path a { display: inline-flex; align-items: center; min-block-size: 1.5rem; }

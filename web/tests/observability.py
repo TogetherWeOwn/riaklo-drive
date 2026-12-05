@@ -152,6 +152,7 @@ def main():
         "/links": (member, "/links", "Share links"),
         "/share/[id]": (guest, share.path, "Synthetic file"),
         "/sharing/[id]": (member, "/sharing/" + file_id, "Share Synthetic file"),
+        "/search": (member, "/search?q=synthetic", "Synthetic file"),
     })
     discovered = {
         "/" + file.parent.relative_to("src/routes").as_posix().removeprefix(".")
@@ -191,6 +192,22 @@ def main():
     )
     check_json(guest(support, 403, **cross_site))
     check_json(guest("/api/upload", 401, method="POST", body=b"{}"))
+    check_json(guest("/api/search?q=synthetic", 401))
+    # A rejected query keeps the search form and shows the request reference.
+    check_page(
+        member("/search?q=" + "x" * 121, html=True), base + "/search", "Search for 1 to 120 characters", manifest,
+        reference="data-request-reference",
+    )
+    check_json(member("/api/search?q=" + "x" * 121, 400))
+    check_json(member("/api/search", 400))
+    # With the flag off the box, the page and the API all vanish, for signed-in members too.
+    assert b'role="search"' in member("/", html=True)[0]
+    assert b'role="search"' not in member("/?fixtureSearchOff=1", html=True)[0]
+    check_page(
+        member("/search?q=synthetic&fixtureSearchOff=1", 404, html=True), base + "/search", "Request ID", manifest,
+        reference="data-request-id",
+    )
+    check_json(member("/api/search?q=synthetic&fixtureSearchOff=1", 404))
 
     if os.environ.get("PRINT_ROUTE_BUDGETS") == "1":
         print(json.dumps(measured, indent=2))

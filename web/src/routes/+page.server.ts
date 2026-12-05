@@ -5,7 +5,7 @@ import { describe, readForm, unwrap } from '#lib/server/http.ts';
 import { validId } from '#lib/server/entry-input.ts';
 import { Signals } from '#lib/server/signals.ts';
 import { checkSignInRate, coreIssuer, coreSignInEnabled } from '#lib/server/core-oidc.ts';
-import { driveReadOnly } from '#lib/server/release-controls.ts';
+import { driveReadOnly, searchEnabled } from '#lib/server/release-controls.ts';
 import { stripeCheckoutOrigin } from '#lib/server/paid-pilot.ts';
 import { parseLibraryPage } from '#lib/server/library.ts';
 import { PREVIEW_SESSION_SECONDS } from '#lib/server/preview-files.ts';
@@ -67,7 +67,7 @@ export const load: PageServerLoad = async (event) => {
   if (closure && closure.deleteAfter <= Date.now()) redirect(303, '/data');
   const { pendingUploads, usage: _usage, ...listing } = unwrap(folderResult, event);
   return { preview, readOnly, billing, workspace: {
-    mode: session.mode, member, shares: !!shareConfig(event), sharing: !!abuseFor(event), lifecycle: !!session.lifecycle, canExport: session.paid?.canExport ?? true, closure: closure ?? null, listing, moving: source ? unwrap(source, event) : null,
+    mode: session.mode, member, shares: !!shareConfig(event), sharing: !!abuseFor(event), lifecycle: !!session.lifecycle, search: searchEnabled(event), canExport: session.paid?.canExport ?? true, closure: closure ?? null, listing, moving: source ? unwrap(source, event) : null,
     uploads: session.uploads ? { pendingUploads, maxUploadBytes: session.uploads.maxUploadBytes } : null,
     quota: quota?.ok ? quota.value : null,
     quotaErrorId: quota?.ok === false ? event.locals.requestId : null

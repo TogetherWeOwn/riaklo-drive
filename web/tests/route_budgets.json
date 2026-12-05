@@ -3,6 +3,7 @@
   "/data": { "js": 108835, "css": 11005 },
   "/links": { "js": 107495, "css": 11005 },
   "/share/[id]": { "js": 0, "css": 11005 },
+  "/search": { "js": 109678, "css": 12067 },
   "/sharing/[id]": { "js": 106248, "css": 11005 },
   "/support": { "js": 0, "css": 11005 },
   "/support/contact": { "js": 0, "css": 11692 },

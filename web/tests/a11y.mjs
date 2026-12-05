@@ -205,6 +205,30 @@ try {
   await nativePage.getByRole('button', { name: 'Restore ' + filename }).press('Enter');
   await nativePage.getByText('Trash is empty.').waitFor();
   await nativeContext.close();
+  // Name search: keyboard entry from the library box, results with folder paths, then the empty and error states.
+  await routePage(page, origin);
+  const searchBox = page.getByRole('searchbox', { name: 'Search files and folders by name' });
+  if (!hosted || await searchBox.count()) {
+    await tabTo(page, searchBox);
+    await page.keyboard.insertText('SYNTHETIC-long');
+    await page.keyboard.press('Enter');
+    await page.getByRole('heading', { name: 'Search files', exact: true }).waitFor();
+    const hits = page.getByRole('list', { name: 'Search results' }).getByRole('listitem');
+    await hits.filter({ hasText: filename }).waitFor();
+    assert.equal(await hits.count(), 1);
+    assert.equal(await hits.getByRole('link', { name: 'My files' }).count(), 1);
+    assert.equal(await page.getByRole('searchbox').inputValue(), 'SYNTHETIC-long');
+    await audit('Search results');
+    await page.getByRole('searchbox').fill('no-such-file-name');
+    await page.keyboard.press('Enter');
+    await page.getByRole('heading', { name: 'No matches for “no-such-file-name”' }).waitFor();
+    await audit('Search without results');
+    await routePage(page, origin + '/search?q=' + 'x'.repeat(121));
+    const searchError = page.getByRole('alert').filter({ hasText: 'Search for 1 to 120 characters' });
+    await searchError.waitFor();
+    assert.match(await searchError.textContent(), /Request ID [a-f0-9-]{36}/);
+    await audit('Search error');
+  }
   await routePage(page, origin + '/support/export');
   await audit('Export help');
 } finally {
@@ -212,4 +236,4 @@ try {
   await worker?.dispose();
 }
 assert.deepEqual(problems, []);
-console.log('Drive axe and keyboard checks passed for preview sign-in, library, dialog, upload progress and error, Trash, and export.');
+console.log('Drive axe and keyboard checks passed for preview sign-in, library, dialog, upload progress and error, Trash, name search, and export.');

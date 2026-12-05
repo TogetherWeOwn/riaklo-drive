@@ -42,6 +42,7 @@ if (lifecycle || beta || shares) {
         if (url.searchParams.has('fixtureLifecycleOff')) env = { ...env, DRIVE_LIFECYCLE_ENABLED: 'false' };
         if (url.searchParams.has('fixtureEnrollmentPaused')) env = { ...env, DRIVE_ENROLLMENT_PAUSED: 'true' };
         if (url.searchParams.has('fixtureBetaSharesOff')) env = { ...env, DRIVE_BETA_SHARES_ENABLED: 'false' };
+        if (url.searchParams.has('fixtureSearchOff')) env = { ...env, DRIVE_SEARCH_ENABLED: 'false' };
         if (url.searchParams.has('fixtureReadOnly')) env = { ...env, DRIVE_READ_ONLY: 'true' };
         if (url.pathname !== '/__scheduled') {
           return withEnv(env, () => app.fetch(request, env, ctx));
@@ -81,6 +82,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
         DRIVE_ABUSE_ENABLED: String(abuse || shares), DRIVE_ABUSE_OPERATOR_KEY: operatorKey,
         ...(abuse || shares ? { DRIVE_ABUSE_NOTIFY_URL: 'https://fixtures.invalid/abuse-alert', DRIVE_ABUSE_NOTIFY_KEY: alertKey } : {}),
         ...(shares ? { DRIVE_BETA_SHARES_ENABLED: 'true' } : {}),
+        DRIVE_SEARCH_ENABLED: 'true',
         CF_WEB_ANALYTICS_TOKEN: '00000000000000000000000000000000'
       },
       serviceBindings: { DRIVE_STORAGE: 'api', ASSETS: () => new Response(null, { status: 404 }) },

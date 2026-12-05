@@ -36,6 +36,7 @@ export async function localSite(previewKey, { seedLibrary = false, revision } = 
           PREVIEW_SECOND_KEY: crypto.randomUUID(),
           PREVIEW_MODE: 'library',
           DRIVE_LIFECYCLE_ENABLED: 'true',
+          DRIVE_SEARCH_ENABLED: 'true',
           DRIVE_EXPORT_KEY: crypto.randomUUID() + crypto.randomUUID()
         },
         serviceBindings: { DRIVE_STORAGE: 'storage' },

@@ -100,6 +100,63 @@ export async function measureReads(origin, previewKey, { sampleCount, itemCount 
   };
 }
 
+// Time the member-scoped name search API. Each session signs in once, so its first request is
+// cold, then repeats a one-hit query and a 50-hit first page that carries each hit's folder path.
+export async function measureSearch(origin, previewKey, { sessions, repeats, itemCount, pauseMs = 0 }) {
+  let colo;
+  const narrow = `fixture ${String(itemCount).padStart(4, '0')}.txt`;
+  const cold = [], warm = [], broad = [];
+
+  async function signIn() {
+    const response = await fetch(origin + '/?/signIn', {
+      method: 'POST', headers: { origin, accept: 'text/html' }, redirect: 'manual',
+      body: new URLSearchParams({ previewKey }), signal: AbortSignal.timeout(15_000)
+    });
+    assert.equal(response.status, 303,
+      `Synthetic sign-in failed (request ${response.headers.get('x-request-id')}, ray ${response.headers.get('cf-ray')})`);
+    const cookie = response.headers.getSetCookie().find((value) => /^(?:__Host-)?drive_session=/.test(value));
+    assert.ok(cookie, 'Synthetic session cookie missing');
+    await response.body?.cancel();
+    return cookie.split(';')[0];
+  }
+
+  async function search(cookie, query, expectedHits) {
+    const start = performance.now();
+    const response = await fetch(`${origin}/api/search?q=${encodeURIComponent(query)}`, {
+      headers: { cookie }, signal: AbortSignal.timeout(15_000)
+    });
+    const body = await response.text();
+    const elapsed = performance.now() - start;
+    assert.equal(response.status, 200, `Search API failed (request ${response.headers.get('x-request-id')})`);
+    colo = response.headers.get('cf-ray')?.split('-').at(-1);
+    const listing = JSON.parse(body);
+    assert.equal(listing.hits.length, expectedHits, 'Unexpected search result count');
+    assert.ok(listing.hits.every((hit) => hit.path.length <= 1), 'Unexpected search hit path');
+    assert.ok(listing.hits.filter((hit) => hit.path[0]?.name === 'Fixture files').length >= expectedHits - 1,
+      'Search hits lost their folder path');
+    assert.equal(!!listing.next, expectedHits === 50, 'Unexpected search page cursor');
+    return elapsed;
+  }
+
+  for (let session = 0; session < sessions; session++) {
+    if (session && pauseMs) await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    const cookie = await signIn();
+    cold.push(await search(cookie, narrow, 1));
+    for (let i = 0; i < repeats; i++) {
+      warm.push(await search(cookie, narrow, 1));
+      broad.push(await search(cookie, 'FIXTURE', 50));
+    }
+  }
+  return { itemCount, colo, search: { cold: summarize(cold), warm: summarize(warm), broad: summarize(broad) } };
+}
+
+export function checkSearchBudget(report) {
+  for (const phase of ['cold', 'warm', 'broad']) {
+    const p95 = report.search[phase].p95;
+    assert.ok(p95 <= 200, `${phase} search API p95 ${p95} ms exceeded 200 ms`);
+  }
+}
+
 export function checkReadBudgets(report) {
   for (const phase of ['cold', 'warm']) {
     const folderP95 = report.folder[phase].p95;
@@ -110,9 +167,18 @@ export function checkReadBudgets(report) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { TRANSFER_TEST_URL, PREVIEW_KEY } = process.env;
+  const { TRANSFER_TEST_URL, PREVIEW_KEY, SEARCH_ITEM_COUNT } = process.env;
   assert.match(TRANSFER_TEST_URL ?? '', /^https:\/\/ts-[a-z0-9-]+-web\.[a-z0-9-]+\.workers\.dev$/);
   assert.ok(PREVIEW_KEY);
+  if (process.argv.includes('--search')) {
+    // Test sites rate-limit sign-in to 20 per minute, so pace the sessions.
+    const report = await measureSearch(TRANSFER_TEST_URL, PREVIEW_KEY, {
+      sessions: 15, repeats: 10, itemCount: Number(SEARCH_ITEM_COUNT ?? 150), pauseMs: 3500
+    });
+    console.log(JSON.stringify(report, null, 2));
+    checkSearchBudget(report);
+    process.exit(0);
+  }
   const report = await measureReads(TRANSFER_TEST_URL, PREVIEW_KEY, { sampleCount: 40, itemCount: 150 });
   console.log(JSON.stringify(report, null, 2));
   checkReadBudgets(report);
