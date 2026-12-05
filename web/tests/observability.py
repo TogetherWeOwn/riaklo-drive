@@ -28,7 +28,7 @@ class PageAssets(HTMLParser):
         self.nodes = set()
         self.bytes = {"js": 0, "css": 0}
         self.inline = None
-        self.read_reference = False
+        self.read_reference = None
 
     def handle_starttag(self, tag, attributes):
         attributes = dict(attributes)
@@ -45,12 +45,15 @@ class PageAssets(HTMLParser):
         if tag == "link" and "disabled" not in attributes:
             if attributes.get("rel") in ("stylesheet", "modulepreload", "preload"):
                 self.urls.add(attributes["href"])
-        if tag == "code" and "data-request-id" in attributes:
-            self.read_reference = True
+        if tag == "code":
+            for marker in ("data-request-id", "data-request-reference"):
+                if marker in attributes:
+                    self.read_reference = marker
+                    break
 
     def handle_data(self, data):
         if self.read_reference:
-            self.references.append(data)
+            self.references.append((self.read_reference, data))
         if self.inline:
             self.bytes[self.inline] += len(data.encode())
         if self.inline == "js":
@@ -61,7 +64,7 @@ class PageAssets(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag == "code":
-            self.read_reference = False
+            self.read_reference = None
         if tag in ("script", "style"):
             self.inline = None
 
@@ -93,17 +96,16 @@ class PageAssets(HTMLParser):
         return self.bytes
 
 
-def check_page(response, url, marker, manifest, *, error=False):
+def check_page(response, url, marker, manifest, *, reference=None):
     body, headers = response
     markup = body.decode()
     assert marker in markup, (url, marker)
     assert headers.get_content_type() == "text/html", url
-    assert headers.get("cf-mitigated") is None, url
     page = PageAssets()
     page.feed(markup)
     assert page.beacons == [TOKEN], url
-    if error:
-        assert headers["x-request-id"] in page.references, url
+    if reference:
+        assert page.references == [(reference, headers["x-request-id"])], (url, reference, page.references)
     return page.totals(url, headers, manifest)
 
 
@@ -118,7 +120,7 @@ def check_json(response):
 def main():
     base = os.environ["TRANSFER_TEST_URL"].rstrip("/")
     manifest = json.loads(MANIFEST.read_text())
-    _, guest, _ = browser(base)
+    _, guest, guest_form = browser(base)
     _, member, form = browser(base)
     routes = {
         "/": (guest, "/", "Open preview"),
@@ -154,18 +156,24 @@ def main():
     for route, (request, path, marker) in routes.items():
         measured[route] = check_page(request(path, html=True), base + path, marker, manifest)
 
+    check_page(
+        guest_form("/?/signIn", 403, previewKey="incorrect"), base + "/",
+        "The preview key could not be verified.", manifest, reference="data-request-reference",
+    )
     for name, path, expected, marker in [
         ("@not-found", "/missing-observability-page", 404, "Request ID"),
         ("@sign-in-required", "/data", 401, "Request ID"),
     ]:
-        measured[name] = check_page(guest(path, expected, html=True), base + path, marker, manifest, error=True)
+        measured[name] = check_page(
+            guest(path, expected, html=True), base + path, marker, manifest, reference="data-request-id",
+        )
 
     form_options = dict(method="POST", body=b"message=fixture", content="application/x-www-form-urlencoded")
     # This local Worker lacks the support database and limiter.
     support = "/support/contact"
     measured["@unavailable"] = check_page(
         guest(support, 503, html=True, **form_options), base + support,
-        "Support messages are temporarily unavailable", manifest, error=True,
+        "Support messages are temporarily unavailable", manifest, reference="data-request-reference",
     )
     failure = check_json(guest(support, 503, **form_options))
     assert failure["type"] == "failure" and failure["requestId"] in failure["data"]
@@ -174,7 +182,7 @@ def main():
     cross_site = dict(form_options, origin="https://elsewhere.example.test")
     measured["@fallback"] = check_page(
         guest(share.path + "?/report", 403, html=True, **cross_site),
-        base + share.path, "Report could not be submitted", manifest, error=True,
+        base + share.path, "Report could not be submitted", manifest, reference="data-request-id",
     )
     check_json(guest(support, 403, **cross_site))
     check_json(guest("/api/upload", 401, method="POST", body=b"{}"))

@@ -24,6 +24,11 @@ ENTRIES = {"web": "worker.js", "api": "index.js", "tail": "worker.js"}
 BEACON = b"https://static.cloudflareinsights.com/beacon.min.js"
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def cf(method, path, body=None, *, statuses=(200,)):
     account = os.environ["CLOUDFLARE_ACCOUNT_ID"]
     status, envelope = http(method, f"{CF}/accounts/{account}/{path}", os.environ["CLOUDFLARE_API_TOKEN"], body)
@@ -78,14 +83,16 @@ def deploy(config, *, dry_run=False, rum_token=None):
 
 def smoke_request(origin, path, expected_status):
     request = urllib.request.Request(origin + path, headers={"Accept": "text/html", "User-Agent": "Drive-Release/1.0"})
+    opener = urllib.request.build_opener(NoRedirect())
     for attempt in range(12):
         try:
-            response = urllib.request.urlopen(request, timeout=10)
+            response = opener.open(request, timeout=10)
         except urllib.error.HTTPError as error:
             response = error
         with response:
             body = response.read()
-            if response.status == expected_status and response.headers.get("X-Request-ID"):
+            if (response.status == expected_status and response.headers.get("X-Request-ID")
+                    and response.headers.get("cf-mitigated") is None):
                 return response.headers, body
         if attempt < 11:
             time.sleep(5)

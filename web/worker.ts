@@ -145,10 +145,11 @@ export default {
     const contentType = response.headers.get('content-type')?.split(';')[0];
     if (response.status >= 400 && (contentType === 'application/json' || contentType?.endsWith('+json'))) {
       // SvelteKit can reject a request before the request hook has run.
-      const body = await response.json<Record<string, unknown>>().catch(() => ({ message: 'Request failed' }));
+      const body = await response.json<unknown>().catch(() => ({ message: 'Request failed' }));
+      const fields = body && typeof body === 'object' && !Array.isArray(body) ? body : { error: body };
       response.headers.delete('content-length');
       response.headers.delete('etag');
-      return Response.json({ ...body, requestId }, response);
+      return Response.json({ ...fields, requestId }, response);
     }
     if (response.status >= 400 && (!contentType || contentType === 'text/plain')) {
       const message = (await response.text()) || 'Request failed';
@@ -167,6 +168,9 @@ export default {
           hasReference = true;
           element.setInnerContent(requestId);
         }
+      })
+      .on('[data-request-reference]', {
+        element() { hasReference = true; }
       })
       .on('[data-report-problem]', {
         element(element) { element.setAttribute('href', reportProblemHref(requestId)); }

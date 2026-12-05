@@ -209,7 +209,7 @@ jobs:
           npx --no-install wrangler deploy --config wrangler.toml --env shares --dry-run --outdir .svelte-kit/share-worker
           node tests/transfers_local.mjs --shares
       - name: Guard HTML routes, error references and client bundle budgets
-        if: ${{ needs.rust.result == 'success' }}
+        if: env.STORAGE_SMOKE == 'true'
         run: node tests/transfers_local.mjs --observability
       - name: Bundle and validate the dormant release
         if: env.STORAGE_SMOKE == 'true'

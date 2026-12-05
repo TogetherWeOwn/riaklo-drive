@@ -12,7 +12,7 @@
   <a href="/">Go to files</a>
   <h1>Share links</h1>
   {#if form && 'message' in form}
-    <p role="alert">{form.message} Request ID <code>{form.requestId}</code></p>
+    <p role="alert">{form.message} Request ID <code data-request-reference>{form.requestId}</code></p>
   {:else if form && 'shareUrl' in form}
     <p role="status">Link created. Copy it now to share it.</p>
     <label for="share-url">Share URL</label>
