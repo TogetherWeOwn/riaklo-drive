@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
-import { claimDriveSeat, hasDriveSeat, invitationProof, issueInvitation, revokeInvitation } from '../src/lib/server/invitations.ts';
+import { Abuse } from '../src/lib/server/abuse.ts';
+import { claimDriveSeat, hasActiveDriveSeat, hasDriveSeat, invitationProof, issueInvitation, revokeInvitation } from '../src/lib/server/invitations.ts';
 
 test('Drive admission is invite-only and atomic through the final available seat', async (t) => {
   const local = new Miniflare(convertV4MiniflareOptions({
@@ -28,6 +29,7 @@ test('Drive admission is invite-only and atomic through the final available seat
   await db.prepare('INSERT INTO drive_beta_members VALUES (?)').bind(legacy).run();
   await db.prepare('INSERT INTO drive_preview_enrollment VALUES (?)').bind(legacy).run();
   assert.equal(await hasDriveSeat(db, legacy), false);
+  assert.equal(await hasActiveDriveSeat(db, legacy), false);
   denied(await claimDriveSeat(db, legacy, false), 'inviteRequired');
   denied(await claimDriveSeat(db, account(1), false, 'a'.repeat(64)), 'inviteInvalid');
 
@@ -59,6 +61,13 @@ test('Drive admission is invite-only and atomic through the final available seat
   const winner = account(sharedRace[0].ok ? 1 : 2);
   assert.deepEqual(await claimDriveSeat(db, winner, true), accepted);
   denied(await revokeInvitation(db, shared.id), 'inviteUsed');
+  const abuse = new Abuse(db);
+  assert.equal(await hasActiveDriveSeat(db, winner), true);
+  await abuse.moderate('account', winner, winner, true, crypto.randomUUID());
+  assert.equal(await hasDriveSeat(db, winner), true);
+  assert.equal(await hasActiveDriveSeat(db, winner), false);
+  await abuse.moderate('account', winner, winner, false, crypto.randomUUID());
+  assert.equal(await hasActiveDriveSeat(db, winner), true);
 
   const simultaneous = await Promise.all([issue(), issue()]);
   assert.deepEqual(await Promise.all(simultaneous.map(i => claimDriveSeat(db, account(3), false, i.proof))),

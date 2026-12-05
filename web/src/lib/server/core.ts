@@ -8,7 +8,7 @@ import { Transfers } from './transfers';
 import { Signals } from './signals';
 import { admitMember, enrollmentPaused } from './release-controls';
 import { beginCoreSignIn, coreIssuer, coreSessionStore } from './core-oidc';
-import { claimDriveSeat, hasDriveSeat } from './invitations';
+import { claimDriveSeat, hasActiveDriveSeat } from './invitations';
 import type { CoreSession } from './core-session';
 import { unwrap } from './http';
 import { pilotConfig } from './paid-pilot';
@@ -132,8 +132,7 @@ export function coreClient(event: RequestEvent): Omit<CoreClient, 'session'> & {
       async session(credential) {
         const config = libraryConfig(event);
         const identity = await coreSessionStore(event, credential)?.identity();
-        if (!config || !identity || await isDisabled(config.db, 'account', identity.account_id) ||
-            !await hasDriveSeat(config.db, identity.account_id)) return null;
+        if (!config || !identity || !await hasActiveDriveSeat(config.db, identity.account_id)) return null;
         if (identity.delete_after !== null) {
           const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
           await new Lifecycle(config.db, identity.account_id, signals).recordCoreClosure(identity.delete_after * 1000);
