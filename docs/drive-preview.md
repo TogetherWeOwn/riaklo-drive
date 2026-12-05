@@ -30,12 +30,13 @@ For local verification, build the web app, then run these commands from `web/` w
 ```sh
 npx wrangler d1 migrations apply --config wrangler.toml DRIVE_LIBRARY --env library --local
 npx wrangler d1 execute --config wrangler.toml DRIVE_LIBRARY --env library --local --file tests/fixtures/library.sql
+npx wrangler d1 execute --config wrangler.toml DRIVE_LIBRARY --env library --local --file tests/fixtures/library-scale-local.sql
 npm run worker:dev -- --env library --ip 127.0.0.1 --var PREVIEW_HOST:127.0.0.1 --var CF_WEB_ANALYTICS_TOKEN:00000000000000000000000000000000
 ```
 
 Set distinct random `PREVIEW_KEY` and `PREVIEW_SECOND_KEY` values between 16 and 128 characters in the ignored `.dev.vars.library` file before starting the Worker. Run `python3 tests/library_smoke.py http://127.0.0.1:8787` with those values in `DRIVE_PREVIEW_KEY` and `DRIVE_PREVIEW_SECOND_KEY`.
 
-For a Cloudflare test site, create the lane's D1 database and put its assigned ID in an untracked copy of the Wrangler config. Keep `workers_dev = true` and `routes = []`. Apply the migration and synthetic fixture using the same config and `--remote`. Set both preview keys as Worker secrets and set the exact workers.dev hostname, analytics beacon token and commit SHA as for the MVP preview. Run the library smoke with `DRIVE_PREVIEW_SHA` set. After recording proof, delete the lane Worker, D1 database and analytics site, then confirm removal.
+For a Cloudflare test site, create the lane's D1 database and put its assigned ID in an untracked copy of the Wrangler config. Keep `workers_dev = true` and `routes = []`. Apply the migrations and seed `tests/fixtures/library.sql` using the same config and `--remote`. This fixture provides three pages of 50 files and leaves room for migrations and smoke writes within the 5,000-written-row budget. Set both preview keys as Worker secrets and set the exact workers.dev hostname, analytics beacon token and commit SHA as for the MVP preview. Run the library smoke with `DRIVE_PREVIEW_SHA` and `DRIVE_LIBRARY_FIXTURE_COUNT=150`. After recording proof, delete the lane Worker, D1 database and analytics site, then confirm removal.
 
 The identity seam is `CoreClient.session`, which returns a trusted opaque `Member.accountId`. Wire the tagged issuer there and construct the library using that ID. Transfers reserve a hidden library entry before contacting storage and publish it after storage confirms completion. Rename and move preserve entry IDs and listing order. D1 updates account storage totals in the same statement as a file entry change. The schema and bindings require Privacy & Legal review before the app uses member data live.
 
