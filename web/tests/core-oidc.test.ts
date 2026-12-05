@@ -80,10 +80,10 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
   let admissions = 0;
   let admitted = false;
   async function finish(change?: (query: URLSearchParams) => void) {
-    event.url = new URL(callback);
-    change?.(event.url.searchParams);
+    const url = new URL(callback);
+    change?.(url.searchParams);
     cookie.set(flowCookie, saved);
-    const result = await finishCoreSignIn(event, async (verified, presented) => {
+    const result = await finishCoreSignIn({ ...event, url }, async (verified, presented) => {
       assert.deepEqual(verified, identity);
       assert.equal(presented, proof);
       assert.equal(grants.length, 0);
