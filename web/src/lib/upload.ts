@@ -56,6 +56,7 @@ export async function uploadFile(attempt: UploadAttempt, onProgress: (sent: numb
   const { file, id, parent } = attempt;
   if (!attempt.ticket) {
     const ticket = await command<Upload>('prepare', { operation: 'start', id, parent, name: file.name, size: file.size }, fetcher);
+    if (ticket.completed) return ticket.completed;
     let verified = 0;
     for (const digest of ticket.acceptedPartDigests ?? []) {
       const end = Math.min(file.size, verified + ticket.partBytes);
