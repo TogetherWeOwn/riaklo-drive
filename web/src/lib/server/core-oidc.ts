@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import type { RequestEvent } from '@sveltejs/kit';
+import { error, type RequestEvent } from '@sveltejs/kit';
+import { withinRateLimit } from 'suite-web-shell/edge-security';
 import type { WorkerEnv } from './core';
 import { ok, problem, type Result } from '../drive.ts';
 import { hexSecretPattern } from './secret.ts';
@@ -9,6 +10,16 @@ const FLOW_COOKIE = '__Host-drive_oidc';
 const FLOW_SECONDS = 20 * 60;
 export const CORE_SESSION_SECONDS = 7 * 24 * 60 * 60;
 const CALLBACK = '/auth/callback';
+
+export async function checkSignInRate(event: RequestEvent, operation: 'signin' | 'signin-callback') {
+  const { request, locals: { env, requestId } } = event;
+  const allowed = await withinRateLimit(env.SIGNIN_RATE_LIMIT, request, operation)
+    .catch(() => error(503, { message: 'Sign-in is temporarily unavailable.', requestId }));
+  if (!allowed) {
+    event.setHeaders({ 'retry-after': '60' });
+    error(429, { message: 'Too many sign-in requests. Try again in a minute.', requestId });
+  }
+}
 
 export function opaque(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);

@@ -62,6 +62,7 @@ export interface WorkerEnv {
   PREVIEW_WORKSPACES?: DurableObjectNamespace<PreviewWorkspace>;
   SUPPORT_DB?: D1Database;
   SUPPORT_RATE_LIMIT?: RateLimit;
+  SIGNIN_RATE_LIMIT?: RateLimit;
 }
 
 export function sessionCookie(url: URL) {

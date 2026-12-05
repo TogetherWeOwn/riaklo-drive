@@ -32,6 +32,7 @@ try {
         serviceBindings: { DRIVE_STORAGE: 'api', ASSETS: () => new Response(null, { status: 404 }) },
         outboundService: fake.outboundService,
         d1Databases: ['DRIVE_LIBRARY'],
+        ratelimits: { SIGNIN_RATE_LIMIT: { namespace_id: '21203', simple: { limit: 20, period: 60 } } },
         durableObjects: {
           PREVIEW_WORKSPACES: { className: 'PreviewWorkspace', useSQLite: true },
           DRIVE_UPLOADS: { className: 'TransferUpload', useSQLite: true }

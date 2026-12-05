@@ -1,4 +1,5 @@
 import { fail, type ActionFailure, type RequestEvent } from '@sveltejs/kit';
+import { withinRateLimit } from 'suite-web-shell/edge-security';
 import { supportEmailLimit, supportMessageLimit, supportRequestId } from '#lib/support.ts';
 import { boundedBody } from './http';
 
@@ -59,7 +60,7 @@ export async function submitSupport(event: RequestEvent, kind: Kind): Promise<Ac
   }
 
   try {
-    const { success: allowed } = await rateLimit.limit({ key: request.headers.get('cf-connecting-ip') ?? 'unknown' });
+    const allowed = await withinRateLimit(rateLimit, request, 'support');
     if (!allowed) return fail(429, { error: 'Too many messages. Wait a minute and try again.', requestId, values });
     const result = await database.prepare(`
       INSERT INTO support_messages (id, kind, request_id, reported_request_id, reply_email, message, created_at)
