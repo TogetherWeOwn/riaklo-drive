@@ -16,7 +16,7 @@
 
 Dispatch the test target against green main CI. The production target takes that test run and the §2 step 8 release record, including D1 backup and rollback evidence. Configure the GitHub production environment with a main-only policy, the existing D1 ID in `DRIVE_PRODUCTION_D1_ID`, and the Cloudflare deploy and Web Analytics secrets before the live release. Set `DRIVE_CORE_PROD_LIVE` only after verifying the shared core release.
 
-CI fetches the pinned Rust and web dependencies using `CORE_S3_READ_TOKEN` with read access to the shared core repository. Refresh that secret before starting CI when using an expiring installation token.
+CI mints a short-lived GitHub App token scoped to contents read on the shared core repository for each Rust and web job. Configure `CORE_APP_CLIENT_ID` and `CORE_APP_PRIVATE_KEY` in both the Actions and Dependabot secret stores.
 
 If an interrupted test release leaves resources, wait for that run to end. With the staging credential, run `python3 .github/scripts/test_site_sweep.py --project riaklo --key-prefix driveprodpipe --only ts-riaklo-driveprodpipe --idle-hours 0 --max-hours 0 --apply`, then rerun the test release.
 

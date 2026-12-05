@@ -54,7 +54,7 @@ npx --no-install wrangler deploy --env transfers --dry-run --outdir .svelte-kit/
 node tests/transfers_local.mjs
 ```
 
-This runs both Worker bundles, D1 and the synthetic S3 double in local workerd. GitHub CI uses the `CORE_S3_READ_TOKEN` Actions secret to fetch the locked private dependencies. The GitHub App installation token is scoped to read-only contents access on the shared core repository and expires after one hour.
+This runs both Worker bundles, D1 and the synthetic S3 double in local workerd. GitHub CI mints a short-lived GitHub App installation token to fetch the locked private dependencies. It has read-only contents access on the shared core repository.
 
 For a workers.dev smoke, deploy `workers/telemetry/wrangler.toml` with `--env transfers` first. Create the lane's D1 database, apply its migrations, deploy the fixture S3 Worker in `tests/mock-s3/`, and deploy the API and web Workers with their `transfers` environment. The private fixture Rust Worker enables `KOFRA_TENANT_ENABLED` for this environment. Use `drive-fixtures` as `KOFRA_BUCKET`, the mock HTTPS origin as `KOFRA_ENDPOINT` and `test` as `KOFRA_REGION`. Give the fixture Worker a random `MOCK_ACCESS_ID` secret and set the same value as `KOFRA_ACCESS_KEY_ID` in the private Rust Worker's secrets. Use a throwaway `KOFRA_SECRET_ACCESS_KEY`. Configure preview keys, build revision and Web Analytics as for the library site above. Run `python3 tests/transfers_smoke.py` with `TRANSFER_TEST_URL`, `PREVIEW_KEY`, `PREVIEW_SECOND_KEY` and `TRANSFER_TEST_SHA` (the deployed `GIT_SHA`) in the environment. After recording proof, delete the web and API Workers before the Tail Worker, then delete the fixture Worker, the lane database and its Web Analytics registration.
 
