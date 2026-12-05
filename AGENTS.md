@@ -36,7 +36,8 @@ Riaklo Drive at drive.riaklo.com: file storage, sync and sharing on Kofra S3, bu
 
 ## Engineering discipline
 - Follow `/home/ubuntu/t3-handoff/T3-WORKING-MODEL.md` for task execution, reviews and the release gate.
-- Before pushing, run `bash .github/scripts/potato.sh --rust PACKAGE` for the affected Rust packages, `--worker` for Rust Worker changes, or `--web` for web changes. The web lane uses the locked dependencies from `npm ci` in `web/`, with read access to the pinned shared shell. It checks Svelte, shell lint, Wrangler binding types and the local bundle. Use Node 24, ShellCheck, worker-build 0.9.0 and stable Rust with `rustfmt`, `clippy` and `wasm32-unknown-unknown`.
+- Before pushing, run `bash .github/scripts/potato.sh --rust PACKAGE` for the affected Rust packages and `--worker` for Rust Worker changes. Use worker-build 0.9.0 and stable Rust with `rustfmt`, `clippy` and `wasm32-unknown-unknown`.
+- For web or web CI changes, install the locked dependencies with `npm ci --prefix web` on Node 24 using Git access to the pinned shared shell. Run `bash .github/scripts/potato.sh --web` to check Svelte, shell lint and Wrangler binding types, then build and dry-run the same test-site Worker and static asset bundle that CI uses. Run `bash scripts/pre-push.sh` for the standalone build and bundle check. Both commands work without Cloudflare credentials.
 - `t3-prereview-check` calls the script's `--prereview` lane for the committed diff against `origin/main`. Workspace-wide tests and multi-Worker integration run in GitHub Actions. The required `Rust checks` summary reports the result for each selected job.
 
 ## Drive beta release and rollback

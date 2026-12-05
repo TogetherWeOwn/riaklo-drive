@@ -5,7 +5,8 @@ cd "$(git rev-parse --show-toplevel)"
 export WRANGLER_SEND_METRICS=false
 
 lint_scripts() {
-  shellcheck .github/scripts/ci_changed_areas.sh .github/scripts/potato.sh
+  shellcheck .github/scripts/ci_changed_areas.sh .github/scripts/potato.sh \
+    scripts/pre-push.sh scripts/bundle-test-site.sh
 }
 
 check_web() {
@@ -43,7 +44,7 @@ case "${1:---prereview}" in
     trap 'rm -rf -- "$out"' EXIT
     node_modules/.bin/wrangler types --config wrangler.toml "$out/worker-configuration.d.ts" \
       --env test --include-runtime=false --include-main-module=false
-    node_modules/.bin/wrangler deploy --config wrangler.toml --env test --dry-run --outdir "$out/bundle"
+    bash ../scripts/bundle-test-site.sh
     ;;
   *)
     echo "Usage: $0 [--prereview | --rust PACKAGE | --worker | --web]" >&2

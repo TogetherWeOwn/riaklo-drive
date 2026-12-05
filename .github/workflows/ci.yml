@@ -168,11 +168,12 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+      - name: Bundle the PR test-site Worker
+        run: bash ../scripts/bundle-test-site.sh
       - name: Support smoke on a local Worker
         run: |
           npx --no-install wrangler deploy --config wrangler.toml --env support --dry-run --outdir .svelte-kit/support-worker
           node tests/support_local.mjs
-      - run: npx --no-install wrangler deploy --config wrangler.toml --env test --dry-run
       - run: npx --no-install wrangler deploy --config wrangler.toml --env library --dry-run
       - name: Bundle transfer fixtures
         if: env.STORAGE_SMOKE == 'true'
