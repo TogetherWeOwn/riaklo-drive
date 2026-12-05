@@ -579,6 +579,7 @@ def hosted(args):
     if not WRANGLER.is_file():
         raise SystemExit(f"Wrangler not found at {WRANGLER}; set DRIVE_WRANGLER")
     signal.signal(signal.SIGTERM, on_terminate)
+    signal.signal(signal.SIGINT, on_terminate)
     cloud = Cloud(token, account)
     subdomain = cloud.subdomain()
     names = [f"ts-riaklo-{args.key}-{role}" for role in ROLES]
@@ -592,6 +593,9 @@ def hosted(args):
     except Exception as error:
         report["problems"].append(f"{type(error).__name__}: {redact(str(error), token, account)}")
     finally:
+        # A cancelled job sends SIGINT and then SIGTERM a few seconds later; cleanup must finish.
+        for number in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(number, signal.SIG_IGN)
         try:
             if created:
                 delete_and_verify(cloud, list(reversed(created)), subdomain)

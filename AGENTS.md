@@ -20,6 +20,8 @@ CI mints a short-lived GitHub App token scoped to contents read on the shared co
 
 If an interrupted test release leaves resources, wait for that run to end. With the staging credential, run `python3 .github/scripts/test_site_sweep.py --project riaklo --key-prefix driveprodpipe --only ts-riaklo-driveprodpipe --idle-hours 0 --max-hours 0 --apply`, then rerun the test release.
 
+If a wasm size test run (`wasm-size-test.yml`) dies and leaves its Workers, wait for that run to end, then with the staging credential run `python3 .github/scripts/test_site_sweep.py --project riaklo --key-prefix drivewasmsize --idle-hours 0 --max-hours 0 --apply`.
+
 ## What this project is
 Riaklo Drive at drive.riaklo.com: file storage, sync and sharing on Kofra S3, built on the Riaklo shared core (TogetherWeOwn/riaklo). It replaces the retired standalone Drive (qerith), which stays reference-only: read it for ideas, never copy it wholesale. Owner approved the Riaklo suite 2026-11-29: Rust + SvelteKit on a shared core, per-app repos, bundles plus à la carte plans and pay-as-you-go storage, all on Kofra S3. Operator: TWO Gaming LLC. Rows: `/home/ubuntu/t3-handoff/progress/riaklo.queue.md`.
 
