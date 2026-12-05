@@ -43,6 +43,7 @@ async function notify(env: Env, origin: URL, now: number, issues: string[], repo
   // The receiver deduplicates scheduled retries within this UTC hour.
   const hour = Math.floor(now / 3_600_000);
   const event = { event: 'drive_reliability_alert', host: origin.hostname, issues, report };
+  let status: number | undefined;
   try {
     if (!env.DRIVE_RELIABILITY_ALERT_KEY) throw new Error('Missing alert key');
     const response = await fetch(httpsUrl(env.DRIVE_RELIABILITY_ALERT_URL), {
@@ -50,16 +51,18 @@ async function notify(env: Env, origin: URL, now: number, issues: string[], repo
       headers: {
         authorization: `Bearer ${env.DRIVE_RELIABILITY_ALERT_KEY}`,
         'content-type': 'application/json',
+        'user-agent': 'Service-Reliability/1.0',
         'idempotency-key': `${origin.hostname}:${hour}:${issues.join(',')}`
       },
       body: JSON.stringify(event),
       redirect: 'error',
       signal: AbortSignal.timeout(8_000)
     });
+    status = response.status;
     await response.body?.cancel();
     if (!response.ok) throw new Error('Alert not accepted');
   } catch {
-    console.error({ ...event, delivery: 'failed' });
+    console.error({ ...event, delivery: 'failed', status });
     throw new Error('Reliability alert delivery failed');
   }
   console.warn({ ...event, delivery: 'accepted' });
@@ -77,11 +80,11 @@ export default {
         probe: check.label, ok: await probe(origin, check)
       })));
       const publicOk = results.filter((result) => result.probe !== 'account').every((result) => result.ok);
-      for (const result of [...results, { probe: 'public', ok: publicOk }]) {
-        env.DRIVE_UPTIME.writeDataPoint({
-          indexes: ['uptime'], blobs: [result.probe], doubles: [slot, Number(result.ok)]
-        });
-      }
+      // A single row and index per slot keep route coverage together under Analytics Engine sampling.
+      env.DRIVE_UPTIME.writeDataPoint({
+        indexes: [String(slot)], blobs: ['uptime_slot'],
+        doubles: [slot, Number(publicOk), ...results.map(({ ok }) => Number(ok))]
+      });
       console.log({ event: 'drive_reliability_probe', slot, results });
       return;
     }

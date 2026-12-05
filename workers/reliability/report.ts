@@ -52,31 +52,32 @@ export async function readout(config: Config, query: Query, now: number, include
     const recent = Math.max(from, until - HOUR);
     const expected = (until - from) / PROBE_INTERVAL;
     const recentExpected = (until - recent) / PROBE_INTERVAL;
-    const rows = expected ? await query(`
-      SELECT blob1 AS probe, COUNT(DISTINCT double1) AS observed,
-        COUNT(DISTINCT CASE WHEN double2 = 0 THEN double1 END) AS failed,
-        COUNT(DISTINCT CASE WHEN double1 >= $recentSlot THEN double1 END) AS recentObserved
+    const failureCounts = uptimeLabels.map((label, index) =>
+      `COUNT(DISTINCT CASE WHEN double${index + 2} = 0 THEN double1 END) AS failed_${label}`);
+    const [row] = expected ? await query(`
+      SELECT COUNT(DISTINCT double1) AS observed,
+        COUNT(DISTINCT CASE WHEN double1 >= $recentSlot THEN double1 END) AS recentObserved,
+        ${failureCounts.join(',\n        ')}
       FROM ${table(config.DRIVE_UPTIME_DATASET)}
-      WHERE timestamp >= $start AND index1 = 'uptime'
+      WHERE timestamp >= $start AND blob1 = 'uptime_slot'
         AND double1 >= $firstSlot AND double1 < $endSlot
-      GROUP BY blob1
     `, {
       start: new Date(from).toISOString(),
       firstSlot: from / 1000, endSlot: until / 1000, recentSlot: recent / 1000
     }) : [];
+    const observed = row ? count(row.observed) : 0;
+    const recentObserved = row ? count(row.recentObserved) : 0;
+    if (observed > expected || recentObserved > Math.min(observed, recentExpected)) {
+      throw new Error('Inconsistent probe counts');
+    }
+    const missing = expected - observed;
+    const recentMissing = recentExpected - recentObserved;
+    const completeWindow = started <= windowStart;
     return uptimeLabels.map((label) => {
-      const row = rows.find((item) => item.probe === label);
-      const observed = row ? count(row.observed) : 0;
-      const failed = row ? count(row.failed) : 0;
-      const recentObserved = row ? count(row.recentObserved) : 0;
-      if (failed > observed || observed > expected || recentObserved > Math.min(observed, recentExpected)) {
-        throw new Error('Inconsistent probe counts');
-      }
-      const missing = expected - observed;
-      const recentMissing = recentExpected - recentObserved;
+      const failed = row ? count(row[`failed_${label}`]) : 0;
+      if (failed > observed) throw new Error('Inconsistent probe counts');
       const percent = observed ? 100 * (observed - failed) / observed : null;
       const breach = observed > 0 && failed * 1000 > observed;
-      const completeWindow = started <= windowStart;
       return { probe: label, completeWindow, expected, observed, failed, missing, recentMissing, percent, breach };
     });
   }
