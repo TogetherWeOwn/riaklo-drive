@@ -4,6 +4,7 @@ import { abuseFor, activeSession, coreClient, driveSession, isPreview, sessionCo
 import { describe, readForm, unwrap } from '$lib/server/http';
 import { validId } from '$lib/server/entry-input';
 import { Signals } from '$lib/server/signals';
+import { coreSignInEnabled } from '$lib/server/core-oidc';
 import { driveReadOnly } from '$lib/server/release-controls';
 import { parseLibraryPage } from '$lib/server/library';
 import { PREVIEW_SESSION_SECONDS } from '$lib/server/preview-files';
@@ -23,7 +24,7 @@ export const load: PageServerLoad = async (event) => {
   const billing = session?.paid ? { plan: session.paid.plan } : null;
   const readOnly = driveReadOnly(event, session?.paid);
   const folder = event.url.searchParams.get('folder') || null;
-  if (!session || session.mode === 'billing') return { preview, readOnly, billing, workspace: null };
+  if (!session || session.mode === 'billing') return { preview, acceptsInvites: !preview && coreSignInEnabled(event), readOnly, billing, workspace: null };
   if (folder && !validId(folder)) unwrap(problem('missing'), event);
   const member = { name: session.member.name };
   if (session.mode === 'transfers') {
@@ -126,12 +127,12 @@ export const actions: Actions = {
   signIn: async (event) => {
     const signals = new Signals(event.platform?.env.DRIVE_SIGNALS);
     signals.signIn('attempt');
-    let key: FormDataEntryValue | null = null;
-    if (isPreview(event)) {
-      const form = await readForm(event.request).catch(() => undefined);
-      if (!form) return actionError(event, 'invalid', 'signIn');
-      key = form.get('previewKey');
-    }
+    const preview = isPreview(event);
+    const form = event.request.body ? await readForm(event.request).catch(() => undefined) : undefined;
+    if (!form && (preview || event.request.body)) return actionError(event, 'invalid', 'signIn');
+    const key = form?.get('previewKey');
+    const invite = form?.get('inviteCode');
+    if (invite && typeof invite !== 'string') return actionError(event, 'inviteInvalid', 'signIn');
     const core = coreClient(event);
     const credential = event.cookies.get(sessionCookie(event.url));
     const member = credential ? await core.session(credential).catch(() => undefined) : null;
@@ -140,7 +141,11 @@ export const actions: Actions = {
       signals.signIn('existing');
       redirect(303, '/');
     }
-    const result = await core.signIn({ returnTo: event.url.origin, previewKey: typeof key === 'string' ? key : undefined })
+    const result = await core.signIn({
+      returnTo: event.url.origin,
+      previewKey: typeof key === 'string' ? key : undefined,
+      inviteCode: typeof invite === 'string' ? invite.trim() : undefined
+    })
       .catch(() => problem('unavailable'));
     if (!result.ok) return actionError(event, result.problem, 'signIn');
     if (result.value.kind === 'redirect') {

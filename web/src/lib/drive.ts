@@ -29,6 +29,13 @@ export type Member = { accountId: string; name: string };
 export const problems = {
   invalid: [400, 'Check the file or folder details and try again.'],
   unauthorized: [401, 'Sign in to continue.'],
+  inviteRequired: [403, 'A Drive invitation is required. Enter the code you received and sign in again.'],
+  inviteInvalid: [403, 'This Drive invitation code is invalid. Check the code and try again.'],
+  inviteUsed: [409, 'This Drive invitation was already used.'],
+  inviteRevoked: [403, 'This Drive invitation was revoked. Ask the operator for a new code.'],
+  inviteExpired: [403, 'This Drive invitation expired. Ask the operator for a new code.'],
+  inviteNotFound: [404, 'The invitation could not be found.'],
+  inviteRequestInvalid: [400, 'Check the invitation details and try again.'],
   cohortFull: [403, 'The beta has reached its invitation limit.'],
   forbidden: [403, 'The preview key is incorrect.'],
   origin: [403, 'This request must come from the Drive workspace.'],
@@ -81,7 +88,7 @@ export type SignIn =
   | { kind: 'session'; credential: string };
 
 export interface CoreClient {
-  signIn(input: { returnTo: string; previewKey?: string }): Promise<Result<SignIn>>;
+  signIn(input: { returnTo: string; previewKey?: string; inviteCode?: string }): Promise<Result<SignIn>>;
   session(credential: string): Promise<Member | null>;
   signOut(credential: string): Promise<void>;
 }

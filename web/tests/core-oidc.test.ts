@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import type { RequestEvent } from '@sveltejs/kit';
+import { ok, problem } from '../src/lib/drive.ts';
 import { beginCoreSignIn, finishCoreSignIn, type Grant } from '../src/lib/server/core-oidc.ts';
 
 test('Drive binds the OIDC callback to its issuer, browser flow and verified core identity', async (t) => {
@@ -32,13 +33,17 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
   assert.deepEqual(await beginCoreSignIn(event), { ok: false, problem: 'unavailable' });
   assert.equal(cookie.size, 0);
   event.platform!.env.DRIVE_PAID_PILOT_ENABLED = 'false';
-  const flow = await beginCoreSignIn(event);
+  const invite = 'b'.repeat(64);
+  const flow = await beginCoreSignIn(event, invite);
   assert.ok(flow.ok);
   const authorization = new URL(flow.value.url);
   const params = authorization.searchParams;
   const flowCookie = '__Host-drive_oidc';
   const saved = cookie.get(flowCookie)!;
-  const [state, nonce, verifier] = saved.split('.');
+  const [state, nonce, verifier, proof] = saved.split('.');
+  assert.equal(proof, createHash('sha256').update(invite).digest('hex'));
+  assert.ok(!authorization.href.includes(proof));
+  assert.ok(!saved.includes(invite));
   assert.equal(authorization.origin, issuer);
   assert.equal(params.get('state'), state);
   assert.equal(params.get('nonce'), nonce);
@@ -72,11 +77,19 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ' + bearer);
     return session ? Response.json(session) : new Response(null, { status: 401 });
   });
+  let admissions = 0;
+  let admitted = false;
   async function finish(change?: (query: URLSearchParams) => void) {
     event.url = new URL(callback);
     change?.(event.url.searchParams);
     cookie.set(flowCookie, saved);
-    const result = await finishCoreSignIn(event);
+    const result = await finishCoreSignIn(event, async (verified, presented) => {
+      assert.deepEqual(verified, identity);
+      assert.equal(presented, proof);
+      assert.equal(grants.length, 0);
+      admissions++;
+      return admitted ? ok(null) : problem('inviteUsed');
+    });
     assert.equal(cookie.has(flowCookie), false);
     return result;
   }
@@ -96,10 +109,15 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
   assert.deepEqual(await finish(), rejected);
   assert.equal(grants.length, 0);
 
+  assert.equal(admissions, 0);
   session = identity;
+  assert.deepEqual(await finish(), { ok: false, problem: 'inviteUsed' });
+  assert.equal(grants.length, 0);
+  admitted = true;
   const result = await finish();
   assert.ok(result.ok);
-  assert.deepEqual(result.value.identity, identity);
+  assert.match(result.value, /^[a-zA-Z0-9_-]{43}$/);
+  assert.equal(admissions, 2);
   assert.equal(grants.length, 1);
   assert.equal(grants[0].sub, sub);
   assert.equal(grants[0].tokens.access_token, bearer);

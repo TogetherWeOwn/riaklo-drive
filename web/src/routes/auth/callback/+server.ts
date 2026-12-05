@@ -8,13 +8,10 @@ import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {
   if (isPreview(event)) return unwrap(problem('missing'), event);
-  const result = await finishCoreSignIn(event).catch(() => problem('unavailable'));
-  const { identity, credential } = unwrap(result, event);
-  const admitted = await admitCoreMember(event, identity.account_id, identity.delete_after !== null);
-  if (!admitted.ok) {
-    await coreSessionStore(event, credential)?.close();
-    return unwrap(admitted, event);
-  }
+  const result = await finishCoreSignIn(event, (identity, proof) =>
+    admitCoreMember(event, identity.account_id, identity.delete_after !== null, proof))
+    .catch(() => problem('unavailable'));
+  const credential = unwrap(result, event);
 
   const name = sessionCookie(event.url);
   const previous = event.cookies.get(name);

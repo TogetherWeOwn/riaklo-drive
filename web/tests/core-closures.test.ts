@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import type { WorkerEnv } from '../src/lib/server/core.ts';
 import { receiveCoreClosures } from '../src/lib/server/core-closures.ts';
+import { claimDriveSeat, invitationProof, issueInvitation } from '../src/lib/server/invitations.ts';
 import { Signals } from '../src/lib/server/signals.ts';
 
 test('Drive records closure windows with sign-in paused and acknowledges purge after deletion', async (t) => {
@@ -31,6 +32,9 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
   } as unknown as D1Database;
 
   const account = 'a'.repeat(64);
+  const invite = await issueInvitation(db, 3600);
+  const proof = await invitationProof(invite.code);
+  assert.deepEqual(await claimDriveSeat(db, account, false, proof), { ok: true, value: null });
   const entry = '00000000-0000-4000-8000-000000000001';
   const cutoff = Math.floor(Date.now() / 1000) + 30 * 86400;
   sqlite.prepare(`
@@ -68,6 +72,8 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
     assert.equal(sqlite.prepare('SELECT delete_after FROM drive_closures WHERE account_id = ?')
       .get(account)?.delete_after, cutoff * 1000);
     if (delivery.phase === 'purge') {
+      assert.equal(sqlite.prepare('SELECT account_id FROM drive_invitations WHERE id = ?').get(invite.id)?.account_id, null);
+      assert.ok(sqlite.prepare('SELECT redeemed_at FROM drive_invitations WHERE id = ?').get(invite.id)?.redeemed_at);
       assert.equal(sqlite.prepare('SELECT 1 FROM drive_usage WHERE account_id = ?').get(account), undefined);
       assert.deepEqual(sqlite.prepare('SELECT id FROM drive_shares ORDER BY id').all().map(row => row.id), ['moderated', 'reported']);
       assert.equal(sqlite.prepare('SELECT notified_at FROM drive_abuse_reports WHERE request_id = ?')
@@ -97,4 +103,6 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
   assert.ok(confirm);
   await confirm();
   assert.deepEqual(acknowledgments, ['window', 'purge']);
+  assert.deepEqual(await claimDriveSeat(db, account, false), { ok: false, problem: 'inviteRequired' });
+  assert.deepEqual(await claimDriveSeat(db, 'b'.repeat(64), false, proof), { ok: false, problem: 'inviteUsed' });
 });

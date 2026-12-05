@@ -1,7 +1,8 @@
 import type { ReportReason } from '$lib/shares';
+import { hashSecret, randomHexSecret } from './secret.ts';
 
 export type AbuseTarget = 'share' | 'file' | 'account';
-export const shareKeyPattern = /^[a-f0-9]{64}$/;
+export { hexSecretPattern as shareKeyPattern, randomHexSecret as newShareKey, hashSecret as shareKeyHash } from './secret.ts';
 
 type AbuseReport = {
   requestId: string;
@@ -26,21 +27,12 @@ export function isDisabled(db: D1Database, target: AbuseTarget, accountId: strin
     .bind(target, accountId, id).first();
 }
 
-function hex(bytes: Uint8Array) {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-export function newShareKey() {
-  return hex(crypto.getRandomValues(new Uint8Array(32)));
-}
-
-export async function shareKeyHash(key: string) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
-  return hex(new Uint8Array(digest));
-}
-
 export class Abuse {
-  constructor(private readonly db: D1Database) {}
+  private readonly db: D1Database;
+
+  constructor(db: D1Database) {
+    this.db = db;
+  }
 
   async shareFile(accountId: string, fileId: string) {
     return this.db.prepare(`SELECT e.name, s.id AS shareId, s.expires_at AS expiresAt FROM drive_entries e
@@ -53,7 +45,7 @@ export class Abuse {
 
   async create(accountId: string, fileId: string) {
     const id = crypto.randomUUID();
-    const key = newShareKey();
+    const key = randomHexSecret();
     const now = Date.now();
     const result = await this.db.prepare(`
       INSERT INTO drive_shares (id, key_hash, account_id, file_id, expires_at)
@@ -61,7 +53,7 @@ export class Abuse {
       WHERE account_id = ?3 AND id = ?4
         AND NOT EXISTS (SELECT 1 FROM drive_shares WHERE account_id = ?3 AND file_id = ?4
           AND created_at IS NULL AND revoked_at IS NULL AND expires_at > ?6)
-    `).bind(id, await shareKeyHash(key), accountId, fileId, now + shareLifetime, now).run();
+    `).bind(id, await hashSecret(key), accountId, fileId, now + shareLifetime, now).run();
     if (result.meta.changes) return { id, key };
   }
 
