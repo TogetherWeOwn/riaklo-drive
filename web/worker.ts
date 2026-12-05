@@ -105,7 +105,9 @@ export default {
         response = new Response(resolved.body, resolved);
       }
     } catch {
-      response = requestFailure('Request failed', 500);
+      response = request.headers.get('accept')?.includes('application/json')
+        ? Response.json({ message: 'Request failed' }, { status: 500 })
+        : requestFailure('Request failed', 500);
     }
     const originalType = response.headers.get('content-type');
     if (response.status >= 400 && (!originalType || originalType.startsWith('text/plain')) &&
@@ -139,29 +141,45 @@ export default {
     if (pathname.startsWith('/auth/') || publicShare || pathname === '/links' || pathname.startsWith('/sharing/') || pathname.startsWith('/api/operator/')) {
       response.headers.set('cache-control', 'private, no-store');
     }
-    if (!response.body) return response;
-    const contentType = response.headers.get('content-type');
-    if (pathname === '/links' && status >= 400 && contentType?.startsWith('text/plain')) {
-      // SvelteKit can reject a form before the request hook has run.
-      const message = (await response.text()) + '\nRequest ID ' + requestId;
+    if (request.method === 'HEAD') return response;
+    const contentType = response.headers.get('content-type')?.split(';')[0];
+    if (response.status >= 400 && (contentType === 'application/json' || contentType?.endsWith('+json'))) {
+      // SvelteKit can reject a request before the request hook has run.
+      const body = await response.json<Record<string, unknown>>().catch(() => ({ message: 'Request failed' }));
       response.headers.delete('content-length');
-      return new Response(message, response);
-    }
-    if (pathname === '/links' && response.status === 403 && contentType?.startsWith('application/json')) {
-      const body = await response.json<{ message: string; requestId?: string }>();
-      response.headers.delete('content-length');
+      response.headers.delete('etag');
       return Response.json({ ...body, requestId }, response);
     }
-    if (!contentType?.startsWith('text/html')) return response;
+    if (response.status >= 400 && (!contentType || contentType === 'text/plain')) {
+      const message = (await response.text()) || 'Request failed';
+      response.headers.delete('content-length');
+      response.headers.delete('etag');
+      return new Response(message + '\nRequest ID ' + requestId, response);
+    }
+    if (!response.body || contentType !== 'text/html') return response;
 
     response.headers.delete('etag');
+    response.headers.delete('content-length');
+    let hasReference = false;
     const rewrite = new HTMLRewriter()
       .on('[data-request-id]', {
-        element(element) { element.setInnerContent(requestId); }
+        element(element) {
+          hasReference = true;
+          element.setInnerContent(requestId);
+        }
       })
       .on('[data-report-problem]', {
         element(element) { element.setAttribute('href', reportProblemHref(requestId)); }
       });
+    if (response.status >= 400) {
+      rewrite.on('body', {
+        element(element) {
+          element.onEndTag((tag) => {
+            if (!hasReference) tag.before(`<p>Request ID <code data-request-id>${requestId}</code></p>`, { html: true });
+          });
+        }
+      });
+    }
     if (publicShare) {
       rewrite.on('head', {
         element(element) { element.append('<meta name="robots" content="noindex, nofollow">', { html: true }); }

@@ -6,11 +6,15 @@ preview_urls = false
 routes = []
 
 [observability]
+redact_query_string = true
 enabled = true
 
 [observability.logs]
 enabled = true
 invocation_logs = false
+
+[observability.traces]
+enabled = true
 
 [[durable_objects.bindings]]
 name = "FIXTURES"

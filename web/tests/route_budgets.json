@@ -1,0 +1,16 @@
+{
+  "/": { "js": 133214, "css": 9541 },
+  "/data": { "js": 108835, "css": 9541 },
+  "/links": { "js": 107495, "css": 9541 },
+  "/share/[id]": { "js": 0, "css": 9541 },
+  "/sharing/[id]": { "js": 106248, "css": 9541 },
+  "/support": { "js": 105103, "css": 9541 },
+  "/support/contact": { "js": 107530, "css": 10228 },
+  "/support/export": { "js": 105371, "css": 9541 },
+  "/support/report": { "js": 107548, "css": 10228 },
+  "@workspace": { "js": 133485, "css": 9541 },
+  "@not-found": { "js": 104911, "css": 9541 },
+  "@sign-in-required": { "js": 104902, "css": 9541 },
+  "@unavailable": { "js": 107667, "css": 10228 },
+  "@fallback": { "js": 0, "css": 0 }
+}
