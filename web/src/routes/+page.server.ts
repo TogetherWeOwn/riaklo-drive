@@ -4,7 +4,7 @@ import { abuseFor, activeSession, coreClient, driveSession, isPreview, sessionCo
 import { describe, readForm, unwrap } from '#lib/server/http.ts';
 import { validId } from '#lib/server/entry-input.ts';
 import { Signals } from '#lib/server/signals.ts';
-import { checkSignInRate, coreSignInEnabled } from '#lib/server/core-oidc.ts';
+import { checkSignInRate, coreIssuer, coreSignInEnabled } from '#lib/server/core-oidc.ts';
 import { driveReadOnly } from '#lib/server/release-controls.ts';
 import { stripeCheckoutOrigin } from '#lib/server/paid-pilot.ts';
 import { parseLibraryPage } from '#lib/server/library.ts';
@@ -151,8 +151,10 @@ export const actions: Actions = {
       .catch(() => problem('unavailable'));
     if (!result.ok) return actionError(event, result.problem, 'signIn');
     if (result.value.kind === 'redirect') {
+      const issuer = coreIssuer(event.locals.env);
+      if (!issuer) return actionError(event, 'unavailable', 'signIn');
       signals.signIn('redirect');
-      redirect(303, result.value.url);
+      redirect(303, result.value.url, { external: [issuer] });
     }
     event.cookies.set(sessionCookie(event.url), result.value.credential, {
       path: '/', httpOnly: true, secure: event.url.protocol === 'https:', sameSite: 'lax', maxAge: PREVIEW_SESSION_SECONDS
