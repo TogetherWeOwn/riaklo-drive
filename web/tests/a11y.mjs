@@ -114,9 +114,17 @@ try {
   await audit('Preview sign-in');
   const key = page.getByLabel('Preview key');
   await tabTo(page, key);
+  await page.keyboard.insertText('incorrect-preview-key');
+  await page.keyboard.press('Enter');
+  const signInError = page.getByText('Sign-in could not finish.', { exact: false });
+  await signInError.waitFor();
+  assert.match(await signInError.textContent(), /Request ID [a-f0-9-]{36}/);
+  await page.getByRole('button', { name: 'Retry sign-in' }).waitFor();
+  await key.fill('');
   await page.keyboard.insertText(previewKey);
   await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'No files yet' }).waitFor();
 
   await audit('File library');
   await page.reload();
@@ -140,6 +148,19 @@ try {
   assert.equal(await folder.evaluate((button) => document.activeElement === button), true);
 
   const upload = page.getByRole('button', { name: 'Upload file' });
+  const failedCommands = new Map([['start', crypto.randomUUID()], ['complete', crypto.randomUUID()]]);
+  const requestIds = new Map(failedCommands);
+  await page.route('**/api/upload', async (route) => {
+    const { operation } = route.request().postDataJSON();
+    const requestId = failedCommands.get(operation);
+    if (!requestId) {
+      await route.continue();
+      return;
+    }
+    failedCommands.delete(operation);
+    await route.fulfill({ status: 503, headers: { 'x-request-id': requestId },
+      json: { message: 'Test failure.' } });
+  });
   let firstPart = true;
   const secondPart = Promise.withResolvers();
   await page.route('**/api/upload/*/*', async (route) => {
@@ -158,11 +179,17 @@ try {
   await (await chooser).setFiles({
     name: filename, mimeType: 'text/plain', buffer: Buffer.alloc(6 * 1024 * 1024, 97)
   });
+  const retry = page.getByRole('button', { name: 'Retry upload' });
+  const startError = page.getByRole('alert').filter({ hasText: 'Could not start the upload.' });
+  await startError.waitFor();
+  assert.ok((await startError.textContent()).includes(requestIds.get('start')));
+  await tabTo(page, retry);
+  await page.keyboard.press('Enter');
   const error = page.getByRole('alert').filter({ hasText: 'Could not send file data' });
   await error.waitFor();
-  assert.match(await error.textContent(), /[a-f0-9-]{36}/);
+  assert.match(await error.textContent(), /Client request ID [a-f0-9-]{36}/);
+  assert.match(await error.textContent(), /Select Retry upload to continue/);
   await audit('Upload error');
-  const retry = page.getByRole('button', { name: 'Retry upload' });
   await tabTo(page, retry);
   await page.keyboard.press('Enter');
   try {
@@ -173,6 +200,10 @@ try {
   } finally {
     secondPart.resolve();
   }
+  const finishError = page.getByRole('alert').filter({ hasText: 'Could not finish saving the file.' });
+  await finishError.waitFor();
+  assert.ok((await finishError.textContent()).includes(requestIds.get('complete')));
+  await retry.click();
   await page.getByRole('status').filter({ hasText: 'Uploaded ' + filename }).waitFor();
   await audit('Populated library');
   const row = page.getByRole('row').filter({ hasText: filename });
