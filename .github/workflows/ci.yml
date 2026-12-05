@@ -225,6 +225,9 @@ jobs:
       - name: Storage transfer acceptance on local Workers
         if: env.STORAGE_SMOKE == 'true'
         run: node tests/transfer_acceptance_local.mjs
+      - name: Drive read latency budget on local Workers
+        if: env.STORAGE_SMOKE == 'true'
+        run: node tests/transfer_acceptance_local.mjs --read-latency
       - name: Trash, export and retention smoke on local Workers
         if: env.STORAGE_SMOKE == 'true'
         run: |
