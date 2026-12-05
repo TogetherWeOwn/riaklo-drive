@@ -74,20 +74,22 @@ test('the account probe expects the guest gate and its visible request ID', asyn
 });
 
 test('the scheduled evaluator sends an identified HTTPS webhook for a signed-in breach', async (t) => {
+  let destinationResponse = new Response(null, { status: 204 });
   const request = t.mock.method(globalThis, 'fetch', async (target: URL, init: RequestInit) => {
     assert.equal(target.href, 'https://alerts.example.test/receive');
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     const headers = new Headers(init.headers);
     assert.equal(headers.get('user-agent'), 'Service-Reliability/1.0');
     assert.equal(headers.get('authorization'), 'Bearer fixture-key');
     const { issues } = JSON.parse(String(init.body));
     assert.deepEqual(issues, ['public_probe_gaps', 'account_probe_gaps', 'signed_in_5xx_breach']);
     assert.ok(headers.get('idempotency-key'));
-    return new Response(null, { status: 204 });
+    return destinationResponse;
   });
   t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'warn', () => {});
-  await monitor.scheduled({ cron: '2,17,32,47 * * * *', scheduledTime: now } as ScheduledController, {
+  t.mock.method(console, 'error', () => {});
+  const evaluate = () => monitor.scheduled({ cron: '2,17,32,47 * * * *', scheduledTime: now } as ScheduledController, {
     ...config,
     DRIVE_ORIGIN: 'https://probe.example.test',
     DRIVE_RELIABILITY_ALERT_URL: 'https://alerts.example.test/receive',
@@ -100,5 +102,10 @@ test('the scheduled evaluator sends an identified HTTPS webhook for a signed-in 
       }
     }
   });
+  await evaluate();
   assert.equal(request.mock.callCount(), 1);
+
+  destinationResponse = Response.redirect('https://redirect.example.test/', 307);
+  await assert.rejects(evaluate, /Reliability alert delivery failed/);
+  assert.equal(request.mock.callCount(), 2);
 });

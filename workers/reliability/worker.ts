@@ -55,7 +55,7 @@ async function notify(env: Env, origin: URL, now: number, issues: string[], repo
         'idempotency-key': `${origin.hostname}:${hour}:${issues.join(',')}`
       },
       body: JSON.stringify(event),
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(8_000)
     });
     status = response.status;
