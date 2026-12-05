@@ -1,5 +1,6 @@
-import { ok, problem, type Entry, type FolderId, type LibraryListing, type Member, type Result, type UploadInput } from '../drive.ts';
+import { ok, problem, type Entry, type FolderId, type LibraryListing, type Member, type Result, type SearchListing, type UploadInput } from '../drive.ts';
 import { nameOf, validId } from './entry-input.ts';
+import { containsPattern } from './search.ts';
 import { Signals } from './signals.ts';
 
 const PAGE_SIZE = 50;
@@ -160,6 +161,50 @@ export class Library {
       used: usage.used,
       usage,
       pendingUploads: (pending?.results ?? []) as PendingUpload[],
+      previous: first && (backwards ? hasMore : !!page) ? cursor(first) : null,
+      next: last && (backwards ? !!page : hasMore) ? cursor(last) : null
+    });
+  }
+
+  // Name search over this member's visible entries only: no other account's rows and no storage listing.
+  // Hits page by the same (added_at, id) cursor as a folder listing, and each carries its folder path.
+  async search(query: string, page?: LibraryPage): Promise<Result<SearchListing>> {
+    const backwards = page?.direction === 'before';
+    const direction = backwards ? 'ASC' : 'DESC';
+    const boundary = page ? `AND (added_at, id) ${backwards ? '>' : '<'} (?, ?)` : '';
+    const hits = (select: string) => `
+      SELECT ${select} FROM drive_entries
+      WHERE account_id = ? AND pending_size IS NULL AND trash_root IS NULL AND name LIKE ? ESCAPE '\\' ${boundary}
+      ORDER BY added_at ${direction}, id ${direction} LIMIT ?`;
+    const bindings = [this.accountId, containsPattern(query), ...(page ? [page.addedAt, page.id] : []), PAGE_SIZE + 1];
+    const listed = this.db.prepare(hits(columns)).bind(...bindings);
+    // Walk each hit's ancestors in the same batch so a search is one D1 round trip.
+    const walked = this.db.prepare(`
+      WITH RECURSIVE hits(id, parent_id) AS (${hits('id, parent_id')}),
+      walk(hit, id, name, parent_id, depth) AS (
+        SELECT hits.id, parent.id, parent.name, parent.parent_id, 0 FROM hits
+        JOIN drive_entries AS parent ON parent.account_id = ? AND parent.id = hits.parent_id
+        UNION ALL
+        SELECT walk.hit, entry.id, entry.name, entry.parent_id, walk.depth + 1 FROM walk
+        JOIN drive_entries AS entry ON entry.account_id = ? AND entry.id = walk.parent_id
+      )
+      SELECT hit, id, name FROM walk ORDER BY hit, depth DESC
+    `).bind(...bindings, this.accountId, this.accountId);
+    const results = await this.db.batch<Record<string, unknown>>([listed, walked]);
+    for (const result of results) this.signals.d1(result.meta);
+    const rows = results[0].results as Row[];
+    const hasMore = rows.length > PAGE_SIZE;
+    if (hasMore) rows.pop();
+    if (backwards) rows.reverse();
+    const paths = new Map<string, { id: string; name: string }[]>();
+    for (const { hit, id, name } of results[1].results as { hit: string; id: string; name: string }[]) {
+      paths.set(hit, [...paths.get(hit) ?? [], { id, name }]);
+    }
+    const first = rows[0] ?? page;
+    const last = rows.at(-1) ?? page;
+    return ok({
+      query,
+      hits: rows.map((row) => ({ ...entry(row), path: paths.get(row.id) ?? [] })),
       previous: first && (backwards ? hasMore : !!page) ? cursor(first) : null,
       next: last && (backwards ? !!page : hasMore) ? cursor(last) : null
     });

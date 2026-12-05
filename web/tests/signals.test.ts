@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { measuredDownload, Signals } from '../src/lib/server/signals.ts';
+import { measuredDownload, routeLabel, Signals } from '../src/lib/server/signals.ts';
 
 test('a stream longer than the object is reported as an error before writing the oversized chunk', async () => {
   const points: AnalyticsEngineDataPoint[] = [];
@@ -25,4 +25,17 @@ test('a stream longer than the object is reported as an error before writing the
   assert.equal(points.length, 1);
   assert.deepEqual(points[0].blobs, ['file', 'error']);
   assert.equal(points[0].doubles?.[0], 3 / 1_000_000_000);
+});
+
+test('search routes carry fixed labels and never the query', () => {
+  const label = (path: string) => routeLabel(new Request('https://drive.example.test' + path));
+  assert.equal(label('/search?q=tax+return'), '/search');
+  assert.equal(label('/search/__data.json?q=tax+return&x-sveltekit-invalidated=01'), '/search');
+  assert.equal(label('/api/search?q=tax+return&after=1.2'), '/api/search');
+});
+
+test('a search outcome records only its label, outcome and duration', () => {
+  const points: AnalyticsEngineDataPoint[] = [];
+  new Signals({ writeDataPoint: (point) => { points.push(point!); } }).search('ok', 12);
+  assert.deepEqual(points, [{ indexes: ['search'], blobs: ['', 'ok'], doubles: [12] }]);
 });

@@ -14,6 +14,10 @@ export type Listing = {
 
 export type LibraryListing = Listing & { used: number; previous: string | null; next: string | null };
 
+export type SearchHit = Entry & { path: Listing['path'] };
+
+export type SearchListing = { query: string; hits: SearchHit[]; previous: string | null; next: string | null };
+
 export type PreviewListing = Listing & {
   pendingUploads: Pick<UploadInput, 'id' | 'name' | 'size'>[];
   quota: { used: number; reserved: number; limit: number };
@@ -28,6 +32,7 @@ export type Member = { accountId: string; name: string };
 
 export const problems = {
   invalid: [400, 'Check the file or folder details and try again.'],
+  searchInvalid: [400, 'Search for 1 to 120 characters without control characters.'],
   unauthorized: [401, 'Sign in to continue.'],
   inviteRequired: [403, 'A Drive invitation is required. Enter the code you received and sign in again.'],
   inviteInvalid: [403, 'This Drive invitation code is invalid. Check the code and try again.'],

@@ -9,6 +9,11 @@ export function driveReadOnly(event: RequestEvent, paid?: Pick<DriveEntitlement,
   return event.locals.env.DRIVE_READ_ONLY === 'true' || paid?.plan === null;
 }
 
+// Name search is read-only and member-scoped, and stays off until an operator enables it.
+export function searchEnabled(event: RequestEvent) {
+  return event.locals.env.DRIVE_SEARCH_ENABLED === 'true';
+}
+
 // Record admission only after authenticating the account ID and applying enrollment limits.
 export async function admitMember(db: D1Database, accountId: string, paused: boolean) {
   if (paused) {

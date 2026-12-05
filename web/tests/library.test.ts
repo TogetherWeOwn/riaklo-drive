@@ -21,10 +21,12 @@ function setup(t: TestContext) {
   sqlite.exec(fixture);
   sqlite.exec(scaleFixture);
   // Execute the repository's prepared statements and triggers in real SQLite.
+  const log: { sql: string; args: unknown[] }[] = [];
   const db = {
     prepare(sql: string) {
       return {
         bind(...args: Parameters<ReturnType<DatabaseSync['prepare']>['all']>) {
+          log.push({ sql, args });
           return {
             all() {
               const results = sqlite.prepare(sql).all(...args);
@@ -39,7 +41,7 @@ function setup(t: TestContext) {
       return statements.map((statement) => statement.all());
     }
   } as unknown as D1Database;
-  return { a: new Library(db, memberA), b: new Library(db, memberB), sqlite };
+  return { a: new Library(db, memberA), b: new Library(db, memberB), sqlite, log };
 }
 
 function value<T>(result: Result<T>): T {
@@ -225,4 +227,128 @@ test('publication preserves the pending reservation if the account closed after 
   assert.deepEqual(await a.publish(input.id), { ok: false, problem: 'accountClosed' });
   assert.equal((await a.transfer(input.id))?.pendingSize, input.size);
   assert.equal(sqlite.prepare('SELECT activated FROM drive_usage WHERE account_id = ?').get(memberA)?.activated, 0);
+});
+
+const hitIds = (listing: { hits: { id: string }[] }) => listing.hits.map((hit) => hit.id);
+
+test('name search matches any part of a name case-insensitively and shows each hit folder path', async (t) => {
+  const { a } = setup(t);
+  value(await a.recordFile({ id: id(7), parent: id(3), name: 'Quarterly Budget.txt', size: 5 }));
+
+  const found = value(await a.search('BUDGET'));
+  assert.equal(found.query, 'BUDGET');
+  assert.deepEqual(found.hits.map((hit) => ({ id: hit.id, kind: hit.kind, path: hit.path.map((folder) => folder.name) })),
+    [{ id: id(7), kind: 'file', path: ['Projects', 'Drafts'] }]);
+  assert.deepEqual(found.hits.map((hit) => hit.name), ['Quarterly Budget.txt']);
+  assert.equal(found.previous, null);
+  assert.equal(found.next, null);
+
+  // A prefix, a suffix and an interior fragment all match, and folders are hits too.
+  assert.deepEqual(hitIds(value(await a.search('quart'))), [id(7)]);
+  assert.deepEqual(hitIds(value(await a.search('.TXT'))).includes(id(7)), true);
+  const folder = value(await a.search('drAfts'));
+  assert.deepEqual(folder.hits.map((hit) => ({ id: hit.id, kind: hit.kind, path: hit.path.map((part) => part.id) })),
+    [{ id: id(3), kind: 'folder', path: [id(2)] }]);
+  // A hit at the top level has an empty path, which the page labels as My files.
+  assert.deepEqual(value(await a.search('A notes')).hits.map((hit) => [hit.id, hit.path]), [[id(4), []]]);
+  assert.deepEqual(value(await a.search('no such name')).hits, []);
+});
+
+test('name search treats wildcards, escapes and SQL text as literal characters', async (t) => {
+  const { a } = setup(t);
+  value(await a.recordFile({ id: id(7), parent: null, name: '100% done_final.txt', size: 1 }));
+  value(await a.recordFile({ id: id(8), parent: null, name: '100 percent done final.txt', size: 1 }));
+  assert.deepEqual(hitIds(value(await a.search('%'))), [id(7)]);
+  assert.deepEqual(hitIds(value(await a.search('_'))), [id(7)]);
+  assert.deepEqual(hitIds(value(await a.search('100% done_'))), [id(7)]);
+  assert.deepEqual(hitIds(value(await a.search('\\'))), []);
+  assert.deepEqual(hitIds(value(await a.search("' OR 1=1 --"))), []);
+  assert.deepEqual(hitIds(value(await a.search('%%'))), []);
+});
+
+test('name search is scoped to the signed-in account', async (t) => {
+  const { a, b } = setup(t);
+  assert.deepEqual(value(await b.search('notes')).hits.map((hit) => hit.id), [id(6)]);
+  assert.deepEqual(value(await a.search('notes')).hits.map((hit) => hit.id), [id(4)]);
+  assert.deepEqual(value(await a.search('B notes')).hits, []);
+  assert.deepEqual(value(await b.search('A notes')).hits, []);
+  assert.deepEqual(value(await b.search('fixture')).hits, []);
+  assert.deepEqual(hitIds(value(await a.search('files'))), [id(1)]);
+  assert.deepEqual(hitIds(value(await b.search('files'))), [id(5)]);
+  // Same cursor, other member: the page holds only that member's rows.
+  const first = value(await a.search('fixture'));
+  assert.ok(first.next);
+  assert.deepEqual(value(await b.search('fixture', page('after', first.next))).hits, []);
+  // Paths come only from the member's own folders, even when a name matches in both accounts.
+  assert.deepEqual(value(await b.search('b files')).hits.map((hit) => hit.path), [[]]);
+});
+
+test('name search leaves out Trash and shows an upload only after it publishes', async (t) => {
+  const { a, sqlite } = setup(t);
+  value(await a.recordFile({ id: id(7), parent: id(3), name: 'Trashed budget.txt', size: 5 }));
+  value(await a.reserve({ id: id(8), parent: id(3), name: 'Pending budget.txt', size: 5 }, crypto.randomUUID()));
+  value(await a.recordFile({ id: id(9), parent: id(3), name: 'Kept budget.txt', size: 5 }));
+  assert.deepEqual(hitIds(value(await a.search('budget'))).sort(), [id(7), id(9)].sort());
+  sqlite.prepare("UPDATE drive_entries SET trash_root = id, trashed_at = 1 WHERE account_id = ? AND id = ?").run(memberA, id(7));
+  assert.deepEqual(hitIds(value(await a.search('budget'))), [id(9)]);
+  value(await a.publish(id(8)));
+  assert.deepEqual(hitIds(value(await a.search('budget'))).sort(), [id(8), id(9)].sort());
+});
+
+test('name search leaves out everything inside a trashed folder', async (t) => {
+  const { a, sqlite } = setup(t);
+  value(await a.recordFile({ id: id(7), parent: id(3), name: 'Inside budget.txt', size: 5 }));
+  assert.deepEqual(hitIds(value(await a.search('budget'))), [id(7)]);
+  // Trashing a folder marks it and every descendant with the folder as the trash root.
+  sqlite.prepare('UPDATE drive_entries SET trash_root = ?, trashed_at = 1 WHERE account_id = ? AND id IN (?, ?)')
+    .run(id(3), memberA, id(3), id(7));
+  assert.deepEqual(value(await a.search('budget')).hits, []);
+  assert.deepEqual(value(await a.search('drafts')).hits, []);
+});
+
+test('name search pages 1,001 matches in both directions with a stable cursor', async (t) => {
+  const { a } = setup(t);
+  const first = value(await a.search('FIXTURE'));
+  assert.equal(first.hits.length, 50);
+  assert.equal(first.previous, null);
+  assert.ok(first.hits.every((hit) => hit.path.map((folder) => folder.name).join() === 'Fixture files' || hit.id === id(1)));
+  const seen = hitIds(first);
+  const pages = [first];
+  for (let current = first; current.next;) {
+    const next = value(await a.search('FIXTURE', page('after', current.next)));
+    assert.ok(next.previous);
+    assert.deepEqual(hitIds(value(await a.search('FIXTURE', page('before', next.previous)))), hitIds(current));
+    seen.push(...hitIds(next));
+    pages.push(next);
+    current = next;
+  }
+  assert.equal(pages.length, 21);
+  const back = value(await a.search('FIXTURE', page('before', pages[1].previous!)));
+  assert.equal(back.previous, null);
+  assert.deepEqual(hitIds(back), hitIds(first));
+  assert.equal(seen.length, 1001);
+  assert.equal(new Set(seen).size, 1001);
+  // Ties on added_at fall back to the ID, newest first, with the folder sorting last.
+  assert.deepEqual(seen, [
+    ...Array.from({ length: 1000 }, (_, i) => `00000000-0000-4000-9000-${String(1000 - i).padStart(12, '0')}`), id(1)
+  ]);
+  assert.equal(pages.at(-1)!.hits.length, 1);
+  assert.equal(pages.at(-1)!.next, null);
+  // A rename does not move a hit between pages because the cursor uses the immutable add time.
+  value(await a.rename(pages[1].hits[0].id, 'Renamed fixture.txt'));
+  assert.deepEqual(hitIds(value(await a.search('FIXTURE', page('after', pages[0].next!)))), hitIds(pages[1]));
+  // A narrower query stays within one page.
+  assert.deepEqual(hitIds(value(await a.search('fixture 1000'))), ['00000000-0000-4000-9000-000000001000']);
+});
+
+test('every name search statement reads through an account-keyed index, never a full table scan', async (t) => {
+  const { a, sqlite, log } = setup(t);
+  assert.ok(value(await a.search('fixture 1')).hits.length > 0);
+  const statements = log.filter(({ sql }) => sql.includes('LIKE'));
+  assert.equal(statements.length, 2, 'hits and path walk');
+  for (const { sql, args } of statements) {
+    const plan = sqlite.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args as never[]).map((row) => String(row.detail));
+    assert.ok(plan.some((line) => line.startsWith('SEARCH drive_entries') && line.includes('account_id=?')), plan.join('\n'));
+    assert.ok(plan.every((line) => !line.startsWith('SCAN drive_entries')), plan.join('\n'));
+  }
 });

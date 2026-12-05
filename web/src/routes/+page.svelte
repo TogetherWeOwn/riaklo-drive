@@ -6,6 +6,7 @@
   import type { Entry, UploadInput } from '#lib/drive.ts';
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '#lib/upload.ts';
   import RequestReference from '#lib/RequestReference.svelte';
+  import { bytes } from '#lib/format.ts';
   import type { PageProps } from './$types';
 
   type FileStep = UploadStep | 'refresh';
@@ -61,18 +62,6 @@
     return `?/${action}${search.size ? '&' + search : ''}`;
   }
   const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
-
-  function bytes(size: number, base = 1024) {
-    if (size < base) return `${size} B`;
-    const units = ['KB', 'MB', 'GB', 'TB'];
-    let value = size / base;
-    let unit = 0;
-    while (value >= base && unit < units.length - 1) {
-      value /= base;
-      unit++;
-    }
-    return `${new Intl.NumberFormat('en', { maximumFractionDigits: 1 }).format(value)} ${units[unit]}`;
-  }
 
   async function show(next: typeof operation, entry?: Entry) {
     operation = next;
@@ -360,6 +349,15 @@
       {#if data.preview}<p class="preview-note">Test workspace · Use synthetic files only</p>{/if}
       {#if data.readOnly}
         <p class="notice">This workspace is read-only. You can still download files{library?.lifecycle && library.canExport ? ' and export your workspace' : ''}.</p>
+      {/if}
+      {#if library?.search && !moving}
+        <form class="search compact" role="search" action="/search" method="POST">
+          <label class="visually-hidden" for="files-search">Search files and folders by name</label>
+          <div class="search-row">
+            <input id="files-search" type="search" name="q" placeholder="Search by name" maxlength="120" autocomplete="off" enterkeyhint="search" required />
+            <button type="submit" class="secondary">Search</button>
+          </div>
+        </form>
       {/if}
       {#if listing.path.length}
         <nav class="crumbs" aria-label="Folder path">

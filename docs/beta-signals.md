@@ -11,6 +11,7 @@ Deploy the private telemetry Tail Worker before either producer and bind both pr
 | `sign_in` | | `attempt`, `session`, `existing` or `redirect` | |
 | `activation` | | `first_upload` | |
 | `listing` | | `ok` or `error` | Wall ms through authorization and listing |
+| `search` | | `ok` or `error` | Wall ms through authorization and name search |
 | `upload` | | `started`, `completed`, `cancelled` or `expired` | Completed decimal GB |
 | `download` | `file` or `export` | `ok`, `error` or `cancelled` | Streamed decimal GB, ms to first byte (−1 if absent), ms to completion |
 | `d1` | | | D1 `rows_read`, `rows_written` for successful statements |

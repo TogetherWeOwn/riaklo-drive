@@ -11,13 +11,14 @@ export function routeLabel(request: Request) {
   }
   if (url.pathname === '/' || url.pathname === '/__data.json') return '/';
   if (url.pathname === '/data/__data.json') return '/data';
-  if (['/health', '/data', '/api/upload', '/api/export', '/api/export/download'].includes(url.pathname)) return url.pathname;
+  if (url.pathname === '/search/__data.json') return '/search';
+  if (['/health', '/data', '/search', '/api/search', '/api/upload', '/api/export', '/api/export/download'].includes(url.pathname)) return url.pathname;
   if (/^\/api\/upload\/[^/]+\/[^/]+$/.test(url.pathname)) return '/api/upload/:id/:part';
   if (/^\/api\/download\/[^/]+$/.test(url.pathname)) return '/api/download/:id';
   return '/other';
 }
 
-type Metric = 'request' | 'worker' | 'sign_in' | 'activation' | 'listing' | 'upload' | 'download' | 'd1' | 'stored';
+type Metric = 'request' | 'worker' | 'sign_in' | 'activation' | 'listing' | 'search' | 'upload' | 'download' | 'd1' | 'stored';
 
 export class Signals {
   private readonly dataset?: AnalyticsEngineDataset;
@@ -52,6 +53,10 @@ export class Signals {
 
   listing(outcome: 'ok' | 'error', duration: number) {
     this.write('listing', '', outcome, duration);
+  }
+
+  search(outcome: 'ok' | 'error', duration: number) {
+    this.write('search', '', outcome, duration);
   }
 
   upload(outcome: 'started' | 'completed' | 'cancelled' | 'expired', bytes = 0) {

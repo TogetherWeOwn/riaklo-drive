@@ -31,15 +31,27 @@ For local verification, build the web app, then run these commands from `web/` w
 npx wrangler d1 migrations apply --config wrangler.toml DRIVE_LIBRARY --env library --local
 npx wrangler d1 execute --config wrangler.toml DRIVE_LIBRARY --env library --local --file tests/fixtures/library.sql
 npx wrangler d1 execute --config wrangler.toml DRIVE_LIBRARY --env library --local --file tests/fixtures/library-scale-local.sql
-npm run worker:dev -- --env library --ip 127.0.0.1 --var PREVIEW_HOST:127.0.0.1 --var CF_WEB_ANALYTICS_TOKEN:00000000000000000000000000000000
+npm run worker:dev -- --env library --ip 127.0.0.1 --var PREVIEW_HOST:127.0.0.1 --var CF_WEB_ANALYTICS_TOKEN:00000000000000000000000000000000 --var DRIVE_SEARCH_ENABLED:true
 ```
 
 Set distinct random `PREVIEW_KEY` and `PREVIEW_SECOND_KEY` values between 16 and 128 characters in the ignored `.dev.vars.library` file before starting the Worker. Run `python3 tests/library_smoke.py http://127.0.0.1:8787` with those values in `DRIVE_PREVIEW_KEY` and `DRIVE_PREVIEW_SECOND_KEY`.
 
-For a Cloudflare test site, create the lane's D1 database and put its assigned ID in an untracked copy of the Wrangler config. Keep `workers_dev = true` and `routes = []`. Apply the migrations and seed `tests/fixtures/library.sql` using the same config and `--remote`. This fixture provides three pages of 50 files and leaves room for migrations and smoke writes within the 5,000-written-row budget. Set both preview keys as Worker secrets and set the exact workers.dev hostname, analytics beacon token and commit SHA as for the MVP preview. Run the library smoke with `DRIVE_PREVIEW_SHA` and `DRIVE_LIBRARY_FIXTURE_COUNT=150`. After recording proof, delete the lane Worker, D1 database and analytics site, then confirm removal.
+For a Cloudflare test site, create the lane's D1 database and put its assigned ID in an untracked copy of the Wrangler config. Keep `workers_dev = true` and `routes = []`. Apply the migrations and seed `tests/fixtures/library.sql` using the same config and `--remote`. This fixture provides three pages of 50 files and leaves room for migrations and smoke writes within the 5,000-written-row budget. Set both preview keys as Worker secrets, set `DRIVE_SEARCH_ENABLED` to `true` (the library smoke checks name search) and set the exact workers.dev hostname, analytics beacon token and commit SHA as for the MVP preview. Run the library smoke with `DRIVE_PREVIEW_SHA` and `DRIVE_LIBRARY_FIXTURE_COUNT=150`. After recording proof, delete the lane Worker, D1 database and analytics site, then confirm removal.
 
 The identity seam is `CoreClient.session`, which returns a trusted opaque `Member.accountId`. Wire the tagged issuer there and construct the library using that ID. Transfers reserve a hidden library entry before contacting storage and publish it after storage confirms completion. Rename and move preserve entry IDs and listing order. D1 updates account storage totals in the same statement as a file entry change. The schema and bindings require Privacy & Legal review before the app uses member data live.
 
+
+## Name search
+
+`DRIVE_SEARCH_ENABLED` defaults to `false` and stays off in the base and production Wrangler configs. Set it to `true` only on a lane or at the beta release. With it off, `/search`, `/api/search` and the library search box return or render nothing, for signed-in members too.
+
+Search reads this member's D1 metadata only: `WHERE account_id = ?` on `drive_entries`, never another account's rows and never an S3 listing. It skips Trash and unfinished uploads. A query of 1 to 120 characters matches anywhere in a name. Uppercase and lowercase ASCII letters match each other. Other letters match by exact (NFC) spelling, because SQLite's `LIKE` folds ASCII case only. `%`, `_` and `\` in the query match themselves. Results are newest first and page 50 at a time with the same `before` and `after` cursor as a folder listing. Each hit carries its folder path from the member's own folders.
+
+`GET /search` renders the empty form, and the form and the pager buttons POST `q` and the cursor to `/search`. The query rides in the POST body so the page URL, and the Cloudflare Web Analytics beacon that reads it, never carry a file-name fragment. The form works without JavaScript. `GET /api/search?q=` returns `{ query, hits, previous, next }`, each hit an entry plus `path: [{ id, name }]` from the root. A rejected query, a cursor error and a failed search show a request ID.
+
+No migration was needed. Both statements filter on `account_id` and read through the account's existing indexes (the `drive_trash` prefix for the hits, the primary key for the path walk), so a search reads the member's entries and sorts the matches. The path statement repeats the hit query, so a search scans twice. That stays in the low milliseconds at the beta's expected library size. A test pins the plans to account-keyed index access. If a member's entry count reaches tens of thousands, add a covering `(account_id, added_at DESC, id DESC, name)` partial index and fold the path walk into the hit statement.
+
+To measure the API on a workers.dev site, deploy the `library` environment with `DRIVE_SEARCH_ENABLED=true`, seed `tests/fixtures/library.sql`, and run `TRANSFER_TEST_URL=<origin> PREVIEW_KEY=<key> node tests/read_latency.mjs --search`. The run signs in 15 times, paced for the 20 per minute sign-in limit, and checks p95 at or below 200 ms for a cold one-hit query, a warm one-hit query and a warm 50-hit page. A cloud D1 stays under 5,000 written rows, so the cloud fixture has 150 files. `node tests/transfer_acceptance_local.mjs --read-latency` runs the same check on 1,000 entries in local workerd.
 
 ## Library transfers
 

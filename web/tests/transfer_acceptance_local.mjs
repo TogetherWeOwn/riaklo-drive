@@ -4,7 +4,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
 import { s3Fixture } from './mock-s3/transfer-acceptance.mjs';
-import { checkReadBudgets, measureReads } from './read_latency.mjs';
+import { checkReadBudgets, checkSearchBudget, measureReads, measureSearch } from './read_latency.mjs';
 import { proveTransfers } from './transfer_acceptance.mjs';
 import { proveDuplicateCopies } from './duplicate_copies.mjs';
 
@@ -31,7 +31,7 @@ try {
         bindings: {
           ...keys, PREVIEW_HOST: '127.0.0.1', PREVIEW_MODE: 'library',
           DRIVE_LIFECYCLE_ENABLED: 'true', DRIVE_EXPORT_KEY: randomUUID() + randomUUID(),
-          CF_WEB_ANALYTICS_TOKEN: '0'.repeat(32),
+          CF_WEB_ANALYTICS_TOKEN: '0'.repeat(32), DRIVE_SEARCH_ENABLED: 'true',
           ...(readLatency && { BETA_LIMITS_ENABLED: 'true', BETA_INVITE_CAP: '20', BETA_MAX_FILE_BYTES: '250000000' })
         },
         serviceBindings: { DRIVE_STORAGE: 'api', ASSETS: () => new Response(null, { status: 404 }) },
@@ -77,6 +77,9 @@ try {
     const report = await measureReads(origin, keys.PREVIEW_KEY, { sampleCount: 40, itemCount: 1000 });
     console.log(JSON.stringify(report, null, 2));
     checkReadBudgets(report);
+    const search = await measureSearch(origin, keys.PREVIEW_KEY, { sessions: 40, repeats: 5, itemCount: 1000 });
+    console.log(JSON.stringify(search, null, 2));
+    checkSearchBudget(search);
     assert.equal(fake.inventory().objects, 1, 'Expected one verified S3 fixture');
   } else {
     const report = await proveTransfers(origin, keys, {
