@@ -6,6 +6,7 @@ import { Library, parseLibraryPage } from '../src/lib/server/library.ts';
 import { type Result } from '../src/lib/drive.ts';
 
 const fixture = readFileSync(new URL('./fixtures/library.sql', import.meta.url), 'utf8');
+const scaleFixture = readFileSync(new URL('./fixtures/library-scale-local.sql', import.meta.url), 'utf8');
 const schema = ['0001_library', '0002_transfers', '0003_lifecycle', '0004_activation', '0005_abuse'].map((migration) =>
   readFileSync(new URL(`../migrations/${migration}.sql`, import.meta.url), 'utf8')
 ).join('\n');
@@ -18,6 +19,7 @@ function setup(t: TestContext) {
   t.after(() => sqlite.close());
   sqlite.exec(schema);
   sqlite.exec(fixture);
+  sqlite.exec(scaleFixture);
   // Execute the repository's prepared statements and triggers in real SQLite.
   const db = {
     prepare(sql: string) {
@@ -89,7 +91,7 @@ test('library scopes reads and writes to the authenticated account', async (t) =
   assert.deepEqual(await a.move(id(4), id(6)), missing);
   assert.deepEqual(await a.createFolder(id(5), 'Wrong member'), missing);
 
-  assert.deepEqual(await a.rename(id(2), 'Thousand files'), duplicate);
+  assert.deepEqual(await a.rename(id(2), 'Fixture files'), duplicate);
   assert.deepEqual(await a.move(id(2), id(2)), cycle);
   assert.deepEqual(await a.move(id(2), id(3)), cycle);
   const ownFolder = value(await a.createFolder(id(3), 'Review'));
@@ -106,7 +108,7 @@ test('library scopes reads and writes to the authenticated account', async (t) =
   const target = value(await a.createFolder(id(1), 'Destination'));
   assert.equal(value(await a.move(id(2), target.id)).parent, target.id);
   assert.deepEqual(value(await a.list(ownFolder.id)).path.map((folder) => folder.name),
-    ['Thousand files', 'Destination', 'Projects', 'Drafts', 'Review']);
+    ['Fixture files', 'Destination', 'Projects', 'Drafts', 'Review']);
 });
 
 test('file recording and storage totals remain consistent across retries and rejected writes', async (t) => {
