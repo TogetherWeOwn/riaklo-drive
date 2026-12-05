@@ -150,8 +150,14 @@ try {
   const upload = page.getByRole('button', { name: 'Upload file' });
   const failedCommands = new Map([['start', crypto.randomUUID()], ['complete', crypto.randomUUID()]]);
   const requestIds = new Map(failedCommands);
+  let quotaFull = true;
   await page.route('**/api/upload', async (route) => {
     const { operation } = route.request().postDataJSON();
+    if (operation === 'start' && quotaFull) {
+      quotaFull = false;
+      await route.fulfill({ status: 409, json: { problem: 'quota', requestId: crypto.randomUUID() } });
+      return;
+    }
     const requestId = failedCommands.get(operation);
     if (!requestId) {
       await route.continue();
@@ -173,12 +179,18 @@ try {
     await route.continue();
   });
   const filename = 'Synthetic-' + 'longfilename'.repeat(7) + '.txt';
-  const chooser = page.waitForEvent('filechooser');
-  await tabTo(page, upload);
-  await page.keyboard.press('Enter');
-  await (await chooser).setFiles({
-    name: filename, mimeType: 'text/plain', buffer: Buffer.alloc(6 * 1024 * 1024, 97)
-  });
+  async function pickFile() {
+    const chooser = page.waitForEvent('filechooser');
+    await tabTo(page, upload);
+    await page.keyboard.press('Enter');
+    await (await chooser).setFiles({
+      name: filename, mimeType: 'text/plain', buffer: Buffer.alloc(6 * 1024 * 1024, 97)
+    });
+  }
+  await pickFile();
+  await page.getByRole('alert').filter({ hasText: 'Select Upload file to choose a file that fits.' }).waitFor();
+  assert.equal(await upload.isEnabled(), true);
+  await pickFile();
   const retry = page.getByRole('button', { name: 'Retry upload' });
   const startError = page.getByRole('alert').filter({ hasText: 'Could not start the upload.' });
   await startError.waitFor();

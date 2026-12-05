@@ -43,7 +43,8 @@
   const folder = $derived(listing?.path.at(-1)?.id ?? null);
   const title = $derived(listing?.path.at(-1)?.name ?? 'My files');
   const firstUpload = $derived(!!uploads && writable && !folder && !moving && !listing?.entries.length &&
-    !uploads.pendingUploads.length && !library?.listing.previous && !library?.listing.next);
+    !uploads.pendingUploads.some((pending) => pending.id !== attempt?.id) &&
+    !library?.listing.previous && !library?.listing.next);
   function folderUrl(id: string | null, moveId: string | null | undefined = moving?.id, page?: { key: 'before' | 'after'; value: string }) {
     const params = new URLSearchParams();
     if (id) params.set('folder', id);
@@ -150,7 +151,8 @@
   function showUploadError(error: unknown, fallback: FileStep, recovery = '') {
     const response = error instanceof UploadError ? error : null;
     const step = response?.step ?? fallback;
-    const message = [failedStep[step], response?.message, recovery].filter(Boolean).join(' ');
+    const detail = response?.problem === 'expired' ? 'This upload has expired.' : response?.message;
+    const message = [failedStep[step], detail, recovery].filter(Boolean).join(' ');
     uploadProblem = {
       message,
       requestId: response?.requestId ?? crypto.randomUUID(),
@@ -190,7 +192,8 @@
       status = `Uploaded ${file.name}.`;
     } catch (error) {
       const response = error instanceof UploadError ? error : null;
-      canRetry = !response || response.status === 0 || response.problem === 'incomplete' || response.problem === 'quota' ||
+      canRetry = !response || response.status === 0 || response.problem === 'incomplete' ||
+        (response.problem === 'quota' && !!current.ticket) ||
         (response.status >= 500 && response.problem !== 'readOnly');
       if (response?.problem === 'incomplete') current.ticket = undefined;
       if (response?.problem === 'partMismatch' || response?.problem === 'readOnly' || response?.problem === 'expired' ||
@@ -201,6 +204,8 @@
       let recovery = '';
       if (attempt) {
         recovery = canRetry ? 'Select Retry upload to continue.' : 'Discard this attempt, then select Upload file to try again.';
+      } else if (response?.problem === 'quota') {
+        recovery = 'Select Upload file to choose a file that fits.';
       } else if (response?.problem !== 'partMismatch' && response?.problem !== 'readOnly' && response?.status !== 401) {
         recovery = 'Select Upload file to try again.';
       }
