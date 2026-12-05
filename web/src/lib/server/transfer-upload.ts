@@ -124,9 +124,13 @@ export class TransferUpload extends DurableObject<Binding> {
       state.parts[number - 1] = part;
       // Bind retries to these bytes even if S3 accepts the part and its reply is lost.
       await this.save(state);
-      part.etag = await this.storage().request<string>(row.objectKey, 'PUT', {
-        uploadId: state.uploadId, part: number, body: bytes
-      });
+      try {
+        part.etag = await this.storage().request<string>(row.objectKey, 'PUT', {
+          uploadId: state.uploadId, part: number, body: bytes
+        });
+      } catch {
+        return problem('unavailable');
+      }
       await this.save(state);
       return ok(null);
     });
@@ -142,14 +146,16 @@ export class TransferUpload extends DurableObject<Binding> {
       const state = await this.ctx.storage.get<UploadState>('upload');
       if (!state || state.discarding) return problem('incomplete');
       const size = row.pendingSize;
-      if (size === 0) {
-        await this.storage().request<null>(row.objectKey, 'PUT');
-      } else {
+      let completion: { uploadId: string; body: string } | undefined;
+      if (size > 0) {
         const parts = state.parts.flatMap(({ etag }, index) => etag ? [{ etag, number: index + 1 }] : []);
         if (!state.uploadId || parts.length !== Math.ceil(size / PART_BYTES)) return problem('incomplete');
-        await this.storage().request<null>(row.objectKey, 'POST', {
-          uploadId: state.uploadId, body: JSON.stringify({ size, parts })
-        });
+        completion = { uploadId: state.uploadId, body: JSON.stringify({ size, parts }) };
+      }
+      try {
+        await this.storage().request<null>(row.objectKey, completion ? 'POST' : 'PUT', completion);
+      } catch {
+        return problem('unavailable');
       }
       const result = await library.publish(owner.id);
       if (result.ok) await this.ctx.storage.delete('upload');
