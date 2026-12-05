@@ -5,6 +5,7 @@ import json
 import os
 import re
 import uuid
+from urllib.parse import urlencode
 
 from smoke import browser
 
@@ -79,9 +80,47 @@ payload, headers = request(owner, download)
 assert payload == b"a" * part_bytes + b"b" * 31
 assert headers["Content-Type"] == "application/octet-stream"
 assert headers["Content-Disposition"].startswith("attachment; filename*=UTF-8''Fixture%20%C3%A9%20")
-assert headers["Location"] is None and "no-store" in headers["Cache-Control"]
+assert headers["Location"] is None
+etag = headers["ETag"]
+assert re.fullmatch(r'"[0-9a-f]{64}"', etag or "")
+assert headers["Cache-Control"] == "private, no-cache, no-transform"
+assert headers["Vary"] == "Cookie"
+assert headers["Accept-Ranges"] == "bytes"
+
+cached = {"If-None-Match": '"word,comma", W/' + etag, "Range": "bytes=0-5"}
+cached_body, cached_headers = owner(download, 304, extra_headers=cached)
+assert cached_body == b""
+assert cached_headers["ETag"] == etag
+assert cached_headers["Cache-Control"] == headers["Cache-Control"]
+assert cached_headers["Vary"] == "Cookie"
+for client, status in ((other, 404), (guest, 401)):
+    _, denied = client(download, status, extra_headers=cached)
+    assert denied["ETag"] is None and "no-store" in denied["Cache-Control"]
+
+metadata, head = owner(download, method="HEAD")
+assert metadata == b"" and head["ETag"] == etag
+assert head["Content-Length"] == str(len(payload))
+partial, resume = owner(download, 206, extra_headers={
+    "Range": f"bytes={part_bytes - 1}-", "If-Range": etag,
+})
+assert partial == b"a" + b"b" * 31
+assert resume["Content-Range"] == f"bytes {part_bytes - 1}-{len(payload) - 1}/{len(payload)}"
+assert resume["ETag"] == etag
+suffix, _ = owner(download, 206, extra_headers={"Range": "bytes=-3"})
+assert suffix == b"bbb"
+restarted, _ = owner(download, extra_headers={"Range": "bytes=-3", "If-Range": "W/" + etag})
+assert restarted == payload
+_, unsatisfiable = owner(download, 416, extra_headers={"Range": f"bytes={len(payload)}-"})
+assert unsatisfiable["Content-Range"] == f"bytes */{len(payload)}"
+assert "no-store" in unsatisfiable["Cache-Control"]
 assert re.search(rb'data-storage-bytes="' + str(details["size"]).encode() + rb'"', request(owner, "/")[0])
 assert name.encode() not in request(other, "/")[0]
+new_name = f"Renamed {id}.txt"
+owner("/?/rename", method="POST", body=urlencode({"id": id, "name": new_name}).encode(),
+      content="application/x-www-form-urlencoded", html=True)
+renamed, renamed_headers = owner(download, extra_headers={"If-None-Match": etag})
+assert renamed == payload and renamed_headers["ETag"] != etag
+assert renamed_headers["Content-Disposition"].endswith("Renamed%20" + id + ".txt")
 
 aborted = str(uuid.uuid4())
 command(owner, "start", aborted, **{**details, "name": f"{aborted}.txt"})
@@ -94,5 +133,9 @@ empty = str(uuid.uuid4())
 command(owner, "start", empty, **{"parent": None, "name": empty, "size": 0})
 assert command(owner, "complete", empty)["size"] == 0
 assert request(owner, f"/api/download/{empty}")[0] == b""
+owner(f"/api/download/{empty}", 416, extra_headers={"Range": "bytes=0-"})
+owner("/?/signOut", 303, method="POST", body=b"", content="application/x-www-form-urlencoded", html=True)
+_, signed_out = owner(download, 401, extra_headers={"If-None-Match": renamed_headers["ETag"]})
+assert signed_out["ETag"] is None and "no-store" in signed_out["Cache-Control"]
 
 print("Transfer smoke passed (owner scope, interruption and replay, completion recovery, presigned download, cleanup of pending upload).")

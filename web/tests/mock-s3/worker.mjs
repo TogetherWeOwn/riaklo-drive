@@ -89,14 +89,27 @@ export class Fixture extends DurableObject {
     const headers = { 'content-type': 'application/octet-stream', 'content-length': String(size) };
     if (request.method === 'HEAD') return new Response(null, { headers });
     if (request.method === 'GET') {
+      const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get('range') ?? '');
+      const start = range ? Number(range[1]) : 0;
+      const end = range ? Number(range[2]) + 1 : size;
+      if (range && (start >= end || end > size)) return s3error(416, 'InvalidRange');
+      if (range) {
+        headers['content-range'] = `bytes ${start}-${end - 1}/${size}`;
+        headers['content-length'] = String(end - start);
+      }
       // FixedLengthStream supplies the same content-length behavior as S3.
-      const { readable, writable } = new FixedLengthStream(size);
+      const { readable, writable } = new FixedLengthStream(end - start);
       const writer = writable.getWriter();
       this.ctx.waitUntil((async () => {
-        for (const { size, byte } of parts) await writer.write(new Uint8Array(size).fill(byte));
+        let offset = 0;
+        for (const { size: partSize, byte } of parts) {
+          const length = Math.min(end, offset + partSize) - Math.max(start, offset);
+          if (length > 0) await writer.write(new Uint8Array(length).fill(byte));
+          offset += partSize;
+        }
         await writer.close();
       })());
-      return new Response(readable, { headers });
+      return new Response(readable, { status: range ? 206 : 200, headers });
     }
     return s3error(405, 'MethodNotAllowed');
   }

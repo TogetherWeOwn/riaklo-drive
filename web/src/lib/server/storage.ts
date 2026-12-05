@@ -1,4 +1,5 @@
 import { ok, problem } from '../drive';
+import type { ByteRange } from './download';
 
 const serviceUrl = 'https://storage.internal/objects/';
 
@@ -25,16 +26,20 @@ export class Storage {
     return response.json<T>();
   }
 
-  async download(row: { objectKey: string; name: string; size: number }) {
+  async download(row: { objectKey: string; name: string; size: number }, range?: ByteRange) {
     try {
       const url = await this.request<string>(row.objectKey, 'GET');
       // Keep the upstream bearer URL and object location inside the Worker.
-      const file = await fetch(url, { redirect: 'manual', cache: 'no-store' });
-      if (file.status !== 200 || file.headers.get('content-length') !== String(row.size)) {
+      const headers = range ? { range: `bytes=${range.start}-${range.end}` } : undefined;
+      const file = await fetch(url, { redirect: 'manual', cache: 'no-store', headers });
+      const size = range ? range.end - range.start + 1 : row.size;
+      const contentRange = range ? `bytes ${range.start}-${range.end}/${row.size}` : null;
+      if (file.status !== (range ? 206 : 200) || file.headers.get('content-length') !== String(size) ||
+          file.headers.get('content-range') !== contentRange) {
         await file.body?.cancel();
         return problem('downloadUnavailable');
       }
-      return ok({ name: row.name, body: file.body, size: row.size });
+      return ok({ name: row.name, body: file.body, size });
     } catch {
       return problem('downloadUnavailable');
     }

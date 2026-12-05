@@ -4,6 +4,11 @@ import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 export const handle: Handle = async ({ event, resolve }) => {
   event.locals.env = env;
   event.locals.requestId = event.request.headers.get('x-request-id') ?? crypto.randomUUID();
+  if (event.route.id === '/api/download/[id]') {
+    const response = await resolve(event);
+    if (!response.headers.has('etag')) response.headers.set('cache-control', 'private, no-store');
+    return response;
+  }
   event.setHeaders({ 'cache-control': 'private, no-store' });
   return resolve(event);
 };
