@@ -7,6 +7,7 @@ import { unstable_splitSqlQuery } from 'wrangler';
 
 const bundle = '.svelte-kit/support-worker';
 const issuer = 'https://account.example.test';
+const driveOrigin = 'https://drive.example.test';
 const workerOptions = {
   host: '127.0.0.1',
   port: 0,
@@ -25,8 +26,12 @@ const workerOptions = {
     DRIVE_PAID_PILOT_ENABLED: 'false'
   },
   serviceBindings: { ASSETS: () => new Response(null, { status: 404 }) },
-  d1Databases: ['SUPPORT_DB'],
-  ratelimits: { SUPPORT_RATE_LIMIT: { namespace_id: '80843', simple: { limit: 10, period: 60 } } }
+  d1Databases: ['SUPPORT_DB', 'DRIVE_LIBRARY'],
+  durableObjects: { DRIVE_CORE_SESSIONS: { className: 'CoreSession', useSQLite: true } },
+  ratelimits: {
+    SUPPORT_RATE_LIMIT: { namespace_id: '80843', simple: { limit: 10, period: 60 } },
+    SIGNIN_RATE_LIMIT: { namespace_id: '80844', simple: { limit: 10, period: 60 } }
+  }
 };
 const runtime = new Miniflare(convertV4MiniflareOptions(workerOptions));
 
@@ -89,7 +94,15 @@ try {
   ]) {
     await runtime.setOptions(convertV4MiniflareOptions({
       ...workerOptions,
-      bindings: { ...workerOptions.bindings, DRIVE_CORE_SSO_ENABLED: sso, DRIVE_PAID_PILOT_ENABLED: paidPilot }
+      bindings: {
+        ...workerOptions.bindings,
+        DRIVE_CORE_SSO_ENABLED: sso,
+        DRIVE_CORE_APP_ORIGIN: driveOrigin,
+        DRIVE_CORE_CLIENT_ID: 'drive',
+        DRIVE_CORE_CLOSURE_KEY: 'A'.repeat(43),
+        DRIVE_LIFECYCLE_ENABLED: 'true',
+        DRIVE_PAID_PILOT_ENABLED: paidPilot
+      }
     }));
     const origin = await runtime.ready;
     for (const [path, expected] of [
@@ -99,6 +112,20 @@ try {
       const response = await fetch(new URL(path, origin));
       assert.equal(response.status, 200);
       assert.equal(formAction(response.headers.get('content-security-policy')), `form-action ${expected.join(' ')}`);
+      await response.body?.cancel();
+    }
+    if (sso === 'true' && paidPilot === 'false') {
+      const response = await runtime.dispatchFetch(driveOrigin + '/?/signIn', {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { accept: 'text/html', origin: driveOrigin, 'cf-connecting-ip': '192.0.2.1' },
+        body: new URLSearchParams({ inviteCode: 'a'.repeat(64) })
+      });
+      assert.equal(response.status, 303);
+      const target = new URL(response.headers.get('location'));
+      assert.equal(target.origin, issuer);
+      assert.equal(target.pathname, '/authorize');
+      assert.equal(target.searchParams.get('redirect_uri'), driveOrigin + '/auth/callback');
       await response.body?.cancel();
     }
   }
