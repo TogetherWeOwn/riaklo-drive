@@ -59,6 +59,7 @@ export const problems = {
   workspaceFull: [409, 'This preview has reached its item limit.'],
   pendingUploadsFull: [409, 'Finish or discard a pending upload before starting another.'],
   expired: [410, 'This download link expired. Open a new link from your files.'],
+  downloadUnavailable: [503, 'The file could not be opened. Retry the download from your files.'],
   shareMissing: [404, 'This shared item is unavailable.'],
   shareCreate: [409, 'This item cannot be shared or the workspace has reached 100 current links.'],
   reportInvalid: [400, 'Choose a reason for your report.'],

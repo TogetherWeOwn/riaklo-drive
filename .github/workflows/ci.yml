@@ -162,6 +162,9 @@ jobs:
       - name: Transfer smoke on local Workers
         if: ${{ needs.rust.result == 'success' }}
         run: node tests/transfers_local.mjs
+      - name: Storage transfer acceptance on local Workers
+        if: ${{ needs.rust.result == 'success' }}
+        run: node tests/transfer_acceptance_local.mjs
       - name: Trash, export and retention smoke on local Workers
         if: ${{ needs.rust.result == 'success' }}
         run: |

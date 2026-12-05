@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { unstable_splitSqlQuery } from 'wrangler';
+import { s3Fixture } from './mock-s3/transfer-acceptance.mjs';
+import { proveTransfers } from './transfer_acceptance.mjs';
+
+const compatibilityDate = '2026-12-04';
+const webBundle = '.svelte-kit/transfer-worker';
+const keys = { PREVIEW_KEY: randomUUID(), PREVIEW_SECOND_KEY: randomUUID() };
+const access = randomUUID();
+
+const fake = s3Fixture(access);
+let runtime;
+try {
+  runtime = new Miniflare(convertV4MiniflareOptions({
+    host: '127.0.0.1', port: 0,
+    workers: [
+      {
+        name: 'web', compatibilityDate, modulesRoot: webBundle,
+        modules: [
+          { type: 'ESModule', path: webBundle + '/worker.js' },
+          ...(await readdir(webBundle)).filter((name) => name.endsWith('.html'))
+            .map((name) => ({ type: 'Text', path: webBundle + '/' + name }))
+        ],
+        bindings: {
+          ...keys, PREVIEW_HOST: '127.0.0.1', PREVIEW_MODE: 'library',
+          DRIVE_LIFECYCLE_ENABLED: 'true', DRIVE_EXPORT_KEY: randomUUID() + randomUUID(),
+          CF_WEB_ANALYTICS_TOKEN: '0'.repeat(32)
+        },
+        serviceBindings: { DRIVE_STORAGE: 'api', ASSETS: () => new Response(null, { status: 404 }) },
+        outboundService: fake.outboundService,
+        d1Databases: ['DRIVE_LIBRARY'],
+        durableObjects: {
+          PREVIEW_WORKSPACES: { className: 'PreviewWorkspace', useSQLite: true },
+          DRIVE_UPLOADS: { className: 'TransferUpload', useSQLite: true }
+        }
+      },
+      {
+        name: 'api', compatibilityDate, modulesRoot: '../workers/api/build',
+        modules: [
+          { type: 'ESModule', path: '../workers/api/build/index.js' },
+          { type: 'CompiledWasm', path: '../workers/api/build/index_bg.wasm' }
+        ],
+        bindings: {
+          KOFRA_TENANT_ENABLED: 'true', KOFRA_ENDPOINT: fake.endpoint, KOFRA_REGION: 'test',
+          KOFRA_BUCKET: 'drive-fixtures', KOFRA_S3_PREFIX: 'lanes/drivebetareplay',
+          KOFRA_ACCESS_KEY_ID: access, KOFRA_SECRET_ACCESS_KEY: randomUUID()
+        },
+        outboundService: fake.outboundService
+      }
+    ]
+  }));
+  const db = await runtime.getD1Database('DRIVE_LIBRARY', 'web');
+  for (const migration of (await readdir('migrations')).filter((name) => name.endsWith('.sql')).sort()) {
+    const statements = unstable_splitSqlQuery(await readFile(`migrations/${migration}`, 'utf8'));
+    await db.batch(statements.map((statement) => db.prepare(statement)));
+  }
+  const worker = await runtime.getWorker('web');
+  const { origin } = await runtime.ready;
+  const report = await proveTransfers(origin, keys, {
+    ...fake,
+    async sweep(id, size) {
+      const row = db.prepare('SELECT pending_size FROM drive_entries WHERE id = ?').bind(id);
+      assert.equal(await row.first('pending_size'), size, 'Reservation disappeared before S3 cleanup');
+      // Resume a retention sweep that had already claimed this abandoned entry.
+      await db.prepare('UPDATE drive_entries SET purge_attempt_at = ? WHERE id = ?').bind(Date.now(), id).run();
+      const scheduled = await worker.scheduled({ scheduledTime: Date.now() });
+      assert.equal(scheduled.outcome, 'ok', 'Retention sweep failed');
+      assert.equal(await row.first(), null, 'Retention sweep left an upload reservation');
+    },
+    async checkUsage(files, bytes) {
+      const totals = await db.prepare(`
+        SELECT count(*) AS files, sum(size) AS bytes, count(pending_size) AS pending,
+          coalesce(sum(pending_size), 0) AS reserved,
+          (SELECT sum(bytes) FROM drive_usage) AS metered FROM drive_entries
+      `).first();
+      assert.deepEqual(totals, { files, bytes, pending: 0, reserved: 0, metered: bytes });
+    }
+  });
+  console.log(JSON.stringify(report, null, 2));
+} finally {
+  await runtime?.dispose();
+}

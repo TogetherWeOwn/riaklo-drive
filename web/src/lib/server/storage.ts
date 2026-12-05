@@ -32,11 +32,11 @@ export class Storage {
       const file = await fetch(url, { redirect: 'manual', cache: 'no-store' });
       if (file.status !== 200 || file.headers.get('content-length') !== String(row.size)) {
         await file.body?.cancel();
-        return problem('unavailable');
+        return problem('downloadUnavailable');
       }
       return ok({ name: row.name, body: file.body, size: row.size });
     } catch {
-      return problem('unavailable');
+      return problem('downloadUnavailable');
     }
   }
 }
