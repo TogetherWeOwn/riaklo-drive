@@ -204,6 +204,8 @@ jobs:
           directory: web
       - name: Check accessibility with axe
         run: npm run test:a11y
+      - name: Enforce mobile Core Web Vitals budgets
+        run: node tests/mobile-vitals.mjs
       - name: Support smoke on a local Worker
         run: |
           npx --no-install wrangler deploy --config wrangler.toml --env support --dry-run --outdir .svelte-kit/support-worker
