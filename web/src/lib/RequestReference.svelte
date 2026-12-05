@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { reportProblemHref } from './support';
+  import { supportReportPath } from 'suite-web-shell/support-navigation';
   let { requestId, local = false }: { requestId: string; local?: boolean } = $props();
 </script>
 
 {local ? 'Client request ID' : 'Request ID'} <code data-request-reference={local ? undefined : ''}>{requestId}</code>
-<a href={reportProblemHref(requestId)}>Report a problem</a>
+<a href={supportReportPath}>Report a problem</a>

@@ -1,11 +1,11 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { cleanSupportUrl } from 'suite-web-shell/support-navigation';
 import { Abuse } from './src/lib/server/abuse';
 import { routeLabel, Signals } from './src/lib/server/signals';
 import { purgeExpired } from './src/lib/server/lifecycle';
 import { receiveCoreClosures } from './src/lib/server/core-closures';
 import { Storage } from './src/lib/server/storage';
 import type { WorkerEnv } from './src/lib/server/core';
-import { reportProblemHref } from './src/lib/support';
 import errorPage from './src/error.html';
 // The Cloudflare adapter generates this module during the SvelteKit build.
 // @ts-expect-error Generated JavaScript module has no declaration file.
@@ -85,6 +85,7 @@ export default {
   async fetch(request, env, ctx) {
     const start = Date.now();
     const requestId = crypto.randomUUID();
+    const cleanup = cleanSupportUrl(request, requestId);
     const headers = new Headers(request.headers);
     headers.set('x-request-id', requestId);
     headers.set('cache-control', 'no-cache');
@@ -98,7 +99,9 @@ export default {
     const publicShare = pathname === '/share' || pathname.startsWith('/share/');
     let response: Response;
     try {
-      if (publicShare && request.method === 'POST' && request.headers.get('origin') !== url.origin) {
+      if (cleanup) {
+        response = cleanup;
+      } else if (publicShare && request.method === 'POST' && request.headers.get('origin') !== url.origin) {
         response = requestFailure('Report could not be submitted', 403);
       } else {
         const resolved: Response = await app.fetch(new Request(request, { headers }), env);
@@ -110,7 +113,7 @@ export default {
         : requestFailure('Request failed', 500);
     }
     const originalType = response.headers.get('content-type');
-    if (response.status >= 400 && (!originalType || originalType.startsWith('text/plain')) &&
+    if (!cleanup && response.status >= 400 && (!originalType || originalType.startsWith('text/plain')) &&
         request.headers.get('accept')?.includes('text/html')) {
       await response.body?.cancel();
       response = requestFailure('Request failed', response.status, new Headers(response.headers));
@@ -122,7 +125,7 @@ export default {
     response.headers.delete('x-drive-signed-in');
     new Signals(env.DRIVE_SIGNALS).request(route, signedIn, status, duration);
     if (status >= 400) {
-      response.headers.set('cache-control', 'private, no-store');
+      if (!cleanup) response.headers.set('cache-control', 'private, no-store');
       // Loopback logs keep the inbound URL out of the structured log metadata.
       const log = ctx.exports?.RequestLog as unknown as Service<RequestLog>;
       if (log) ctx.waitUntil(log.write({ requestId, route, status, duration_ms: duration }).catch(() => {}));
@@ -141,7 +144,7 @@ export default {
     if (pathname.startsWith('/auth/') || publicShare || pathname === '/links' || pathname.startsWith('/sharing/') || pathname.startsWith('/api/operator/')) {
       response.headers.set('cache-control', 'private, no-store');
     }
-    if (request.method === 'HEAD') return response;
+    if (cleanup || request.method === 'HEAD') return response;
     const contentType = response.headers.get('content-type')?.split(';')[0];
     if (response.status >= 400 && (contentType === 'application/json' || contentType?.endsWith('+json'))) {
       // SvelteKit can reject a request before the request hook has run.
@@ -171,9 +174,6 @@ export default {
       })
       .on('[data-request-reference]', {
         element() { hasReference = true; }
-      })
-      .on('[data-report-problem]', {
-        element(element) { element.setAttribute('href', reportProblemHref(requestId)); }
       });
     if (response.status >= 400) {
       rewrite.on('body', {

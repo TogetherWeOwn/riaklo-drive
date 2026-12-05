@@ -14,12 +14,11 @@ export type SupportFormResult = SupportFailure | { saved: true };
 
 const unavailable = 'Support messages are temporarily unavailable. Try again later.';
 
-export function loadSupportForm({ url, locals }: RequestEvent) {
+export function loadSupportForm({ locals }: RequestEvent) {
   return {
     enabled: !!(locals.env.SUPPORT_DB && locals.env.SUPPORT_RATE_LIMIT),
     requestId: locals.requestId,
-    submissionId: crypto.randomUUID(),
-    reportedRequestId: supportRequestId(url.searchParams.get('requestId'))
+    submissionId: crypto.randomUUID()
   };
 }
 
