@@ -41,7 +41,7 @@ export class Fixture extends DurableObject {
         const bytes = new Uint8Array(await request.arrayBuffer());
         const profile = this.env.FIXTURE_PROFILE;
         const variable = profile === 'baseline' || profile === 'reliability';
-        const byte = profile === 'reliability' ? part : 97;
+        const byte = profile === 'reliability' ? (part === 1 ? bytes[0] : part) : 97;
         const fixture = variable && Number.isInteger(part) && part >= 1 && part <= 52 &&
           bytes.length > 0 && bytes.length <= FIRST_PART_BYTES
           ? { size: bytes.length, byte, etag: `part-${part}` }

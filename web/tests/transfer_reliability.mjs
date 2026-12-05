@@ -10,29 +10,26 @@ assert.match(origin ?? '', /^https:\/\/ts-riaklo-[a-z0-9]+-web\.[a-z0-9-]+\.work
 const health = await fetch(origin + '/health', { redirect: 'error', signal: AbortSignal.timeout(10_000) });
 assert.equal((await health.json()).revision, revision);
 
-function fixture(size) {
-  const hash = createHash('sha256');
+function remainingParts(size) {
   const parts = [];
-  for (let offset = 0; offset < size; offset += PART_BYTES) {
-    const bytes = Buffer.alloc(Math.min(size - offset, PART_BYTES), parts.length + 1);
-    hash.update(bytes);
-    parts.push(new Blob([bytes]));
+  for (let offset = PART_BYTES; offset < size; offset += PART_BYTES) {
+    parts.push(Buffer.alloc(Math.min(size - offset, PART_BYTES), parts.length + 2));
   }
-  return { parts, digest: hash.digest('hex') };
+  return { parts, blob: new Blob(parts) };
 }
 
 const sizes = [10_000_000, 100_000_000];
-const fixtures = sizes.map(fixture);
+const tails = sizes.map(remainingParts);
 const ignoreProgress = () => {};
 const jobs = process.argv.includes('--smoke') ? 2 : 250;
 const [send, reconnect] = await Promise.all([
-  member(origin, PREVIEW_KEY, 120_000),
-  member(origin, PREVIEW_KEY, 120_000)
+  member(origin, PREVIEW_KEY, 180_000),
+  member(origin, PREVIEW_KEY, 180_000)
 ]);
 const from = new Date();
 const counts = Object.fromEntries(sizes.map((size) => [size, {
   uploads: 0, downloads: 0, resumed_uploads: 0, replayed_publications: 0, resumed_downloads: 0,
-  failures: 0, hash_mismatches: 0
+  failures: 0, skipped_downloads: 0, hash_mismatches: 0
 }]));
 
 async function upload(file, id, interrupt) {
@@ -120,10 +117,15 @@ async function download(id, size, digest, interrupt) {
 
 async function pair(index) {
   const size = sizes[index % sizes.length];
-  const { parts, digest } = fixtures[index % sizes.length];
+  // Give each object a distinct hash even when it has the same size as another file.
+  const first = Buffer.alloc(PART_BYTES, index + 1);
+  const tail = tails[index % sizes.length];
+  const hash = createHash('sha256').update(first);
+  for (const part of tail.parts) hash.update(part);
+  const digest = hash.digest('hex');
   const result = counts[size];
   const id = randomUUID();
-  const file = new File(parts, `reliability-${id}.bin`);
+  const file = new File([first, tail.blob], `reliability-${id}.bin`);
   const interrupt = index % 10 < 2;
   try {
     const entry = await upload(file, id, interrupt);
@@ -133,6 +135,7 @@ async function pair(index) {
     result.uploads++;
   } catch (error) {
     result.failures++;
+    result.skipped_downloads += 3;
     console.error('Upload', size, id, error);
     await cancelUpload({ id }, send).catch(() => {});
     return;
@@ -159,6 +162,9 @@ const failures = entries.reduce((sum, result) => sum + result.failures, 0);
 console.log(JSON.stringify({ revision, from_utc: from.toISOString(), to_utc: new Date().toISOString(),
   by_size: counts, attempted: verified + failures, successful: verified, failures }));
 assert.ok(verified + failures >= jobs * 4 && verified / (verified + failures) >= 0.999);
+const listing = await reconnect('/', { headers: { accept: 'text/html' } });
+assert.equal(listing.status, 200);
+assert.ok(!(await listing.text()).includes('aria-label="Resume upload '), 'An upload is still pending');
 const interrupted = jobs === 2 ? 1 : 25;
 for (const result of entries) {
   assert.equal(result.hash_mismatches, 0);
