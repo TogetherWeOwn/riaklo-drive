@@ -70,11 +70,14 @@ try {
       assert.ok(scripts.every((tag) => tag.includes(`nonce="${nonce}"`)));
     }
   }
-  const db = await runtime.getD1Database('SUPPORT_DB');
-  for (const migration of (await readdir('support-migrations')).filter((name) => name.endsWith('.sql')).sort()) {
-    const statements = unstable_splitSqlQuery(await readFile('support-migrations/' + migration, 'utf8'));
-    await db.batch(statements.map((statement) => db.prepare(statement)));
+  for (const [binding, directory] of [['SUPPORT_DB', 'support-migrations'], ['DRIVE_LIBRARY', 'migrations']]) {
+    const database = await runtime.getD1Database(binding);
+    for (const migration of (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort()) {
+      const statements = unstable_splitSqlQuery(await readFile(`${directory}/${migration}`, 'utf8'));
+      await database.batch(statements.map((statement) => database.prepare(statement)));
+    }
   }
+  const db = await runtime.getD1Database('SUPPORT_DB');
   const { stdout } = await promisify(execFile)('python3', ['tests/support_smoke.py', url.origin]);
   const ids = JSON.parse(stdout);
   const rows = await db.prepare(`
