@@ -1,6 +1,10 @@
 # Riaklo Drive docs
 
-TODO(owner): user-facing index: one section per feature guide, as bullet links.
+## Using Riaklo Drive
+
+- [What Riaklo Drive is](./user/README.md)
+- [Getting started](./user/install.md)
+- [FAQ](./user/faq.md)
 
 ---
 
