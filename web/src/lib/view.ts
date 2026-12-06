@@ -84,8 +84,14 @@ export function encodeName(name: string) {
   return encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16));
 }
 
-/** Let the viewer page load its own file as media or an embedded PDF, and nothing else. */
-export function allowViewerSources(policy: string) {
+/**
+ * Let the viewer page load its own file as media or an embedded PDF, and nothing else.
+ * Chromium draws an embedded PDF in an inner viewer frame that `frame-src` governs, so a
+ * policy that falls back to `default-src 'none'` leaves an empty box and never requests the
+ * file. Only a PDF page gets `frame-src 'self'`, and the PDF response itself refuses every
+ * frame except this origin's.
+ */
+export function allowViewerSources(policy: string, kind?: ViewKind) {
   const directives = new Map(policy.split(';').map((part) => {
     const [name, ...values] = part.trim().split(/\s+/);
     return [name, values] as const;
@@ -93,6 +99,7 @@ export function allowViewerSources(policy: string) {
   directives.delete('');
   directives.set('media-src', ["'self'"]);
   directives.set('object-src', ["'self'"]);
+  if (kind === 'pdf') directives.set('frame-src', ["'self'"]);
   return [...directives].map(([name, values]) => [name, ...values].join(' ')).join('; ');
 }
 

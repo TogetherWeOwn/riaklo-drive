@@ -248,6 +248,14 @@ jobs:
       - name: In-browser view smoke on local Workers
         if: env.STORAGE_SMOKE == 'true'
         run: node tests/transfers_local.mjs --view
+      - uses: ./.github/actions/playwright-chromium
+        if: env.STORAGE_SMOKE == 'true'
+        with:
+          directory: web
+          only-shell: 'false'
+      - name: Open every viewer type in real Chromium on local Workers
+        if: env.STORAGE_SMOKE == 'true'
+        run: node tests/transfers_local.mjs --view-browser --browsers chromium
       - name: Abuse controls smoke on local Workers
         if: env.STORAGE_SMOKE == 'true'
         run: node tests/transfers_local.mjs --abuse

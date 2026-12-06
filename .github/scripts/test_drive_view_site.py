@@ -1,4 +1,9 @@
-"""Deploy the built PR head to a throwaway workers.dev site and prove in-browser viewing with synthetic files."""
+"""Deploy the built PR head to a throwaway workers.dev site and prove in-browser viewing with synthetic files.
+
+By default the HTTP smoke runs against a storage double that serves filler bytes. With
+VIEW_PROOF_BROWSER=1 the double keeps the small synthetic fixtures byte for byte, and Playwright opens
+each one in real Chromium and Firefox (screenshots and a JSON summary go to VIEW_PROOF_DIR).
+"""
 import os
 from pathlib import Path
 import re
@@ -31,8 +36,10 @@ def prove(temp, resources):
     shared = {"routes": [], "preview_urls": False}
     mock = read_config(MOCK)
     mock.update(**shared, name=f"{prefix}-s3", main=str(MOCK / mock["main"]), workers_dev=True)
-    # The double keeps part sizes, never bytes, and accepts files of any size in this profile.
-    mock["vars"] = {"MOCK_LANE": lane, "FIXTURE_PROFILE": "baseline"}
+    # The baseline profile keeps part sizes, never bytes. The browser proof's stored profile keeps only
+    # its own small synthetic fixtures.
+    browser_proof = os.environ.get("VIEW_PROOF_BROWSER") == "1"
+    mock["vars"] = {"MOCK_LANE": lane, "FIXTURE_PROFILE": "stored" if browser_proof else "baseline"}
     access = uuid.uuid4().hex
 
     api_base = read_config(API)
@@ -72,7 +79,12 @@ def prove(temp, resources):
     deploy_worker("web", web, keys)
     wait_for_revision(url, revision)
     env = {**os.environ, **keys, "TRANSFER_TEST_URL": url, "TRANSFER_TEST_SHA": revision}
-    run("python3", "tests/view_smoke.py", env=env)
+    if browser_proof:
+        out = os.environ.get("VIEW_PROOF_DIR") or str(WEB / ".svelte-kit/view-proof")
+        run("node", "tests/view_browser.mjs", "--browsers", os.environ.get("VIEW_BROWSERS", "chromium,firefox"),
+            "--out", out, env=env)
+    else:
+        run("python3", "tests/view_smoke.py", env=env)
     print(f"Verified {revision} on {url}", flush=True)
 
 

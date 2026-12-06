@@ -9,7 +9,7 @@ export const handle: Handle = async ({ event, resolve }) => {
     const response = await resolve(event);
     // The viewer page loads same-origin media and PDFs that the document policy blocks elsewhere.
     const policy = response.headers.get('content-security-policy');
-    if (policy) response.headers.set('content-security-policy', allowViewerSources(policy));
+    if (policy) response.headers.set('content-security-policy', allowViewerSources(policy, event.locals.viewKind));
     response.headers.set('cache-control', 'private, no-store');
     return response;
   }
