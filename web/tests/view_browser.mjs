@@ -230,17 +230,18 @@ async function proveBrowser(name, launcher, shared) {
     reset(seen);
     await openFromList(page, ids.audio);
     const state = await page.locator('.viewer-stage audio').evaluate(async (audio) => {
-      if (audio.readyState < 1) await new Promise((resolve, reject) => {
+      const limit = (promise, label) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(label + ' timed out')), 10_000))]);
+      if (audio.readyState < 1) await limit(new Promise((resolve, reject) => {
         audio.onloadedmetadata = resolve; audio.onerror = () => reject(new Error('audio error ' + audio.error?.code));
-      });
+      }), 'audio metadata');
       const before = audio.duration;
       audio.currentTime = 3.5;
-      await new Promise((resolve) => { audio.onseeked = resolve; });
+      await limit(new Promise((resolve) => { audio.onseeked = resolve; }), 'audio seek');
       const seeked = audio.currentTime;
       // A CI box has no sound card, so a real playback would end in a sink error. Muted is still decoded.
       audio.muted = true;
       await audio.play();
-      await new Promise((resolve) => { audio.ontimeupdate = () => audio.currentTime > seeked + 0.4 && resolve(); });
+      await limit(new Promise((resolve) => { audio.ontimeupdate = () => audio.currentTime > seeked + 0.4 && resolve(); }), 'audio playback');
       const advanced = audio.currentTime;
       audio.pause();
       return { duration: before, seeked, advanced, error: audio.error?.code ?? null };
@@ -258,16 +259,17 @@ async function proveBrowser(name, launcher, shared) {
     reset(seen);
     await openFromList(page, ids.video);
     const state = await page.locator('.viewer-stage video').evaluate(async (video) => {
-      if (video.readyState < 1) await new Promise((resolve, reject) => {
+      const limit = (promise, label) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(label + ' timed out')), 10_000))]);
+      if (video.readyState < 1) await limit(new Promise((resolve, reject) => {
         video.onloadedmetadata = resolve; video.onerror = () => reject(new Error('video error ' + video.error?.code));
-      });
+      }), 'video metadata');
       const info = { duration: video.duration, width: video.videoWidth, height: video.videoHeight };
       video.currentTime = 5;
-      await new Promise((resolve) => { video.onseeked = resolve; });
+      await limit(new Promise((resolve) => { video.onseeked = resolve; }), 'video seek');
       info.seeked = video.currentTime;
       video.muted = true;
       await video.play();
-      await new Promise((resolve) => { video.ontimeupdate = () => video.currentTime > info.seeked + 0.4 && resolve(); });
+      await limit(new Promise((resolve) => { video.ontimeupdate = () => video.currentTime > info.seeked + 0.4 && resolve(); }), 'video playback');
       info.advanced = video.currentTime;
       video.pause();
       const canvas = document.createElement('canvas');
@@ -297,7 +299,7 @@ async function proveBrowser(name, launcher, shared) {
     for (let attempt = 0; attempt < 20; attempt++) {
       await page.waitForTimeout(500);
       bright = await brightFraction(page, await object.screenshot({ path: shot }));
-      if (bright.white > 0.03) break;
+      if (bright.white > 0.03 && bright.white < 0.95) break;
     }
     await page.screenshot({ path: `${OUT}/${name}-pdf-page.png` });
     const response = seen.responses.find((entry) => entry.path === `/api/view/${ids.pdf}`);
@@ -306,7 +308,10 @@ async function proveBrowser(name, launcher, shared) {
     // full header set is checked on a direct request below, as for every other type.
     assert.equal(response.headers['content-type'], 'application/pdf');
     assert.match(response.headers['content-security-policy'] ?? '', /frame-ancestors 'self'/);
-    assert.ok(bright.white > 0.03, `the PDF area never showed a page (white ${bright.white.toFixed(3)}, dark ${bright.dark.toFixed(3)})`);
+    // The page background counts as white, so an empty or blocked frame scores about 1.0. A drawn
+    // viewer has toolbars, margins or a grey backdrop around the page as well.
+    assert.ok(bright.white > 0.03 && bright.white < 0.95, `the PDF area never showed a page (white ${bright.white.toFixed(3)}, dark ${bright.dark.toFixed(3)})`);
+    assert.deepEqual(await violations(page), []);
     const viewerFrames = page.frames().map((frame) => frame.url()).filter((url) => /^(chrome-extension|resource):/.test(url) || url.includes('pdf'));
     return { bright, viewerFrames: viewerFrames.length, violations: await violations(page) };
   });
@@ -376,7 +381,10 @@ async function proveBrowser(name, launcher, shared) {
 const launchers = {
   // The new headless mode is the one that ships Chromium's PDF viewer, as members' browsers do.
   chromium: () => chromium.launch({ channel: 'chromium', args: ['--autoplay-policy=no-user-gesture-required'] }),
-  firefox: () => firefox.launch({ firefoxUserPrefs: { 'media.autoplay.default': 0, 'media.autoplay.blocking_policy': 0 } })
+  firefox: () => firefox.launch({
+    // Playwright's Firefox turns pdf.js off, which leaves only the fallback text in the frame.
+    firefoxUserPrefs: { 'media.autoplay.default': 0, 'media.autoplay.blocking_policy': 0, 'pdfjs.disabled': false }
+  })
 };
 const shared = {};
 for (const name of BROWSERS) {

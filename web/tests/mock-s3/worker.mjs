@@ -80,6 +80,7 @@ export class Fixture extends DurableObject {
         const blob = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
         chunks.reduce((offset, chunk) => (blob.set(chunk, offset), offset + chunk.length), 0);
         await this.ctx.storage.put('blob', blob);
+        await this.ctx.storage.delete(parts.map((_, index) => 'part:' + (index + 1)));
       }
       await this.ctx.storage.delete('upload');
       // Commit on S3 and then simulate the loss of its success response.
@@ -91,7 +92,7 @@ export class Fixture extends DurableObject {
       return new Response(null);
     }
     if (request.method === 'DELETE') {
-      await this.ctx.storage.delete('object');
+      await this.ctx.storage.delete(['object', 'blob']);
       return new Response(null, { status: 204 });
     }
     const parts = await this.ctx.storage.get('object');
