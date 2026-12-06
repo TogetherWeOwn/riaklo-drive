@@ -148,6 +148,19 @@ test('the viewer page may load only its own media and PDF', () => {
   assert.equal(directives['default-src'], "'none'");
   assert.equal(directives['img-src'], "'self'");
   assert.equal(directives['script-src'], "'nonce-abc'");
+  assert.equal(directives['frame-src'], undefined, 'only a PDF page may frame its own file');
+});
+
+test('a PDF viewer page may frame its own origin so Chromium can draw the PDF', () => {
+  const base = "default-src 'none'; img-src 'self'; script-src 'nonce-abc'";
+  for (const kind of ['image', 'text', 'audio', 'video'] as const) {
+    assert.doesNotMatch(allowViewerSources(base, kind), /frame-src/);
+  }
+  const directives = Object.fromEntries(allowViewerSources(base, 'pdf').split('; ')
+    .map((part) => [part.split(' ')[0], part.split(' ').slice(1).join(' ')]));
+  assert.equal(directives['frame-src'], "'self'");
+  assert.equal(directives['default-src'], "'none'");
+  assert.equal(directives['script-src'], "'nonce-abc'");
 });
 
 test('an inline view revalidates separately from the download of the same bytes', async () => {

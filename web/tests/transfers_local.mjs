@@ -18,7 +18,8 @@ const alertKey = randomBytes(32).toString('hex');
 const beta = process.argv.includes('--beta');
 const catalog = await readFile('tests/fixtures/beta-catalog.json', 'utf8');
 const observability = process.argv.includes('--observability');
-const view = process.argv.includes('--view');
+const viewBrowser = process.argv.includes('--view-browser');
+const view = viewBrowser || process.argv.includes('--view');
 const shares = observability || process.argv.includes('--shares');
 
 const api = {
@@ -113,7 +114,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       bindings: {
         MOCK_ACCESS_ID: access, MOCK_BETA_FAILURES: String(beta), MOCK_ABUSE_NOTIFY_KEY: alertKey,
         // The view smoke stores files of several sizes; the double keeps sizes, never bytes.
-        ...(view ? { FIXTURE_PROFILE: 'baseline' } : {})
+        ...(viewBrowser ? { FIXTURE_PROFILE: 'stored' } : view ? { FIXTURE_PROFILE: 'baseline' } : {})
       },
       durableObjects: { FIXTURES: { className: 'Fixture', useSQLite: true } }
     }
@@ -151,6 +152,13 @@ try {
     assert.match(id ?? '', /^[0-9a-f-]{36}$/);
     assert.ok((await result.text()).includes(id));
     await smoke('tests/observability.py');
+  } else if (viewBrowser) {
+    const child = spawn('node', ['tests/view_browser.mjs', ...process.argv.slice(2).filter((arg) => arg !== '--view-browser')], {
+      env: { ...process.env, TRANSFER_TEST_URL: url.origin, PREVIEW_KEY: previewKey, PREVIEW_SECOND_KEY: secondKey },
+      stdio: 'inherit'
+    });
+    const [code] = await once(child, 'exit');
+    if (code !== 0) throw new Error('Browser view proof failed');
   } else if (view) {
     await smoke('tests/view_smoke.py');
   } else if (abuse) {

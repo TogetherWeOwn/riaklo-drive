@@ -17,6 +17,8 @@ export async function loadViewer(event: RequestEvent, session: LibrarySession, i
   const view = viewable(row.name);
   // HTML, SVG and every type outside the allow-list stay downloads.
   if (!view) redirect(303, `/api/download/${id}`);
+  // The response hook widens the page policy for a PDF only.
+  event.locals.viewKind = view.kind;
 
   let text: string | null = null;
   const truncated = view.kind === 'text' && row.size > VIEW_TEXT_LIMIT;
