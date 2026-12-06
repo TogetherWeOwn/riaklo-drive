@@ -45,9 +45,9 @@ body:
       label: Steps to reproduce
       description: Provide a minimal, deterministic repro.
       placeholder: |
-1. Sign in to drive.riaklo.com
-2. Upload a file into a folder
-3. Open the file from the library
+        1. Sign in to drive.riaklo.com
+        2. Upload a file into a folder
+        3. Open the file from the library
     validations:
       required: true
 
