@@ -1,0 +1,9 @@
+{
+  "tolerance_percent": 5,
+  "artifacts": {
+    "drive-storage": {
+      "path": "workers/api/build/index_bg.wasm",
+      "gzip_bytes": 257644
+    }
+  }
+}
