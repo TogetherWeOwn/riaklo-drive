@@ -7,6 +7,7 @@
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '#lib/upload.ts';
   import RequestReference from '#lib/RequestReference.svelte';
   import { bytes } from '#lib/format.ts';
+  import { canView, viewPath } from '#lib/view-names.ts';
   import type { PageProps } from './$types';
 
   type FileStep = UploadStep | 'refresh';
@@ -462,6 +463,9 @@
                   <td class="file-detail">{entry.kind === 'file' ? bytes(entry.size) : '—'}</td>
                   {#if !moving}<td>
                     <div class="row-actions">
+                      {#if entry.kind === 'file' && library?.uploads && entry.stored && canView(entry.name)}
+                        <a class="plain" aria-label={'Open ' + entry.name} href={viewPath(entry.id)}>Open</a>
+                      {/if}
                       {#if entry.kind === 'file' && (transfers || (library?.uploads && entry.stored))}
                         <a class="plain" aria-label={'Download ' + entry.name} href={'/api/download/' + entry.id} data-sveltekit-reload>Download</a>
                       {/if}

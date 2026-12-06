@@ -39,3 +39,11 @@ test('a search outcome records only its label, outcome and duration', () => {
   new Signals({ writeDataPoint: (point) => { points.push(point!); } }).search('ok', 12);
   assert.deepEqual(points, [{ indexes: ['search'], blobs: ['', 'ok'], doubles: [12] }]);
 });
+
+test('view routes use fixed labels that never carry a file ID', () => {
+  const id = crypto.randomUUID();
+  for (const [path, label] of [[`/api/view/${id}`, '/api/view/:id'], [`/view/${id}`, '/view/:id'], [`/api/download/${id}`, '/api/download/:id']]) {
+    assert.equal(routeLabel(new Request('https://drive.test' + path + '?x=1')), label);
+  }
+  assert.equal(routeLabel(new Request(`https://drive.test/view/${id}/extra`)), '/other');
+});

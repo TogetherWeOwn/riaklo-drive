@@ -244,8 +244,8 @@ export class Library {
   }
 
   async downloadable(id: string, now: number) {
-    return this.first<Pick<TransferRow, 'name' | 'size' | 'objectKey'>>(this.db.prepare(`
-      SELECT name, size, object_key AS objectKey FROM drive_entries AS e
+    return this.first<Pick<TransferRow, 'name' | 'size' | 'objectKey' | 'parent'>>(this.db.prepare(`
+      SELECT name, size, parent_id AS parent, object_key AS objectKey FROM drive_entries AS e
       WHERE account_id = ?1 AND id = ?2 AND object_key IS NOT NULL AND pending_size IS NULL
         AND trash_root IS NULL AND purge_attempt_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM drive_closures c WHERE c.account_id = e.account_id AND c.delete_after <= ?3)

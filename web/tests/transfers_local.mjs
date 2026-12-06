@@ -18,6 +18,7 @@ const alertKey = randomBytes(32).toString('hex');
 const beta = process.argv.includes('--beta');
 const catalog = await readFile('tests/fixtures/beta-catalog.json', 'utf8');
 const observability = process.argv.includes('--observability');
+const view = process.argv.includes('--view');
 const shares = observability || process.argv.includes('--shares');
 
 const api = {
@@ -109,7 +110,11 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     }] : []),
     {
       name: 'mock', compatibilityDate, modules: true, scriptPath: 'tests/mock-s3/worker.mjs',
-      bindings: { MOCK_ACCESS_ID: access, MOCK_BETA_FAILURES: String(beta), MOCK_ABUSE_NOTIFY_KEY: alertKey },
+      bindings: {
+        MOCK_ACCESS_ID: access, MOCK_BETA_FAILURES: String(beta), MOCK_ABUSE_NOTIFY_KEY: alertKey,
+        // The view smoke stores files of several sizes; the double keeps sizes, never bytes.
+        ...(view ? { FIXTURE_PROFILE: 'baseline' } : {})
+      },
       durableObjects: { FIXTURES: { className: 'Fixture', useSQLite: true } }
     }
   ]
@@ -146,6 +151,8 @@ try {
     assert.match(id ?? '', /^[0-9a-f-]{36}$/);
     assert.ok((await result.text()).includes(id));
     await smoke('tests/observability.py');
+  } else if (view) {
+    await smoke('tests/view_smoke.py');
   } else if (abuse) {
     await smoke('tests/abuse_smoke.py');
     const { results: audit } = await db.prepare('SELECT * FROM drive_abuse_actions ORDER BY seq').all();

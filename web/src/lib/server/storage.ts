@@ -1,4 +1,4 @@
-import { ok, problem } from '../drive';
+import { ok, problem } from '../drive.ts';
 import type { ByteRange } from './download';
 
 const serviceUrl = 'https://storage.internal/objects/';
@@ -9,7 +9,11 @@ const EVALUATION_TTL = 60 * 1000;
 const evaluations = new WeakMap<Fetcher, { limit: number; until: number }>();
 
 export class Storage {
-  constructor(private readonly service: Fetcher) {}
+  private readonly service: Fetcher;
+
+  constructor(service: Fetcher) {
+    this.service = service;
+  }
 
   async evaluationLimit(): Promise<number> {
     const cached = evaluations.get(this.service);

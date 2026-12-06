@@ -15,6 +15,8 @@ export function routeLabel(request: Request) {
   if (['/health', '/data', '/search', '/api/search', '/api/upload', '/api/export', '/api/export/download'].includes(url.pathname)) return url.pathname;
   if (/^\/api\/upload\/[^/]+\/[^/]+$/.test(url.pathname)) return '/api/upload/:id/:part';
   if (/^\/api\/download\/[^/]+$/.test(url.pathname)) return '/api/download/:id';
+  if (/^\/api\/view\/[^/]+$/.test(url.pathname)) return '/api/view/:id';
+  if (/^\/view\/[^/]+$/.test(url.pathname)) return '/view/:id';
   return '/other';
 }
 
