@@ -20,6 +20,8 @@ CI mints a short-lived GitHub App token scoped to contents read on the shared co
 
 If an interrupted test release leaves resources, wait for that run to end. With the staging credential, run `python3 .github/scripts/test_site_sweep.py --project riaklo --key-prefix driveprodpipe --only ts-riaklo-driveprodpipe --idle-hours 0 --max-hours 0 --apply`, then rerun the test release.
 
+If a wasm size test run (`wasm-size-test.yml`) dies and leaves its Workers, wait for that run to end, then with the staging credential run `python3 .github/scripts/test_site_sweep.py --project riaklo --key-prefix drivewasmsize --idle-hours 0 --max-hours 0 --apply`.
+
 ## What this project is
 Riaklo Drive at drive.riaklo.com: file storage, sync and sharing on Kofra S3, built on the Riaklo shared core (TogetherWeOwn/riaklo). It replaces the retired standalone Drive (qerith), which stays reference-only: read it for ideas, never copy it wholesale. Owner approved the Riaklo suite 2026-11-29: Rust + SvelteKit on a shared core, per-app repos, bundles plus à la carte plans and pay-as-you-go storage, all on Kofra S3. Operator: TWO Gaming LLC. Rows: `/home/ubuntu/t3-handoff/progress/riaklo.queue.md`.
 
@@ -39,6 +41,8 @@ Riaklo Drive at drive.riaklo.com: file storage, sync and sharing on Kofra S3, bu
 - Follow `/home/ubuntu/t3-handoff/T3-WORKING-MODEL.md` for task execution, reviews and the release gate.
 - Before pushing, run `bash .github/scripts/potato.sh --rust PACKAGE` for the affected Rust packages and `--worker` for Rust Worker changes. Use worker-build 0.9.0 and stable Rust with `rustfmt`, `clippy` and `wasm32-unknown-unknown`.
 - For web or web CI changes, install the locked dependencies with `npm ci --prefix web` on Node 24 using Git access to the pinned shared shell. Run `bash .github/scripts/potato.sh --web` to check Svelte, shell lint and Wrangler binding types, then build and dry-run the same test-site Worker and static asset bundle that CI uses. Run `bash scripts/pre-push.sh` for the standalone build and bundle check. Both commands work without Cloudflare credentials.
+- The Worker release profile is size-first: `opt-level = "z"` with speed-tuned overrides for the hash, MAC and request-signing crates in the root `Cargo.toml`, and `wasm-opt -Oz` through `[package.metadata.wasm-pack.profile.release]` in `workers/api/Cargo.toml`. The wasm has no name section, so a stack trace shows function numbers; to symbolicate one, rebuild with `wasm-opt = ["-Oz", "--debuginfo"]` in a scratch checkout. Do not add `panic = "abort"` (wasm32 already aborts) or `--traps-never-happen`. Re-measure CPU and size before changing a setting.
+- A free deterministic check keeps the shipped Worker's gzip wasm size within 5% of `.github/wasm-budget.json`. CI runs it right after the Worker build, and `bash .github/scripts/potato.sh --wasm-budget` builds and checks it locally. After a deliberate size change, run `bash .github/scripts/potato.sh --wasm-budget update` and commit the new budget; update the budget downward whenever a build shrinks.
 - `t3-prereview-check` calls the script's `--prereview` lane for the committed diff against `origin/main`. Workspace-wide tests and multi-Worker integration run in GitHub Actions. The required `Rust checks` summary reports the result for each selected job.
 
 ## CI notes
