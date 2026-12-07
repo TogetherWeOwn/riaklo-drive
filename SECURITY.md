@@ -12,11 +12,11 @@ in their area.
 
 ## The model in one paragraph
 
-TODO(owner): who is trusted, what each boundary protects, and what is out of scope.
+Drive's web Worker (`web/`) is the only public entry. It trusts a member session in the `__Host-drive_session` cookie, created after sign-in at the Riaklo core issuer as the `DRIVE_CORE_CLIENT_ID` app and rechecked with core on protected requests; the key in a live share link, which Drive looks up only by its hash; the separate operator keys `DRIVE_ABUSE_OPERATOR_KEY` and `DRIVE_INVITE_OPERATOR_KEY`, each accepted only on its own operator route; the Cloudflare account; and the GitHub environment secrets. The storage Worker (`workers/api/`) has no public route and answers only the web Worker's service binding. It alone holds the Kofra credentials, so the browser never holds a storage credential. A file body is readable only through its member's grant or a live share, and each member's files are isolated in Kofra. Entitlements come from the core API, never from Drive. Production stays dormant until its flags change through the release gate. Out of scope: the Riaklo core repository's sign-in, accounts and billing, Kofra storage itself, Stripe's and Cloudflare's own platforms, and findings that need a stolen session cookie, share link or operator key.
 
 ## How to audit and triage
 
-- Name the precondition first. TODO(owner): which actors the report assumes.
+- Name the precondition first: an anonymous visitor, a holder of a share link, a signed-in member, an operator with one of the operator keys, or the core API.
 - Read tests and comments beside the code before calling a behaviour a defect.
   They show author intent and are evidence, not a decision: a test can pin a
   behaviour nobody chose, and a comment can be stale. Only this file and the

@@ -65,9 +65,15 @@ evidence in the release thread before dispatching stable:
 
 ## Rollback
 
-TODO(owner): Drive has no withdraw path. The old workflow had none either.
-Until one is added, cancel any running production deploy, then detach the
-public hostname from the web Worker in the Cloudflare dashboard and read back
-that the mapping is gone. For a later recovery, revert the web and API source
-together, check compatibility with the current D1 schema, and let CI, a nightly
-and a stable release run on the revert commit.
+To withdraw a bad release, cancel any running production deploy, then
+redeploy the previous stable release through the release workflow: re-run that
+tag's `Release` run (`gh run rerun <run-id> -R TogetherWeOwn/riaklo-drive`). It
+rebuilds the tagged commit and deploys the telemetry, storage and web Workers
+together through the protected `production` environment. Agents may start it
+themselves. Check first that the older release still works with the current D1
+schema. GitHub allows a re-run for 30 days after the original run; after that,
+revert the web and API source together on `main` and release the revert as a
+new stable tag. For a first release, which has no previous stable release,
+detach the public hostname from the web Worker in the Cloudflare dashboard and
+read back that the mapping is gone. Record the re-run URL, the previous version
+IDs from 8d and the production smoke in the release record.
