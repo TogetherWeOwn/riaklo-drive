@@ -2,10 +2,20 @@
 
 Riaklo Drive is the file storage app of the Riaklo suite (drive.riaklo.com). `web/` is the SvelteKit app that runs as the public web Worker and owns the library, uploads, shares, trash, export and support pages, with its D1 migrations in `web/migrations/` and `web/support-migrations/`; `workers/api/` is the private Rust storage Worker (Kofra S3 transfers) the web Worker reaches through a service binding; `crates/core/` holds the Drive rules shared by both; `workers/telemetry/` is the Tail Worker that records platform signals; `workers/reliability/` is the scheduled uptime watch; `workers/kofra-smoke/` is the stand-alone Kofra bucket isolation smoke. Accounts, billing, entitlements and the shared web shell come from TogetherWeOwn/riaklo, pinned by tag (Rust) and commit (web).
 
+## Production facts
+
+- **Deploy path:** every merge to `main` deploys production with no approval, staging or schedule in front of it; `workflow_dispatch` redeploys `main`. [`.github/workflows/deploy-production.yml:20`] `github.ref == 'refs/heads/main'`
+- **One deploy at a time:** a running deploy is never cancelled and a newer merge waits behind it. [`.github/workflows/deploy-production.yml:68`] `cancel-in-progress: false`
+- **Deadline:** a deploy that runs past 15 minutes fails. [`.github/workflows/deploy-production.yml:63`] `timeout-minutes: 15`
+- **Dormant until core is live:** the deploy refuses to ship unless `DRIVE_CORE_PROD_LIVE` is `true` in the `production` environment. [`.github/scripts/deploy_drive.py:217`] `DRIVE_CORE_PROD_LIVE") != "true"`
+- **Live marker:** a successful deploy posts the `deploy / production` commit status, and release tags only label commits that carry it. [`.github/scripts/check-nightly-release.cjs:6`] `const DEPLOY_STATUS = "deploy / production";`
+- **Migrations:** D1 migrations apply in the deploy, so `Check` fails a PR whose migration is not expand/contract safe. [`.github/workflows/ci.yml:60`] `node .github/scripts/check-migrations.cjs`
+- **Previews:** the `preview` label deploys a PR to the workers.dev test site `ts-riaklo-drivepr<N>`; closing the PR or removing the label deletes it, and a day without a push expires it. [`.github/workflows/preview.yml:189`] `--keep-site`
+
 ## What makes Riaklo Drive special?
 
 - Member files stay private and intact: a file body is never readable outside its grant, a disabled share or file stays disabled, and Trash, export and retention never lose data before their documented time.
-- Production stays dormant until the shared core is live: `DRIVE_CORE_PROD_LIVE`, `KOFRA_TENANT_ENABLED`, `DRIVE_LIFECYCLE_ENABLED` and `DRIVE_CORE_SSO_ENABLED` only change through the release gate.
+- Production stays dormant until the shared core is live: `DRIVE_CORE_PROD_LIVE`, `KOFRA_TENANT_ENABLED`, `DRIVE_LIFECYCLE_ENABLED` and `DRIVE_CORE_SSO_ENABLED` only change with the production flags and the deploy's refusals in `deploy_drive.py`, never from a branch.
 - The storage Worker is built for size: keep its wasm inside `.github/wasm-budget.json` and re-measure CPU before changing the release profile.
 - **Fast.** Pages and saves feel instant for members. A slower path needs a measured reason in the PR.
 - **Cheap to run.** A cost improvement that is worth doing is done now, even when today's saving is small.
@@ -30,9 +40,10 @@ Say member for a signed-in Riaklo account holder, visitor for someone opening a 
 ## The ways to hurt yourself
 
 1. **Killing by pattern.** Never `pkill -f`, `pgrep | kill`, or `kill` a PID you found by matching a name, path, or worktree string. Your own agent process has this worktree's path in its argv, and this machine runs several other dev servers at once. Kill only a PID you captured at spawn, or the owner of your port from `ss -H -ltnp` after confirming `/proc/<pid>/cwd` is your worktree.
-1. Production is dormant until the protected `production` environment sets `DRIVE_CORE_PROD_LIVE=true`, and `deploy_drive.py` refuses to turn on storage, retention or shared sign-in. Do not switch them on from a branch or a test.
+1. Production is dormant until the `production` environment sets `DRIVE_CORE_PROD_LIVE=true`, and `deploy_drive.py` refuses to turn on storage, retention or shared sign-in. Do not switch them on from a branch or a test.
+1. Merging to `main` deploys production at once. Ship a D1 migration as add-only first and drop or rename in a later release (`-- contract: <release>`); there is no staging step to catch a bad one. Fix forward or merge a revert.
 2. Apply every D1 migration (`web/migrations/`, `web/support-migrations/`) to each library, transfer and lifecycle database before the Worker that needs it deploys.
-3. Test sites live on workers.dev with hyphen-free `drive`-prefixed lane keys and synthetic files only; the hourly sweep deletes them. Never put member files on a test site.
+3. Test sites and PR previews live on workers.dev with hyphen-free `drive`-prefixed lane keys and synthetic files only; the hourly sweep deletes them. Never put member files on a test site.
 4. The storage Worker's wasm has a gzip budget (`.github/wasm-budget.json`). A deliberate size change updates it with `python3 -B .github/scripts/wasm_budget.py update` and a measured reason.
 
 ## Hit every surface
@@ -93,8 +104,8 @@ Most code changes do not need an internal documentation change. Agents can read 
 - `workers/telemetry/`: Tail Worker for platform signals.
 - `workers/reliability/`: scheduled uptime and 5xx watch.
 - `workers/kofra-smoke/`: stand-alone Kofra bucket isolation smoke (own workspace).
-- `scripts/`: release bundle build and deploy, and the test-site bundle.
-- `.github/scripts/`: deploy, test-site, wasm budget and observability tools used by CI and the release workflow.
+- `scripts/`: production deploy, release bundle build and the test-site bundle.
+- `.github/scripts/`: deploy, test-site, wasm budget and observability tools used by CI, the production deploy and the previews.
 
 ### Internal docs by area
 

@@ -156,6 +156,14 @@ class P(unittest.TestCase):
         self.assertNotEqual(S.site_key("ts-demo-loginflow-api", p), S.site_key("ts-demo-loginv2-api", p))
     def test_naive_timestamp_is_utc(self):
         self.assertIsNotNone(S.ts("2026-12-04T10:00:00").tzinfo)
+    def test_delete_site_removes_one_exact_site_whatever_its_age(self):
+        cf = FakeCF(scripts=[{"id": "ts-demo-drivepr7-web", "created_on": iso(1), "modified_on": iso(1)},
+                             {"id": "ts-demo-drivepr8-web", "created_on": iso(1), "modified_on": iso(1)}])
+        rc, _ = run(cf, "--apply", "--only", "ts-demo-drivepr7", "--delete-site")
+        self.assertEqual((rc, cf.deleted), (0, ["workers/scripts/ts-demo-drivepr7-web?force=true"]))
+        with self.assertRaises(SystemExit):
+            run(cf, "--only", "ts-demo-drivepr7", "--delete-site")
+
     def test_only_ignores_unrelated_domain_breach(self):
         cf = FakeCF(scripts=[{"id": "ts-demo-pr1-api", "created_on": iso(1), "modified_on": iso(1)}],
                     domains=[{"id": "d9", "service": "ts-demo-pr8-api", "hostname": "x.example.com"}])
