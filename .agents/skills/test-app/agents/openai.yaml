@@ -1,0 +1,4 @@
+interface:
+  display_name: "Riaklo Drive Testing"
+  short_description: "Verify Drive on local Workers or a test site"
+  default_prompt: "Use $test-app to verify the affected flow on local Workers or an isolated Riaklo Drive test site."

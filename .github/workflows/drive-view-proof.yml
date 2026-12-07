@@ -1,0 +1,147 @@
+name: Drive view proof site
+
+# Proof that Drive opens images, PDFs, text, audio and video inline in real browsers and downloads
+# HTML and SVG. Builds main's head, deploys it to its own isolated workers.dev site with its own D1
+# database and a storage double that keeps only the synthetic fixtures in web/tests/fixtures/view,
+# drives the viewer with Playwright in Chromium and Firefox, uploads screenshots and summary.json,
+# and deletes the site. The `staging` environment only runs on main, so dispatch it after a change
+# merges. No member data is involved and nothing on riaklo.com is touched.
+on:
+  workflow_dispatch:
+    inputs:
+      browsers:
+        description: Comma-separated browsers to drive
+        required: false
+        default: chromium,firefox
+        type: string
+
+permissions:
+  contents: read
+
+concurrency: deploy-ts-riaklo-driveview
+
+jobs:
+  # The core repository is private. Only this job holds the read-only core app
+  # token; the job that builds and deploys reads the mirror it uploads.
+  core_mirror:
+    name: Shared core mirror
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Mint shared core read token
+        id: core-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.CORE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CORE_APP_PRIVATE_KEY }}
+          owner: TogetherWeOwn
+          repositories: riaklo
+          permission-contents: read
+
+      - name: Mirror the shared core repository
+        env:
+          CORE_FETCH_TOKEN: ${{ steps.core-token.outputs.token }}
+        run: |
+          test -n "$CORE_FETCH_TOKEN"
+          authorization="$(printf 'x-access-token:%s' "$CORE_FETCH_TOKEN" | base64 -w0)"
+          printf '::add-mask::%s\n' "$authorization"
+          unset CORE_FETCH_TOKEN
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=http.https://github.com/TogetherWeOwn/riaklo.git.extraHeader \
+            GIT_CONFIG_VALUE_0="Authorization: Basic $authorization" \
+            GIT_TERMINAL_PROMPT=0 \
+            git clone --quiet --mirror https://github.com/TogetherWeOwn/riaklo.git "$RUNNER_TEMP/riaklo.git"
+          tar -czf "$RUNNER_TEMP/riaklo-mirror.tar.gz" -C "$RUNNER_TEMP" riaklo.git
+
+      - name: Upload the mirror
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: riaklo-mirror
+          path: ${{ runner.temp }}/riaklo-mirror.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  prove:
+    name: Open every viewer type in real browsers on workers.dev
+    needs: core_mirror
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment:
+      name: staging
+      deployment: false
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - name: Check the inputs
+        env:
+          BROWSERS: ${{ inputs.browsers }}
+        run: '[[ "$BROWSERS" =~ ^(chromium|firefox)(,(chromium|firefox))?$ ]]'
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup Rust and the web app
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          web: "true"
+
+      - name: Build the storage Worker
+        run: |
+          if ! command -v worker-build >/dev/null || [[ "$(worker-build --version)" != *0.9.0* ]]; then
+            cargo install worker-build --version 0.9.0 --locked
+          fi
+          (cd workers/api && worker-build --release -- --locked)
+          test -s workers/api/build/index.js
+          test -s workers/api/build/index_bg.wasm
+
+      - name: Build the web Worker
+        working-directory: web
+        run: npm run build
+
+      - name: Setup Playwright Chromium
+        uses: ./.github/actions/playwright-chromium
+        with:
+          directory: web
+          only-shell: "false"
+
+      - name: Install Firefox
+        working-directory: web
+        run: npx --no-install playwright install --with-deps firefox
+
+      - name: Deploy the site, open every file type, delete the site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_WEB_ANALYTICS_TOKEN: ${{ secrets.CF_WEB_ANALYTICS_TOKEN }}
+          WORKERS_DEV_SUBDOMAIN: ${{ vars.WORKERS_DEV_SUBDOMAIN }}
+          TEST_SITE_KEY: driveview${{ github.run_id }}${{ github.run_attempt }}
+          TEST_HEAD_SHA: ${{ github.sha }}
+          VIEW_PROOF_BROWSER: "1"
+          VIEW_BROWSERS: ${{ inputs.browsers }}
+          VIEW_PROOF_DIR: ${{ runner.temp }}/view-proof
+        run: python3 -B .github/scripts/test_drive_view_site.py
+
+      - name: Summarize
+        if: always()
+        env:
+          PROOF_DIR: ${{ runner.temp }}/view-proof
+        run: |
+          if [[ -s "$PROOF_DIR/summary.json" ]]; then
+            {
+              echo '### Drive view proof'
+              echo '```json'
+              cat "$PROOF_DIR/summary.json"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the proof
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drive-view-proof
+          path: ${{ runner.temp }}/view-proof
+          if-no-files-found: ignore
+          retention-days: 30
