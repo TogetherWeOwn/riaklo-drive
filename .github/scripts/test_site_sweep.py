@@ -192,12 +192,15 @@ def main(argv=None, cf=None, now=None, pr_lookup=None):
     ap.add_argument("--idle-hours", type=float, default=24)
     ap.add_argument("--max-hours", type=float, default=72)
     ap.add_argument("--only", help="limit to one site key or resource name")
+    ap.add_argument("--delete-site", action="store_true", help="delete the exact --only site key now, whatever its age")
     a = ap.parse_args(argv)
     if not re.fullmatch(r"[a-z0-9]{2,20}", a.project):
         raise SystemExit("project must be 2-20 lower-case letters/digits")
     if a.key_prefix and not re.fullmatch(r"[a-z0-9]+", a.key_prefix):
         raise SystemExit("key prefix must be lower-case letters/digits")
     prefix = f"ts-{a.project}-"
+    if a.delete_site and (not a.apply or not re.fullmatch(re.escape(prefix) + r"[a-z0-9]{1,32}", a.only or "")):
+        ap.error("--delete-site requires --apply and an exact site key in --only")
     owned_prefix = prefix + a.key_prefix
     cf = cf or Cloudflare(os.environ["CLOUDFLARE_API_TOKEN"], os.environ["CLOUDFLARE_ACCOUNT_ID"])
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -221,7 +224,10 @@ def main(argv=None, cf=None, now=None, pr_lookup=None):
     groups = {}
     for i in items:
         groups.setdefault(site_key(i["name"], prefix), []).append(i)
-    doomed = decide(groups, now, a.idle_hours, a.max_hours, pr_lookup, a.only)
+    if a.delete_site:
+        doomed = {key: "requested" for key in groups if key == a.only}
+    else:
+        doomed = decide(groups, now, a.idle_hours, a.max_hours, pr_lookup, a.only)
     doomed.update({key: "custom domain breach" for key in breaches & groups.keys()})
     for key in sorted(groups):
         print(f"{key}: {len(groups[key])} resources, " + (f"DELETE ({doomed[key]})" if key in doomed else "keep"))

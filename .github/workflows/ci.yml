@@ -43,6 +43,22 @@ jobs:
         id: detect
         uses: ./.github/actions/ci-changes
 
+  # Production deploys on every merge, so a new D1 migration must stay safe for the
+  # release still running. Always runs: it is cheap and reads only the diff.
+  migrations:
+    name: Migrations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Depth 2 brings the base commit the change is diffed against.
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+
+      - name: Require rollback-safe migrations
+        run: node .github/scripts/check-migrations.cjs
+
   # The Rust Workers and the web app pin suite-core, kofra-s3 and suite-web-shell from
   # the private TogetherWeOwn/riaklo repository. This job alone holds the read-only
   # core app token: it mirrors that repository and hands the mirror to the jobs
@@ -187,7 +203,8 @@ jobs:
   # The SvelteKit app against local Workers: unit tests, axe, mobile vitals, and
   # the support, transfer, lifecycle, beta, view, abuse, share and observability
   # smokes with the storage Worker the Build job made. Then it bundles and
-  # dry-runs the dormant release the release workflow deploys.
+  # dry-runs the dormant release that deploy-production.yml ships and that a
+  # same-repository PR labeled `preview` deploys (preview.yml).
   web:
     name: Web
     needs: [changes, core_mirror, build]
@@ -296,6 +313,17 @@ jobs:
           bash .github/scripts/build_drive_release.sh "$RUNNER_TEMP/drive-bundle"
           python3 -B .github/scripts/deploy_drive.py dry-run "$RUNNER_TEMP/drive-bundle"
 
+      # Only same-repository PRs: preview.yml deploys this bundle from main's workflow
+      # without ever running the PR's code, and nothing else reads it.
+      - name: Upload the preview bundle
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drive-preview-bundle
+          path: ${{ runner.temp }}/drive-bundle
+          if-no-files-found: error
+          retention-days: 1
+
   # Branch protection requires this job by its name, `Check`. It fails when any
   # other job fails, is cancelled, or is skipped without a reason, so splitting
   # or resharding jobs needs no ruleset change. Add every new job to `needs`.
@@ -307,6 +335,7 @@ jobs:
     needs:
       [
         changes,
+        migrations,
         core_mirror,
         lint,
         build,

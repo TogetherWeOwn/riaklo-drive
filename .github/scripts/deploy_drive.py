@@ -1,4 +1,4 @@
-"""Deploy the CI artifact to an isolated Drive site or the protected release target."""
+"""Deploy the CI artifact to an isolated Drive site or production."""
 
 import argparse
 from contextlib import ExitStack
@@ -123,7 +123,7 @@ def smoke(origin, sha, rum_token):
     print(f"Web health and HTML smoke passed at {origin} at {sha}.", flush=True)
 
 
-def stage(config, sha, site_key, rum_token):
+def stage(config, sha, site_key, rum_token, keep=False):
     site = f"ts-riaklo-{site_key}"
     for role, settings in config.items():
         settings["name"] = f"{site}-{role}"
@@ -139,20 +139,25 @@ def stage(config, sha, site_key, rum_token):
     scripts = {role: f"workers/scripts/{config[role]['name']}" for role in ("web", "api")}
     for script in scripts.values():
         status, _ = cf("GET", f"{script}/settings", statuses=(200, 404))
-        if status != 404:
+        if status != 404 and not keep:
             raise RuntimeError("The isolated Worker name is already in use")
     _, host = cf("GET", "workers/subdomain")
     subdomain = host.get("subdomain", "")
     if not re.fullmatch(r"[a-z0-9-]+", subdomain):
         raise RuntimeError("The Cloudflare account needs a workers.dev subdomain")
-    _, created = cf("POST", "d1/database", {"name": database["database_name"]}, statuses=(200, 201))
+    # A kept site is redeployed on every push, so it reuses its database.
+    _, existing = cf("GET", f"d1/database?name={database['database_name']}") if keep else (None, [])
+    created = next((d for d in existing if d["name"] == database["database_name"]), None)
+    if created is None:
+        _, created = cf("POST", "d1/database", {"name": database["database_name"]}, statuses=(200, 201))
     database_id = database["database_id"] = str(uuid.UUID(created["uuid"]))
     with ExitStack() as cleanup:
         delete_statuses = (200, 204, 404)
-        cleanup.callback(cf, "DELETE", f"d1/database/{database_id}", statuses=delete_statuses)
-        # Reverse dependency order at exit. Keep cleaning up if one deletion fails.
-        cleanup.callback(cf, "DELETE", scripts["api"], statuses=delete_statuses)
-        cleanup.callback(cf, "DELETE", scripts["web"], statuses=delete_statuses)
+        if not keep:
+            cleanup.callback(cf, "DELETE", f"d1/database/{database_id}", statuses=delete_statuses)
+            # Reverse dependency order at exit. Keep cleaning up if one deletion fails.
+            cleanup.callback(cf, "DELETE", scripts["api"], statuses=delete_statuses)
+            cleanup.callback(cf, "DELETE", scripts["web"], statuses=delete_statuses)
         deploy(api)
         deploy(web, rum_token=rum_token)
         for role, script in scripts.items():
@@ -166,8 +171,15 @@ def stage(config, sha, site_key, rum_token):
         api_request_id = str(uuid.UUID(headers["X-Request-ID"]))
         if f"request ID {api_request_id}".encode() not in body:
             raise RuntimeError("Storage Worker errors must show a request ID")
-        smoke(f"https://{web['name']}.{subdomain}.workers.dev", sha, rum_token)
-    print(f"Deleted the isolated Workers and D1 database for {site}.", flush=True)
+        web_url = f"https://{web['name']}.{subdomain}.workers.dev"
+        smoke(web_url, sha, rum_token)
+    if keep:
+        # The PR preview stays up until its cleanup workflow deletes it.
+        with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as output:
+            output.write(f"web_url={web_url}\n")
+        print(f"Kept the isolated Workers and D1 database for {site} at {web_url}.", flush=True)
+    else:
+        print(f"Deleted the isolated Workers and D1 database for {site}.", flush=True)
 
 
 def main():
@@ -175,8 +187,14 @@ def main():
     parser.add_argument("target", choices=("test", "production", "dry-run"))
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--site-key", default="driveprodpipe")
+    parser.add_argument("--keep-site", action="store_true", help="leave the test site up for its cleanup workflow")
     args = parser.parse_args()
     sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if args.target == "test" and os.environ.get("GIT_SHA"):
+        # A PR preview deploys the commit CI built, while this checkout is main.
+        sha = os.environ["GIT_SHA"]
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            parser.error("GIT_SHA must be a full commit SHA")
     config = configs(args.bundle.resolve(), sha)
     if args.target == "dry-run":
         for settings in config.values():
@@ -188,17 +206,16 @@ def main():
     if args.target == "test":
         if not re.fullmatch(r"drive[a-z0-9]{1,30}", args.site_key):
             parser.error("The test site needs a Drive row key")
-        stage(config, sha, args.site_key, token or secrets.token_hex(16))
+        stage(config, sha, args.site_key, token or secrets.token_hex(16), args.keep_site)
         return
-    # The release workflow runs from main (scheduled or dispatched) or from a pushed
-    # stable tag, and checks out RELEASE_SHA: the commit the latest nightly shipped.
+    # Only the production workflow, running main's own commit, may deploy production.
     ref = os.environ.get("GITHUB_REF", "")
-    if ((ref != "refs/heads/main" and not re.fullmatch(r"refs/tags/v\d+\.\d+\.\d+", ref))
-            or os.environ.get("RELEASE_SHA") != sha
+    if (ref != "refs/heads/main"
+            or os.environ.get("GITHUB_SHA") != sha
             or os.environ.get("GITHUB_WORKFLOW_REF") !=
-            f"{os.environ.get('GITHUB_REPOSITORY')}/.github/workflows/release.yml@{ref}"
+            f"{os.environ.get('GITHUB_REPOSITORY')}/.github/workflows/deploy-production.yml@{ref}"
             or os.environ.get("DRIVE_CORE_PROD_LIVE") != "true"):
-        raise RuntimeError("Drive production requires the protected release workflow and live core")
+        raise RuntimeError("Drive production requires the deploy-production workflow and live core")
     if not token:
         raise RuntimeError("The production Worker requires its Web Analytics token")
     if (config["api"]["vars"]["KOFRA_TENANT_ENABLED"] != "false"
