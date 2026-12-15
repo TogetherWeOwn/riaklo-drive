@@ -51,6 +51,7 @@ export interface WorkerEnv {
   DRIVE_BETA_SHARES_ENABLED?: string;
   DRIVE_EXPORT_KEY?: string;
   DRIVE_LIFECYCLE_ENABLED?: string;
+  DRIVE_MAIL_SAVE_ENABLED?: string;
   DRIVE_ENROLLMENT_PAUSED?: string;
   DRIVE_READ_ONLY?: string;
   DRIVE_SEARCH_ENABLED?: string;
