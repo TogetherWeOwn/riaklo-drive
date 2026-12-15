@@ -53,7 +53,8 @@ export class Storage {
     try {
       const url = await this.request<string>(row.objectKey, 'GET');
       // Keep the upstream bearer URL and object location inside the Worker.
-      const headers = range ? { range: `bytes=${range.start}-${range.end}` } : undefined;
+      const headers = new Headers({ 'cache-control': 'no-store' });
+      if (range) headers.set('range', `bytes=${range.start}-${range.end}`);
       const file = await fetch(url, { redirect: 'manual', cache: 'no-store', headers });
       const size = range ? range.end - range.start + 1 : row.size;
       const contentRange = range ? `bytes ${range.start}-${range.end}/${row.size}` : null;

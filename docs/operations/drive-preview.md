@@ -17,7 +17,7 @@ The preview Durable Object holds a separate synthetic workspace per session. Sig
 
 ## Shared core integration
 
-`CoreClient` defines sign-in and session resolution. `CoreFilesClient` defines file metadata, quota, multipart operations and download URLs. The member adapter needs the shared issuer's sign-in and session endpoints, Drive metadata and quota persistence, and authorized file operations backed by the tagged core Kofra S3 client. The shared core's S3 tag supplies the storage library. The observed core HTTP API supplies only health.
+`CoreClient` defines sign-in and session resolution. `CoreFilesClient` defines file metadata, quota, multipart operations and download URLs. The member adapter needs the shared issuer's sign-in and session endpoints, Drive metadata and quota persistence, and authorized file operations backed by the shared Kofra S3 client. The observed core HTTP API supplies only health.
 
 A preview key is accepted only with the preview binding, secret and exact test hostname configured together. The default Worker has no preview binding. Keep preview storage synthetic. Privacy & Legal review is required before the live release handles member files.
 
@@ -55,7 +55,7 @@ To measure the API on a workers.dev site, deploy the `library` environment with 
 
 ## Library transfers
 
-The `transfers` environment uses the versioned `kofra-s3-v0.1.0` client through a private Rust service binding. The web Worker resolves the account from the session and coordinates each upload in a Durable Object keyed by account and entry ID. Pending data consists of metadata, digests and S3 part ETags. Completed object bytes live in S3. Only completed, stored entries can be downloaded through this adapter. The web Worker authorizes the entry before using a 60-second presigned GET to stream an attachment.
+The `transfers` environment uses the pinned `kofra-s3` client through a private Rust service binding. The web Worker resolves the account from the session and coordinates each upload in a Durable Object keyed by account and entry ID. Pending data consists of metadata, digests and S3 part ETags. Completed object bytes live in S3. Only completed, stored entries can be downloaded through this adapter. The web Worker authorizes the entry before using a 60-second presigned GET to stream an attachment.
 
 S3 parts use 5 MiB chunks and files can be up to 256 MiB in this preview. A retry in the same page starts at the last acknowledged byte. To resume from another session, select **Resume upload** in the original folder and choose the original file. The browser checks the accepted chunks against their saved digests before sending the remaining bytes. An upload can be resumed for 24 hours from the initial reservation. Drive then expires the reservation and aborts the upload if it recorded the upload ID. The Core API sweeps the Drive prefix on Kofra and aborts incomplete uploads that began at least 36 hours earlier, including uploads whose initiation response was lost.
 
