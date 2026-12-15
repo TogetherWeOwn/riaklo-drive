@@ -21,6 +21,7 @@ const observability = process.argv.includes('--observability');
 const viewBrowser = process.argv.includes('--view-browser');
 const view = viewBrowser || process.argv.includes('--view');
 const shares = observability || process.argv.includes('--shares');
+const mailCases = !lifecycle && !beta && !shares && !view;
 
 const api = {
   compatibilityDate,
@@ -64,6 +65,29 @@ if (lifecycle || beta || shares) {
     };
   `);
 }
+
+const mailKey = randomBytes(32).toString('hex');
+const webModules = async () => [
+  { type: 'ESModule', path: webBundle + '/worker.js' },
+  ...(await readdir(webBundle)).filter((name) => name.endsWith('.html')).map((name) => ({ type: 'Text', path: webBundle + '/' + name }))
+];
+const mailSite = async (name, bindings) => ({
+  name, compatibilityDate, modulesRoot: webBundle, modules: await webModules(),
+  bindings: { DRIVE_MAIL_SAVE_ENABLED: 'true', ...bindings },
+  serviceBindings: { DRIVE_STORAGE: 'api', ASSETS: () => new Response(null, { status: 404 }) },
+  outboundService: 'mock', d1Databases: ['DRIVE_LIBRARY'],
+  durableObjects: { PREVIEW_WORKSPACES: { className: 'PreviewWorkspace', useSQLite: true }, DRIVE_UPLOADS: { className: 'TransferUpload', useSQLite: true } }
+});
+const mailWorker = (name, target) => ({
+  name, compatibilityDate, modules: true,
+  script: `export default { async fetch(request, env) {
+    const { method, args } = await request.json();
+    // The mock store accepts only its fixture parts: 5 MiB of a, then 31 bytes of b.
+    if (method === 'save') args[3] = new TextEncoder().encode('a'.repeat(5 * 1024 * 1024) + 'b'.repeat(31)).buffer;
+    return Response.json(await env.DRIVE[method](...args));
+  } };`,
+  serviceBindings: { DRIVE: { name: target, entrypoint: 'MailSave' } }
+});
 const runtime = new Miniflare(convertV4MiniflareOptions({
   host: '127.0.0.1',
   port: 0,
@@ -84,7 +108,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
         DRIVE_ABUSE_ENABLED: String(abuse || shares), DRIVE_ABUSE_OPERATOR_KEY: operatorKey,
         ...(abuse || shares ? { DRIVE_ABUSE_NOTIFY_URL: 'https://fixtures.invalid/abuse-alert', DRIVE_ABUSE_NOTIFY_KEY: alertKey } : {}),
         ...(shares ? { DRIVE_BETA_SHARES_ENABLED: 'true' } : {}),
-        DRIVE_SEARCH_ENABLED: 'true', DRIVE_MAIL_SAVE_ENABLED: 'true',
+        DRIVE_SEARCH_ENABLED: 'true', DRIVE_MAIL_SAVE_ENABLED: 'true', DRIVE_MAIL_SAVE_KEY: mailKey,
         CF_WEB_ANALYTICS_TOKEN: '00000000000000000000000000000000'
       },
       serviceBindings: { DRIVE_STORAGE: 'api', ASSETS: () => new Response(null, { status: 404 }) },
@@ -104,17 +128,15 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       outboundService: 'mock'
     },
     { ...api, name: 'disabled-api', bindings: { KOFRA_TENANT_ENABLED: 'false' } },
-    {
-      // Stands in for Riaklo Mail, the one Worker that binds Drive's MailSave entrypoint.
-      name: 'mail', compatibilityDate, modules: true,
-      script: `export default { async fetch(request, env) {
-        const { method, args } = await request.json();
-        // The mock store accepts only its fixture parts: 5 MiB of a, then 31 bytes of b.
-        if (method === 'save') args[3] = new TextEncoder().encode('a'.repeat(5 * 1024 * 1024) + 'b'.repeat(31)).buffer;
-        return Response.json(await env.DRIVE[method](...args));
-      } };`,
-      serviceBindings: { DRIVE: { name: 'web', entrypoint: 'MailSave' } }
-    },
+    // Each stands in for Riaklo Mail, the one Worker that binds Drive's MailSave entrypoint.
+    ...(mailCases ? [mailWorker('mail', 'web'),
+    // The same Worker with preview keys but no test host, as on a real site, and with no Mail key.
+    await mailSite('web-site', { PREVIEW_HOST: 'drive.riaklo.com', PREVIEW_MODE: 'library', PREVIEW_KEY: previewKey,
+      PREVIEW_SECOND_KEY: secondKey, DRIVE_MAIL_SAVE_KEY: mailKey }),
+    mailWorker('mail-site', 'web-site'),
+    await mailSite('web-keyless', { PREVIEW_HOST: '127.0.0.1', PREVIEW_MODE: 'library', PREVIEW_KEY: previewKey,
+      PREVIEW_SECOND_KEY: secondKey }),
+    mailWorker('mail-keyless', 'web-keyless')] : []),
     ...(observability ? [{
       ...api, name: 'unavailable-api',
       // Exercise an actual storage Worker 503 by omitting the evaluation catalog.
@@ -254,26 +276,80 @@ try {
     await smoke('tests/share_smoke.py', 'expired');
   } else {
     await smoke('tests/transfers_smoke.py');
-    const mail = await runtime.getWorker('mail');
-    const drive = async (method, ...args) => (await mail.fetch('https://mail.internal/', {
+    const client = (worker) => runtime.getWorker(worker).then((mail) => async (method, ...args) => (await mail.fetch('https://mail.internal/', {
       method: 'POST', body: JSON.stringify({ method, args })
-    })).json();
+    })).json());
+    const drive = await client('mail');
     const member = '4fb28b99-fb58-4396-8ca6-cc8450dee650';
-    const operation = crypto.randomUUID();
-    assert.deepEqual(await drive('find', member, operation), { ok: false, problem: 'missing' });
-    const saved = await drive('save', member, operation, 'agenda.md');
-    assert.deepEqual(saved, { ok: true, value: { id: operation, name: 'agenda.md' } });
-    assert.deepEqual(await drive('save', member, operation, 'agenda.md'), saved, 'a retried save returns the first file');
-    assert.deepEqual(await drive('find', member, operation), saved);
-    const row = await db.prepare('SELECT account_id, parent_id, size, pending_size FROM drive_entries WHERE id = ?').bind(operation).first();
-    assert.deepEqual(row, { account_id: member, parent_id: null, size: 5 * 1024 * 1024 + 31, pending_size: null });
-    assert.deepEqual(await drive('save', crypto.randomUUID(), crypto.randomUUID(), 'x.md'), { ok: false, problem: 'unauthorized' },
-      'an account without a Drive seat gets no file');
-    assert.deepEqual(await drive('find', 'cf4ecb1b-6812-4244-a299-fcb65f6762db', operation), { ok: false, problem: 'missing' },
-      'another member cannot see the file');
-    await db.prepare("INSERT INTO drive_active_restrictions (target, account_id, target_id) VALUES ('account', ?1, ?1)").bind(member).run();
-    assert.deepEqual(await drive('save', member, crypto.randomUUID(), 'y.md'), { ok: false, problem: 'unauthorized' });
-    console.log('Mail saves into Drive once per operation, only for seated members.');
+    const other = 'cf4ecb1b-6812-4244-a299-fcb65f6762db';
+    const size = 5 * 1024 * 1024 + 31;
+    const failures = [];
+    const expect = (label, actual, expected) => {
+      try { assert.deepEqual(actual, expected); } catch { failures.push({ label, actual, expected }); }
+    };
+    const rows = async (account) => (await db.prepare(`SELECT id, parent_id, name, kind, size, pending_size, modified_at
+      FROM drive_entries WHERE account_id = ? ORDER BY id`).bind(account).all()).results;
+
+    // The member's own agenda.md already occupies the root folder.
+    const own = crypto.randomUUID();
+    await db.prepare(`INSERT INTO drive_entries (account_id, id, parent_id, name, kind, size, added_at, modified_at)
+      VALUES (?, ?, NULL, 'agenda.md', 'file', 3, 1, 1)`).bind(member, own).run();
+    const before = await rows(member);
+    const [first, second, third, fourth, long, longer] = Array.from({ length: 6 }, () => crypto.randomUUID());
+    expect('nothing saved yet', await drive('find', member, first), { ok: false, problem: 'missing' });
+    const saved = await drive('save', member, first, 'agenda.md');
+    expect('a same-name save takes the next free name', saved.value?.name, 'agenda (2).md');
+    expect('a second message with the same name gets its own file',
+      (await drive('save', member, second, 'agenda.md')).value?.name, 'agenda (3).md');
+    expect('a retried save returns the first file', await drive('save', member, first, 'agenda.md'), saved);
+    expect('find returns the saved file', await drive('find', member, first), saved);
+    const concurrent = await Promise.all([drive('save', member, third, 'agenda.md'), drive('save', member, fourth, 'agenda.md')]);
+    expect('concurrent same-name saves both succeed with distinct names',
+      concurrent.map((result) => result.value?.name).sort(), ['agenda (4).md', 'agenda (5).md']);
+    expect('concurrent saves keep their results on retry',
+      await Promise.all([drive('find', member, third), drive('find', member, fourth)]), concurrent);
+    const longName = 'Quarterly planning '.repeat(10) + '.pdf';
+    const kept = await Promise.all([drive('save', member, long, longName), drive('find', member, long)]);
+    const next = (await drive('save', member, longer, longName)).value?.name ?? '';
+    expect('a long name is cut to the limit and keeps its extension',
+      [kept[0].value?.name.length, kept[0].value?.name.endsWith('.pdf'), kept[1]], [120, true, kept[0]]);
+    expect('its same-name twin stays within the limit', [next.length <= 120, next.endsWith(' (2).pdf')], [true, true]);
+    expect('Mail cannot look up an entry it did not save', await drive('find', member, own), { ok: false, problem: 'missing' });
+    expect('a saved file id is not an operation', await drive('find', member, saved.value?.id), { ok: false, problem: 'missing' });
+    expect('another account cannot see the save', await drive('find', other, first), { ok: false, problem: 'missing' });
+    const after = await rows(member);
+    expect('existing entries are unchanged, names included', after.filter((row) => before.some(({ id }) => id === row.id)), before);
+    const added = after.filter((row) => !before.some(({ id }) => id === row.id));
+    expect('six files, complete, at the root', added.map((row) => [row.parent_id, row.kind, row.pending_size, row.size]),
+      Array(6).fill([null, 'file', null, size]));
+    expect('no saved id is an operation id', added.some((row) => [first, second, third, fourth, long, longer].includes(row.id)), false);
+
+    // Admission follows the narrower Drive session rules.
+    const enrolled = crypto.randomUUID();
+    await db.prepare('INSERT INTO drive_preview_enrollment (account_id) VALUES (?)').bind(enrolled).run();
+    expect('a test site admits only its synthetic preview members',
+      await drive('save', enrolled, crypto.randomUUID(), 'x.md'), { ok: false, problem: 'unauthorized' });
+    expect('an account without a seat gets no file',
+      await drive('save', 'a'.repeat(64), crypto.randomUUID(), 'x.md'), { ok: false, problem: 'unauthorized' });
+    const site = await client('mail-site');
+    expect('preview enrollment counts for nothing off a test site',
+      await site('save', member, crypto.randomUUID(), 'x.md'), { ok: false, problem: 'unauthorized' });
+    const seated = 'b'.repeat(64);
+    await db.prepare(`INSERT INTO drive_invitations (id, code_hash, expires_at, redeemed_at, account_id)
+      VALUES (?, ?, 0, 1, ?)`).bind(crypto.randomUUID(), crypto.randomUUID(), seated).run();
+    const seat = crypto.randomUUID();
+    const seatSaved = await site('save', seated, seat, 'agenda.md');
+    expect('a seat holder saves on a real site', seatSaved.value?.name, 'agenda.md');
+    expect('the seat holder cannot be seen from the preview member', await drive('find', member, seat), { ok: false, problem: 'missing' });
+    expect('without the Mail key the entrypoint is unavailable',
+      await (await client('mail-keyless'))('find', member, first), { ok: false, problem: 'unavailable' });
+    for (const account of [member, seated]) {
+      await db.prepare("INSERT INTO drive_active_restrictions (target, account_id, target_id) VALUES ('account', ?1, ?1)").bind(account).run();
+    }
+    expect('a disabled preview member is refused', await drive('find', member, first), { ok: false, problem: 'unauthorized' });
+    expect('a disabled seat holder is refused', await site('find', seated, seat), { ok: false, problem: 'unauthorized' });
+    if (failures.length) throw new Error('Mail save cases failed:\n' + JSON.stringify(failures, null, 2));
+    console.log('Mail saves same-name attachments once each, sees only its own saves, and admits only Drive members.');
   }
 } finally {
   await runtime.dispose();

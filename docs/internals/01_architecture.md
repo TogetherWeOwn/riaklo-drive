@@ -10,5 +10,5 @@
 
 - A file body is readable only through its member's grant or a live share; the browser never holds a storage credential.
 - Each member's files are isolated in Kofra; `workers/kofra-smoke/` proves it.
-- `MailSave` trusts the account id that Mail sends, so only Mail may bind it. It only adds files, to a member who already holds a Drive seat (or, on a test site, signed in with a preview key). Mail's operation id is the upload id, so a retried save returns the first file.
+- `MailSave` trusts the account id that Mail sends, so only Mail may bind it. It admits whom a Drive session admits: a seat holder, or, only on the test host in `PREVIEW_HOST`, an enrolled synthetic preview member. It only adds files at the library root, under the next free name `name (2).ext` when the name is taken. The file id is an HMAC of the account and Mail's operation id under `DRIVE_MAIL_SAVE_KEY`, so a retried save returns the first file and Mail can find only files it saved. Without the key `MailSave` is unavailable.
 - Production stays dormant until its flags change through the release gate.
