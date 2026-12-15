@@ -314,15 +314,30 @@ try {
     expect('a long name is cut to the limit and keeps its extension',
       [kept[0].value?.name.length, kept[0].value?.name.endsWith('.pdf'), kept[1]], [120, true, kept[0]]);
     expect('its same-name twin stays within the limit', [next.length <= 120, next.endsWith(' (2).pdf')], [true, true]);
+    // A long final extension stays whole, the count goes before it, and the stem is cut by whole characters.
+    const names = [
+      ['Preferences.sublime-settings', 'Preferences.sublime-settings'], ['Preferences.sublime-settings', 'Preferences (2).sublime-settings'],
+      ['a'.repeat(104) + '.sublime-settings', 'a'.repeat(103) + '.sublime-settings'],
+      ['a'.repeat(104) + '.sublime-settings', 'a'.repeat(99) + ' (2).sublime-settings'],
+      ['👩‍👩‍👧'.repeat(15) + '.md', '👩‍👩‍👧'.repeat(14) + '.md'],
+      // An extension too long to fit with the count and a stem leaves the whole name as the stem.
+      ['b.' + 'x'.repeat(117), 'b.' + 'x'.repeat(117)], ['b.' + 'x'.repeat(117), 'b.' + 'x'.repeat(114) + ' (2)']
+    ].map(([raw, name]) => ({ raw, name, operation: crypto.randomUUID() }));
+    const named = [];
+    for (const { raw, operation } of names) named.push(await drive('save', member, operation, raw));
+    expect('names keep the whole extension within 120 characters', named.map((result) => result.value?.name), names.map(({ name }) => name));
+    expect('each named save keeps its file on retry',
+      await Promise.all(names.map(({ raw, operation }) => drive('save', member, operation, raw))), named);
     expect('Mail cannot look up an entry it did not save', await drive('find', member, own), { ok: false, problem: 'missing' });
     expect('a saved file id is not an operation', await drive('find', member, saved.value?.id), { ok: false, problem: 'missing' });
     expect('another account cannot see the save', await drive('find', other, first), { ok: false, problem: 'missing' });
     const after = await rows(member);
     expect('existing entries are unchanged, names included', after.filter((row) => before.some(({ id }) => id === row.id)), before);
     const added = after.filter((row) => !before.some(({ id }) => id === row.id));
-    expect('six files, complete, at the root', added.map((row) => [row.parent_id, row.kind, row.pending_size, row.size]),
-      Array(6).fill([null, 'file', null, size]));
-    expect('no saved id is an operation id', added.some((row) => [first, second, third, fourth, long, longer].includes(row.id)), false);
+    expect('thirteen files, complete, at the root', added.map((row) => [row.parent_id, row.kind, row.pending_size, row.size]),
+      Array(13).fill([null, 'file', null, size]));
+    expect('no saved id is an operation id',
+      added.some((row) => [first, second, third, fourth, long, longer, ...names.map(({ operation }) => operation)].includes(row.id)), false);
 
     // Admission follows the narrower Drive session rules.
     const enrolled = crypto.randomUUID();

@@ -17,19 +17,27 @@ const file = (entry: Entry): Result<SavedFile> => ok({ id: entry.id, name: entry
 const MAX_NAME = 120;
 const NAME_ATTEMPTS = 100;
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 /**
- * The name for the given attempt: the attachment name, then "name (2).ext", "name (3).ext" and so on,
- * cut to Drive's name limit without losing the extension.
+ * The name for the given attempt: the attachment name, then "name (2).ext", "name (3).ext" and so on, within
+ * Drive's 120-character limit. The extension is the text from the last dot and stays whole while it fits with the
+ * count and at least one stem character. The stem is cut by whole characters. An extension too long for that
+ * makes the whole name the stem, so it is cut from the end and the count goes last.
  */
 export function savedName(raw: string, attempt: number): string {
   let clean = raw.toWellFormed().normalize('NFC').replace(/[/\\\p{Cc}]/gu, '_').trim();
   if (!clean || clean === '.' || clean === '..') clean = 'attachment';
-  const dot = clean.lastIndexOf('.');
-  const extension = dot > 0 && clean.length - dot <= 16 ? clean.slice(dot) : '';
   const suffix = attempt > 1 ? ` (${attempt})` : '';
-  const stem = Array.from(clean.slice(0, clean.length - extension.length));
-  while (stem.join('').length > MAX_NAME - suffix.length - extension.length) stem.pop();
-  return `${stem.join('').trimEnd() || 'attachment'}${suffix}${extension}`;
+  const dot = clean.lastIndexOf('.');
+  const extension = dot > 0 && clean.length - dot + suffix.length < MAX_NAME ? clean.slice(dot) : '';
+  const room = MAX_NAME - suffix.length - extension.length;
+  let stem = '';
+  for (const { segment } of graphemes.segment(clean.slice(0, clean.length - extension.length))) {
+    if (stem.length + segment.length > room) break;
+    stem += segment;
+  }
+  return `${stem.trimEnd() || 'attachment'.slice(0, room)}${suffix}${extension}`;
 }
 
 /**
