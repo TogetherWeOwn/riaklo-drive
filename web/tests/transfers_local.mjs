@@ -137,6 +137,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     await mailSite('web-keyless', { PREVIEW_HOST: '127.0.0.1', PREVIEW_MODE: 'library', PREVIEW_KEY: previewKey,
       PREVIEW_SECOND_KEY: secondKey }),
     mailWorker('mail-keyless', 'web-keyless')] : []),
+    ...(lifecycle ? [mailWorker('mail', 'web')] : []),
     ...(observability ? [{
       ...api, name: 'unavailable-api',
       // Exercise an actual storage Worker 503 by omitting the evaluation catalog.
@@ -224,7 +225,7 @@ try {
     console.log('Audit transitions, operator notification and link expiry passed.');
   } else if (lifecycle) {
     await smoke('tests/abuse_smoke.py', 'off');
-    await proveLifecycle({ db, runtime, url, access, smoke });
+    await proveLifecycle({ db, runtime, url, access, smoke, secondKey });
   } else if (beta) {
     async function signInWhilePaused(key) {
       const response = await fetch(new URL('/?/signIn&fixtureEnrollmentPaused', url), {
