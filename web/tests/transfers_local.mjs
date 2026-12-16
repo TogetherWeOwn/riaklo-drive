@@ -342,6 +342,20 @@ try {
     const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
     expect('the member downloads the attachment bytes', [download.status, digest(Buffer.from(await download.arrayBuffer()))],
       [200, digest('a'.repeat(5 * 1024 * 1024) + 'b'.repeat(31))]);
+    // The member discards a held save in Drive. A retry of its operation answers missing and stores nothing.
+    const discarded = crypto.randomUUID();
+    await gate('hold');
+    const abandoned = drive('save', member, discarded, 'minutes.txt');
+    await Promise.race([gate('arrival'), abandoned]);
+    const [pendingRow] = (await db.prepare(`SELECT id FROM drive_entries WHERE account_id = ? AND name = 'minutes.txt'`).bind(member).all()).results;
+    const discard = fetch(new URL('/?/discard', url), { method: 'POST', redirect: 'manual', body: new URLSearchParams({ id: pendingRow?.id }),
+      headers: { origin: url.origin, accept: 'text/html', cookie: signIn.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ') } });
+    await gate('release');
+    await Promise.all([abandoned, discard]);
+    expect('a retry of a discarded save answers missing and stores nothing',
+      [await drive('save', member, discarded, 'minutes.txt'), await drive('find', member, discarded),
+        (await db.prepare(`SELECT count(*) AS n FROM drive_entries WHERE account_id = ? AND name = 'minutes.txt'`).bind(member).first()).n],
+      [{ ok: false, problem: 'missing' }, { ok: false, problem: 'missing' }, 0]);
     const next = (await drive('save', member, longer, longName)).value?.name ?? '';
     expect('its same-name twin stays within the limit', [next.length <= 120, next.endsWith(' (2).pdf')], [true, true]);
     // A long final extension stays whole, the count goes before it, and the stem is cut by whole characters.

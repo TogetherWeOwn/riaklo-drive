@@ -67,7 +67,8 @@ export class MailSave extends WorkerEntrypoint<WorkerEnv> {
     for (let attempt = 2; !reserved && !begun.ok && begun.problem === 'duplicate' && attempt <= NAME_ATTEMPTS; attempt++) {
       begun = await uploads.beginUpload({ id, parent: null, name: savedName(name, attempt), size });
     }
-    if (!begun.ok) return begun;
+    // The member discarded this pending save, or it ran out of time: it is gone and stays gone, as after Trash.
+    if (!begun.ok) return begun.problem === 'expired' ? problem('missing') : begun;
     if (begun.value.completed) return file(begun.value.completed);
     for (let offset = 0; offset < size; offset += PART_BYTES) {
       const put = await uploads.putPart(id, offset / PART_BYTES + 1, bytes.slice(offset, offset + PART_BYTES));
