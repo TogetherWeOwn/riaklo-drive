@@ -71,7 +71,11 @@ export class MailSave extends WorkerEntrypoint<WorkerEnv> {
     if (begun.value.completed) return file(begun.value.completed);
     for (let offset = 0; offset < size; offset += PART_BYTES) {
       const put = await uploads.putPart(id, offset / PART_BYTES + 1, bytes.slice(offset, offset + PART_BYTES));
-      if (!put.ok) return put;
+      if (!put.ok) {
+        // A save of the same operation that ran alongside this one may have stored the file first.
+        const stored = await library.find(id);
+        return stored.ok ? file(stored.value) : put;
+      }
     }
     const completed = await uploads.completeUpload(id);
     return completed.ok ? file(completed.value) : completed;
