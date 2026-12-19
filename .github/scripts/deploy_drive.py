@@ -22,6 +22,12 @@ WRANGLER = Path(os.environ.get("DRIVE_WRANGLER", ROOT / "web/node_modules/.bin/w
 WORKERS = {"web": "web", "api": "workers/api", "tail": "workers/telemetry"}
 ENTRIES = {"web": "worker.js", "api": "index.js", "tail": "worker.js"}
 BEACON = b"https://static.cloudflareinsights.com/beacon.min.js"
+# Every Worker in the account that names a rate-limit namespace shares its counters.
+PREVIEW_RATE_LIMITS = {"SIGNIN_RATE_LIMIT": "21209", "SUPPORT_RATE_LIMIT": "21210"}
+PREVIEW_SETTINGS = {"name", "main", "compatibility_date", "compatibility_flags", "workers_dev", "preview_urls",
+                    "routes", "observability", "rules", "find_additional_modules", "vars"}
+PREVIEW_WEB_SETTINGS = PREVIEW_SETTINGS | {"assets", "d1_databases", "durable_objects", "migrations", "ratelimits",
+                                           "services"}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -123,16 +129,39 @@ def smoke(origin, sha, rum_token):
     print(f"Web health and HTML smoke passed at {origin} at {sha}.", flush=True)
 
 
+def isolate(web, api):
+    """Give a preview its own value for every production setting, or refuse to deploy it."""
+    unsafe = []
+    for role, settings, allowed in (("web", web, PREVIEW_WEB_SETTINGS), ("api", api, PREVIEW_SETTINGS)):
+        for unused in ("analytics_engine_datasets", "tail_consumers", "triggers"):
+            settings.pop(unused, None)
+        unsafe += [f"{role} {key}" for key in settings.keys() - allowed]
+        flags = {name for name, value in settings["vars"].items() if value in ("true", "false")}
+        unsafe += [f"{role} {name}" for name in (settings["vars"].keys() - flags) ^ {"APP_NAME", "GIT_SHA"}]
+        settings["vars"].update(dict.fromkeys(flags, "false"))
+    if [database["binding"] for database in web["d1_databases"]] != ["DRIVE_LIBRARY"]:
+        unsafe.append("web d1_databases")
+    if [(service["binding"], len(service)) for service in web["services"]] != [("DRIVE_STORAGE", 2)]:
+        unsafe.append("web services")
+    if any(binding.keys() != {"name", "class_name"} for binding in web["durable_objects"]["bindings"]):
+        unsafe.append("web durable_objects")
+    if any("transferred_classes" in migration for migration in web["migrations"]):
+        unsafe.append("web migrations")
+    if {limit["name"] for limit in web["ratelimits"]} != PREVIEW_RATE_LIMITS.keys():
+        unsafe.append("web ratelimits")
+    if unsafe:
+        raise RuntimeError(f"These settings have no isolated preview value: {', '.join(sorted(unsafe))}")
+    for limit in web["ratelimits"]:
+        limit["namespace_id"] = PREVIEW_RATE_LIMITS[limit["name"]]
+
+
 def stage(config, sha, site_key, rum_token, keep=False):
+    web, api = config["web"], config["api"]
+    isolate(web, api)
     site = f"ts-riaklo-{site_key}"
     for role, settings in config.items():
         settings["name"] = f"{site}-{role}"
-        # Analytics Engine is not needed for this proof. Avoid creating a dataset.
-        settings.pop("analytics_engine_datasets", None)
-        settings.pop("tail_consumers", None)
-        settings.pop("triggers", None)
-    config["web"]["workers_dev"] = config["api"]["workers_dev"] = True
-    web, api = config["web"], config["api"]
+    web["workers_dev"] = api["workers_dev"] = True
     web["services"][0]["service"] = api["name"]
     database = web["d1_databases"][0]
     database["database_name"] = f"{site}-db"

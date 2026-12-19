@@ -99,6 +99,7 @@ class PreviewIsolation(unittest.TestCase):
             "second service": (web, "[[env.production.services]]", '[[env.production.services]]\nbinding = "CORE_BILLING"\nservice = "live"\n[[env.production.services]]'),
             "named service entrypoint": (web, 'service = "riaklo-drive"\n', 'service = "riaklo-drive"\nentrypoint = "Live"\n'),
             "object in another Worker": (web, 'class_name = "CoreSession"', 'class_name = "CoreSession"\nscript_name = "live"'),
+            "objects taken from another Worker": (web, 'tag = "v2"', 'tag = "v2"\ntransferred_classes = [{ from = "CoreSession", from_script = "live", to = "CoreSession" }]'),
             "missing limiter": (web, 'name = "SIGNIN_RATE_LIMIT"', 'name = "RENAMED_RATE_LIMIT"'),
             "new limiter": (web, 'name = "SUPPORT_RATE_LIMIT"', 'name = "SEARCH_RATE_LIMIT"'),
             "live address": (web, 'APP_NAME = "Riaklo Drive"', 'APP_NAME = "Riaklo Drive"\nDRIVE_CORE_ISSUER = "https://live.invalid"'),
