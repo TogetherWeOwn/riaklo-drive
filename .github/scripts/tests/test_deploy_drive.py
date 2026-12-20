@@ -92,23 +92,51 @@ class PreviewIsolation(unittest.TestCase):
         self.assertEqual(web["vars"]["DRIVE_CORE_SSO_ENABLED"], "false")
         self.assertEqual(api["vars"]["KOFRA_TENANT_ENABLED"], "false")
 
-    def test_preview_stops_before_the_first_call_when_a_binding_has_no_isolated_value(self):
+    def test_preview_stops_before_the_first_call_when_a_setting_is_unsafe_or_missing(self):
         web, api = "web", "workers/api"
+        service = '[[env.production.services]]\nbinding = "DRIVE_STORAGE"\nservice = "riaklo-drive"\n'
+        uploads = '[[env.production.durable_objects.bindings]]\nname = "DRIVE_UPLOADS"\nclass_name = "TransferUpload"\n'
+        sessions = '[[env.production.durable_objects.bindings]]\nname = "DRIVE_CORE_SESSIONS"\nclass_name = "CoreSession"\n'
+        signin = 'name = "SIGNIN_RATE_LIMIT"\nnamespace_id = "21201"\n'
+        support = 'name = "SUPPORT_RATE_LIMIT"\nnamespace_id = "21202"\n'
+        signin_rate, support_rate = "simple = { limit = 20, period = 60 }\n", "simple = { limit = 10, period = 60 }\n"
+        block = "[[env.production.ratelimits]]\n"
+        variables = "[env.production.vars]\n"
         cases = {
-            "second database": (web, "[[env.production.services]]", '[[env.production.d1_databases]]\nbinding = "SUPPORT_DB"\ndatabase_name = "live"\n[[env.production.services]]'),
-            "second service": (web, "[[env.production.services]]", '[[env.production.services]]\nbinding = "CORE_BILLING"\nservice = "live"\n[[env.production.services]]'),
-            "named service entrypoint": (web, 'service = "riaklo-drive"\n', 'service = "riaklo-drive"\nentrypoint = "Live"\n'),
-            "object in another Worker": (web, 'class_name = "CoreSession"', 'class_name = "CoreSession"\nscript_name = "live"'),
-            "objects taken from another Worker": (web, 'tag = "v2"', 'tag = "v2"\ntransferred_classes = [{ from = "CoreSession", from_script = "live", to = "CoreSession" }]'),
-            "missing limiter": (web, 'name = "SIGNIN_RATE_LIMIT"', 'name = "RENAMED_RATE_LIMIT"'),
-            "new limiter": (web, 'name = "SUPPORT_RATE_LIMIT"', 'name = "SEARCH_RATE_LIMIT"'),
-            "live address": (web, 'APP_NAME = "Riaklo Drive"', 'APP_NAME = "Riaklo Drive"\nDRIVE_CORE_ISSUER = "https://live.invalid"'),
-            "missing revision": (web, 'GIT_SHA = "dev"\n', ""),
-            "storage bucket": (api, "[env.production.vars]", '[[env.production.r2_buckets]]\nbinding = "FILES"\nbucket_name = "live"\n[env.production.vars]'),
-            "storage prefix": (api, 'KOFRA_TENANT_ENABLED = "false"', 'KOFRA_TENANT_ENABLED = "true"\nKOFRA_S3_PREFIX = "live"'),
+            "second database": (web, service, '[[env.production.d1_databases]]\nbinding = "SUPPORT_DB"\ndatabase_name = "live"\n' + service, "SUPPORT_DB"),
+            "database fallback": (web, 'migrations_dir = "migrations"\n', 'migrations_dir = "migrations"\npreview_database_id = "live"\n', "DRIVE_LIBRARY"),
+            "second service": (web, service, service + '[[env.production.services]]\nbinding = "CORE_BILLING"\nservice = "live"\n', "CORE_BILLING"),
+            "service entrypoint": (web, service, service + 'entrypoint = "Live"\n', "DRIVE_STORAGE"),
+            "entrypoint without a service": (web, 'service = "riaklo-drive"\n', 'entrypoint = "Live"\n', "DRIVE_STORAGE"),
+            "missing service": (web, service, "", "DRIVE_STORAGE is missing"),
+            "missing uploads object": (web, uploads, "", "DRIVE_UPLOADS is missing"),
+            "missing sessions object": (web, sessions, "", "DRIVE_CORE_SESSIONS is missing"),
+            "object in another Worker": (web, sessions, sessions + 'script_name = "live"\n', "DRIVE_CORE_SESSIONS"),
+            "object with another class": (web, uploads, uploads.replace("TransferUpload", "CoreSession"), "DRIVE_UPLOADS"),
+            "object no migration creates": (web, 'new_sqlite_classes = ["CoreSession"]', "new_sqlite_classes = []", "DRIVE_CORE_SESSIONS"),
+            "objects taken from another Worker": (web, 'tag = "v2"', 'tag = "v2"\ntransferred_classes = [{ from = "CoreSession", from_script = "live", to = "CoreSession" }]', "migrations"),
+            "missing asset binding": (web, 'binding = "ASSETS"\nrun_worker_first = true\n', "run_worker_first = true\n", "ASSETS is missing"),
+            "missing sign-in limiter": (web, block + signin + signin_rate, "", "SIGNIN_RATE_LIMIT is missing"),
+            "missing support limiter": (web, block + support + support_rate, "", "SUPPORT_RATE_LIMIT is missing"),
+            "new limiter": (web, block + signin, block + 'name = "SEARCH_RATE_LIMIT"\nnamespace_id = "1"\n' + signin_rate + block + signin, "SEARCH_RATE_LIMIT"),
+            "sign-in limiter without a rate": (web, signin + signin_rate, signin, "SIGNIN_RATE_LIMIT needs"),
+            "sign-in limiter without a limit": (web, signin + signin_rate, signin + "simple = { period = 60 }\n", "SIGNIN_RATE_LIMIT needs"),
+            "sign-in limiter that allows nothing": (web, signin + signin_rate, signin + "simple = { limit = 0, period = 60 }\n", "SIGNIN_RATE_LIMIT needs"),
+            "support limiter without a limit": (web, support + support_rate, support + "simple = { period = 60 }\n", "SUPPORT_RATE_LIMIT needs"),
+            "support limiter without a period": (web, support + support_rate, support + "simple = { limit = 10 }\n", "SUPPORT_RATE_LIMIT needs"),
+            "support limiter with another period": (web, support + support_rate, support + "simple = { limit = 10, period = 30 }\n", "SUPPORT_RATE_LIMIT needs"),
+            "live address": (web, variables, variables + 'DRIVE_CORE_ISSUER = "https://live.invalid"\n', "DRIVE_CORE_ISSUER"),
+            "missing revision": (web, 'GIT_SHA = "dev"\n', "", "GIT_SHA is missing"),
+            "storage bucket": (api, variables, '[[env.production.r2_buckets]]\nbinding = "FILES"\nbucket_name = "live"\n' + variables, "r2_buckets"),
+            "storage prefix": (api, variables, variables + 'KOFRA_S3_PREFIX = "live"\n', "KOFRA_S3_PREFIX"),
         }
-        for name, change in cases.items():
+        for worker in (web, api):
+            for signal in ("logs", "traces"):
+                cases[f"{worker} {signal} destination"] = (
+                    worker, variables, f"[env.production.observability]\nenabled = true\n[env.production.observability.{signal}]\n"
+                    f'enabled = true\ndestinations = ["live"]\n' + variables, f"observability.{signal}.destinations")
+        for name, (*change, setting) in cases.items():
             with self.subTest(name):
-                with self.assertRaises(RuntimeError):
+                with self.assertRaisesRegex(RuntimeError, setting):
                     self.preview(change)
                 self.assertEqual(self.target.calls, [])
