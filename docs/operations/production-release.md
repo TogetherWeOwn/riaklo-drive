@@ -15,7 +15,9 @@ named in [drive-preview.md](./drive-preview.md),
 ## Previews
 
 A same-repository PR labeled `preview` deploys to its own workers.dev site,
-`ts-riaklo-drivepr<N>`, with its own D1 database ([03_release.md](./03_release.md)).
+`ts-riaklo-drivepr<N>`, with its own D1 database and rate limits and with every
+feature flag off ([03_release.md](./03_release.md)). The deploy stops if a production
+setting has no isolated preview value.
 The deploy ships the bundle CI built, checks health, request IDs, the HTML routes
 and the Web Analytics beacon, and keeps the site until the label is removed or
 the PR closes (`deploy_drive.py test --keep-site`). Without `--keep-site`
