@@ -236,7 +236,7 @@ export class TransferUpload extends DurableObject<Binding> {
       state.discardOutcome ??= outcome;
       await this.save(state);
       await this.storage().discard(row.objectKey, state.uploadId);
-      await this.ctx.storage.put('discarded', true);
+      await this.ctx.storage.put('discarded', state.discardOutcome === 'cancelled' ? Date.now() : true);
     }
     if (await library.discard(owner.id) && state.discardOutcome) {
       new Signals(this.env.DRIVE_SIGNALS).upload(state.discardOutcome);
@@ -253,6 +253,13 @@ export class TransferUpload extends DurableObject<Binding> {
         if (!result.ok) {
           if (result.problem === 'unavailable' || !await this.finishPublished(state)) return;
         }
+      }
+      // A failed cleanup sets this alarm a minute later. Keep a member's discard for a day,
+      // or a late retry with the same ID stores the file again.
+      const discarded = await this.ctx.storage.get<true | number>('discarded');
+      if (typeof discarded === 'number' && discarded + UPLOAD_LIFETIME > Date.now()) {
+        await this.ctx.storage.setAlarm(discarded + UPLOAD_LIFETIME);
+        return;
       }
       await this.ctx.storage.deleteAll();
     });

@@ -101,6 +101,7 @@ with ThreadPoolExecutor(max_workers=2) as pool:
         time.sleep(3)
     else:
         raise AssertionError("Cleanup alarm did not restore storage")
+    assert start(owner, winner, MAX_BYTES, 410)["problem"] == "expired", "A discarded upload started again"
     assert start(owner, loser, MAX_BYTES)["id"] == loser
     page(owner, 0)
     command(owner, "abort", loser)
