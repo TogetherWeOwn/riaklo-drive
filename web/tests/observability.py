@@ -209,7 +209,6 @@ def main():
     check_page(form("/search", q="synthetic"), base + "/search", "Synthetic file", manifest)
     check_json(member("/api/search?q=" + "x" * 121, 400))
     check_json(member("/api/search", 400))
-    # Its native forms need a same-origin Origin header, which the stricter referrer policy would drop.
     assert member("/search", html=True)[1]["referrer-policy"] == "same-origin"
     # With the flag off the box, the page and the API all vanish, for signed-in members too.
     assert b'role="search"' in member("/", html=True)[0]

@@ -38,10 +38,12 @@ def prove(base, revision=None):
 
     request_id, report = follow_error(*request("/support/unknown", 404, html=True))
     follow_error(*request("/data", 401, html=True))
-    follow_error(*request(
-        "/support/contact", 403, method="POST", body=b"message=ignored", html=True,
-        content="application/x-www-form-urlencoded", origin="https://invalid.example",
-    ))
+    for origin in ("https://invalid.example", "null"):
+        follow_error(*request(
+            "/support/contact", 403, method="POST", body=b"message=ignored", html=True,
+            content="application/x-www-form-urlencoded", origin=origin,
+            extra_headers={"Sec-Fetch-Site": "cross-site"},
+        ))
     share_error, share_headers = request(
         "/share/synthetic?/report", 403, method="POST", body=b"reason=other", html=True,
         content="application/x-www-form-urlencoded", origin="https://invalid.example",
