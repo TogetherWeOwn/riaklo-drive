@@ -70,8 +70,10 @@ def browser(base):
             return payload, response.headers
 
     def form(path, status=200, **fields):
+        # What a browser sends for a native form on a page with no-referrer.
         return request(path, status, method="POST", body=urllib.parse.urlencode(fields).encode(),
-                       content="application/x-www-form-urlencoded", html=True)
+                       content="application/x-www-form-urlencoded", html=True,
+                       origin="null", extra_headers={"Sec-Fetch-Site": "same-origin"})
 
     return cookies, request, form
 
