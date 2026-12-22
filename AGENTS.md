@@ -10,7 +10,7 @@ Riaklo Drive is the file storage app of the Riaklo suite (drive.riaklo.com). `we
 - **Dormant until core is live:** the deploy refuses to ship unless `DRIVE_CORE_PROD_LIVE` is `true` in the `production` environment. [`.github/scripts/deploy_drive.py:282`] `DRIVE_CORE_PROD_LIVE") != "true"`
 - **Live marker:** a successful deploy posts the `deploy / production` commit status, and release tags only label commits that carry it. [`.github/scripts/check-nightly-release.cjs:6`] `const DEPLOY_STATUS = "deploy / production";`
 - **Migrations:** D1 migrations apply in the deploy, so `Check` fails a PR whose migration is not expand/contract safe. [`.github/workflows/ci.yml:60`] `node .github/scripts/check-migrations.cjs`
-- **Previews:** the `preview` label deploys a PR to the workers.dev test site `ts-riaklo-drivepr<N>`; closing the PR or removing the label deletes it, and a day without a push, or three days after its first deploy, expires it. [`.github/workflows/preview.yml:218`] `--keep-site`
+- **Previews:** the `preview` label deploys a PR to the workers.dev test site `ts-riaklo-drivepr<N>`; closing the PR or removing the label deletes it, and a day without a push, or three days after its first deploy, expires it. [`.github/workflows/preview.yml:220`] `--keep-site`
 
 ## What makes Riaklo Drive special?
 
