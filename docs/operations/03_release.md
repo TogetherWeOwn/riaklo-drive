@@ -13,7 +13,7 @@ How Riaklo Drive ships. Every merge to `main` deploys production; release tags o
 
 ## Previews
 
-Label a same-repository PR `preview` to deploy it to `ts-riaklo-drivepr<N>` on workers.dev (`preview.yml`). The deploy ships the bundle CI built for the PR's current commit, so it appears once CI passes; every push redeploys it and the workflow comments the URL. Removing the label or closing the PR deletes it (`preview-cleanup.yml`), and a daily run retries failed deletions. The hourly `test-site-sweep` also deletes a preview after 24 hours without a push; the next push brings it back. Use synthetic data only.
+Label a same-repository PR `preview` to deploy it to `ts-riaklo-drivepr<N>` on workers.dev (`preview.yml`). The deploy ships the bundle CI built for the PR's current commit, so it appears once CI passes; every push redeploys it and the workflow comments the URL. Removing the label or closing the PR deletes it (`preview-cleanup.yml`), and a daily run retries failed deletions. The hourly `test-site-sweep` also deletes a preview after 24 hours without a push, or 72 hours after its first deploy even when pushes continue; the next push brings it back. Use synthetic data only.
 
 ## Release tags
 
