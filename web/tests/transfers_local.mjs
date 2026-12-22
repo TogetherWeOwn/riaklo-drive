@@ -309,7 +309,7 @@ try {
     expect('concurrent saves keep their results on retry',
       await Promise.all([drive('find', member, third), drive('find', member, fourth)]), concurrent);
     const longName = 'Quarterly planning '.repeat(10) + '.pdf';
-    const kept = await Promise.all([drive('save', member, long, longName), drive('find', member, long)]);
+    const kept = [await drive('save', member, long, longName), await drive('find', member, long)];
     const next = (await drive('save', member, longer, longName)).value?.name ?? '';
     expect('a long name is cut to the limit and keeps its extension',
       [kept[0].value?.name.length, kept[0].value?.name.endsWith('.pdf'), kept[1]], [120, true, kept[0]]);
