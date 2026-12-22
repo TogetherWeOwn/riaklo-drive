@@ -65,28 +65,48 @@ still deploys green, and then every upload and download fails. The deploy runs n
 smoke, so it does not notice. The `kofra-s3-v0.1.0` tag is unsigned.
 
 Do not merge a revert that moves the `kofra-s3` pin back, do not pin a core commit
-that dropped the signing, and do not promote an older Worker version built with
-either. To check a commit, take its `kofra-s3` revision from `Cargo.lock` and run
-this in a checkout of TogetherWeOwn/riaklo. No output means the client is
-unsigned.
+that dropped the signing, do not go back to the old `.presign_get(` call in the
+storage API, and do not promote an older Worker version built with any of these.
 
-```sh
-git grep presign_get_no_store <core-commit> -- crates/kofra-s3/src/lib.rs
-```
+A download needs three parts that match. The pinned core client signs `no-store`,
+Drive's storage API asks for that signature, and Drive's web Worker sends the
+header. If one is missing, Kofra refuses the download. Check all three at the
+exact commit you would release or roll back to. For a rollback, that is the full
+commit both versions name in `GIT_SHA`.
 
-Drive's web Worker sends the header that the storage API signs, so a commit needs
-both halves. This must print a line in the Drive checkout too.
+- **Pinned core client.** Run the first command in the Drive checkout. The core
+  commit is the 40 characters after `#` in `source`. Run the second in a checkout
+  of TogetherWeOwn/riaklo. It must print the function with `Some(NO_STORE)` in its
+  body.
 
-```sh
-git grep "'cache-control': 'no-store'" <drive-commit> -- web/src/lib/server/storage.ts
-```
+  ```sh
+  git grep -A 2 'name = "kofra-s3"' <drive-commit> -- Cargo.lock
+  git grep -A 6 'pub fn presign_get_no_store(' <core-commit> -- crates/kofra-s3/src/lib.rs
+  ```
+- **Storage API.** Run this in the Drive checkout. It prints the live download
+  path, which must call `.presign_get_no_store(`. A `.presign_get(` call there is
+  unsigned.
+
+  ```sh
+  git grep -A 3 '(Method::Get, None)' <drive-commit> -- workers/api/src/storage.rs
+  ```
+- **Web header.** Run this in the Drive checkout. It must print the header and the
+  `fetch(url` call that sends those `headers`.
+
+  ```sh
+  git grep -A 2 "'cache-control': 'no-store'" <drive-commit> -- web/src/lib/server/storage.ts
+  ```
+
+The commit passes only when all three do. No output, an error, another call, a
+line that is commented out or a result you cannot read clearly is a failure. Do
+not release that commit or roll back to it.
 
 ### Fix forward
 
 Prefer this while members can still work. Merge the fix, or a revert that leaves
-the storage client alone. The deploy rebuilds both Workers from that commit. To
-redeploy the current commit without a merge, run `deploy-production.yml` from
-`main` (`workflow_dispatch`).
+the storage client alone and passes all three checks above. The deploy rebuilds
+both Workers from that commit. To redeploy the current commit without a merge, run
+`deploy-production.yml` from `main` (`workflow_dispatch`).
 
 ### Before you withdraw or roll back
 
@@ -140,9 +160,10 @@ evidence and approval above.
 
 1. Find the last good version of each Worker in the release record or with
    `versions list`. In the JSON, `GIT_SHA` names the commit it was built from.
-   Both versions must name the same commit, and that commit must pass the check
-   above. If you do not find such a pair, stop here and change nothing. That is
-   not a reason to withdraw.
+   Both versions must name the same commit, and that commit must pass all three
+   checks above. A missing, mismatched or unclear result fails it. If you do not
+   find such a pair, stop here and change nothing. That is not a reason to
+   withdraw.
 
    ```sh
    npx wrangler versions list --name riaklo-drive-web
