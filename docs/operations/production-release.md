@@ -68,23 +68,48 @@ Do not merge a revert that moves the `kofra-s3` pin back, do not pin a core comm
 that dropped the signing, do not go back to the old `.presign_get(` call in the
 storage API, and do not promote an older Worker version built with any of these.
 
-A download needs three parts that match. The pinned core client signs `no-store`,
-Drive's storage API asks for that signature, and Drive's web Worker sends the
-header. If one is missing, Kofra refuses the download. Check all three at the
-exact commit you would release or roll back to. For a rollback, that is the full
+Uploads and deletes are ordinary requests, which the core client signs and sends
+itself. A download also needs three parts that match. The core client signs
+`no-store`, Drive's storage API asks for that signature, and Drive's web Worker
+sends the header. If one is missing, Kofra refuses the download. Check all of it at
+the exact commit you would release or roll back to. For a rollback, that is the full
 commit both versions name in `GIT_SHA`.
 
-- **Pinned core client.** Run the first command in the Drive checkout. The core
-  commit is the 40 characters after `#` in `source`. Run the second in a checkout
-  of TogetherWeOwn/riaklo. It must print the function with `Some(NO_STORE)` in its
-  body.
+- **Pinned core client.** Run this in the Drive checkout. It must print one entry
+  whose `source` is TogetherWeOwn/riaklo. The core commit is the 40 characters after
+  `#`.
 
   ```sh
   git grep -A 2 'name = "kofra-s3"' <drive-commit> -- Cargo.lock
+  ```
+- **Drive uses that client.** Run this in the Drive checkout. It must print live
+  code that calls `Client::new(` in a file that imports `Client` and
+  `WorkersTransport` from `kofra_s3`, and that makes every upload and delete call on
+  that client. The only `presign` call must be `.presign_get_no_store(`.
+
+  ```sh
+  git grep -n -A 1 -E 'use kofra_s3|Client::new|presign|\.client\b' <drive-commit> -- workers/api/src
+  ```
+- **Ordinary requests.** Run both in a checkout of TogetherWeOwn/riaklo. The first
+  must print one function, and these steps must always run, in this order. It sets
+  `header::CACHE_CONTROL` to `NO_STORE` on `request`, `signing::sign_request(` signs
+  that `request`, and `.transport` sends that same `request`. A header set after the
+  signing is unsigned. The second must print `NO_STORE` as `"no-store"` and a
+  `self.send(` call after every `pub async fn`. Otherwise an operation can skip the
+  first function.
+
+  ```sh
+  git show <core-commit>:crates/kofra-s3/src/lib.rs | sed -n '/async fn send(/,/^    }/p'
+  git grep -n -E 'const NO_STORE|pub async fn |self\.send\(' <core-commit> -- crates/kofra-s3/src/lib.rs
+  ```
+- **Download signature.** Run this in the same core checkout. It must print the
+  function with `Some(NO_STORE)` in its body.
+
+  ```sh
   git grep -A 6 'pub fn presign_get_no_store(' <core-commit> -- crates/kofra-s3/src/lib.rs
   ```
-- **Storage API.** Run this in the Drive checkout. It prints the live download
-  path, which must call `.presign_get_no_store(`. A `.presign_get(` call there is
+- **Storage API.** Run this in the Drive checkout. It prints the live download path,
+  which must call `.presign_get_no_store(`. A `.presign_get(` call there is
   unsigned.
 
   ```sh
@@ -97,15 +122,15 @@ commit both versions name in `GIT_SHA`.
   git grep -A 2 "'cache-control': 'no-store'" <drive-commit> -- web/src/lib/server/storage.ts
   ```
 
-The commit passes only when all three do. No output, an error, another call, a
-line that is commented out or a result you cannot read clearly is a failure. Do
-not release that commit or roll back to it.
+The commit passes only when every check does. A function name or a comment proves
+nothing. No output, an error, another call, a line that is commented out or a result
+you cannot read clearly is a failure. Do not release that commit or roll back to it.
 
 ### Fix forward
 
 Prefer this while members can still work. Merge the fix, or a revert that leaves
-the storage client alone and passes all three checks above. The deploy rebuilds
-both Workers from that commit. To redeploy the current commit without a merge, run
+the storage client alone and passes every check above. The deploy rebuilds both
+Workers from that commit. To redeploy the current commit without a merge, run
 `deploy-production.yml` from `main` (`workflow_dispatch`).
 
 ### Before you withdraw or roll back
@@ -159,11 +184,10 @@ Do this only when members cannot work, the fix has to wait, and you have the
 evidence and approval above.
 
 1. Find the last good version of each Worker in the release record or with
-   `versions list`. In the JSON, `GIT_SHA` names the commit it was built from.
-   Both versions must name the same commit, and that commit must pass all three
-   checks above. A missing, mismatched or unclear result fails it. If you do not
-   find such a pair, stop here and change nothing. That is not a reason to
-   withdraw.
+   `versions list`. In the JSON, `GIT_SHA` names the commit it was built from. Both
+   versions must name the same commit, and that commit must pass every check above.
+   A missing, mismatched or unclear result fails it. If you do not find such a pair,
+   stop here and change nothing. That is not a reason to withdraw.
 
    ```sh
    npx wrangler versions list --name riaklo-drive-web
