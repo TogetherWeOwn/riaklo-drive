@@ -17,6 +17,7 @@ import app from './.svelte-kit/cloudflare/worker/index.js';
 export { CoreSession } from './src/lib/server/core-session';
 export { TransferUpload } from './src/lib/server/transfer-upload';
 export { PreviewWorkspace } from './src/lib/server/preview-workspace';
+export { MailSave } from './src/lib/server/mail-save';
 
 type RequestError = { requestId: string; route: string; status: number; duration_ms: number };
 

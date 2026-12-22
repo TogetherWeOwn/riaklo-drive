@@ -7,10 +7,10 @@ Riaklo Drive is the file storage app of the Riaklo suite (drive.riaklo.com). `we
 - **Deploy path:** every merge to `main` deploys production with no approval, staging or schedule in front of it; `workflow_dispatch` redeploys `main`. [`.github/workflows/deploy-production.yml:20`] `github.ref == 'refs/heads/main'`
 - **One deploy at a time:** a running deploy is never cancelled and a newer merge waits behind it. [`.github/workflows/deploy-production.yml:68`] `cancel-in-progress: false`
 - **Deadline:** a deploy that runs past 15 minutes fails. [`.github/workflows/deploy-production.yml:63`] `timeout-minutes: 15`
-- **Dormant until core is live:** the deploy refuses to ship unless `DRIVE_CORE_PROD_LIVE` is `true` in the `production` environment. [`.github/scripts/deploy_drive.py:217`] `DRIVE_CORE_PROD_LIVE") != "true"`
+- **Dormant until core is live:** the deploy refuses to ship unless `DRIVE_CORE_PROD_LIVE` is `true` in the `production` environment. [`.github/scripts/deploy_drive.py:282`] `DRIVE_CORE_PROD_LIVE") != "true"`
 - **Live marker:** a successful deploy posts the `deploy / production` commit status, and release tags only label commits that carry it. [`.github/scripts/check-nightly-release.cjs:6`] `const DEPLOY_STATUS = "deploy / production";`
 - **Migrations:** D1 migrations apply in the deploy, so `Check` fails a PR whose migration is not expand/contract safe. [`.github/workflows/ci.yml:60`] `node .github/scripts/check-migrations.cjs`
-- **Previews:** the `preview` label deploys a PR to the workers.dev test site `ts-riaklo-drivepr<N>`; closing the PR or removing the label deletes it, and a day without a push expires it. [`.github/workflows/preview.yml:189`] `--keep-site`
+- **Previews:** the `preview` label deploys a PR to the workers.dev test site `ts-riaklo-drivepr<N>`; closing the PR or removing the label deletes it, and a day without a push, or three days after its first deploy, expires it. [`.github/workflows/preview.yml:216`] `--keep-site`
 
 ## What makes Riaklo Drive special?
 

@@ -51,6 +51,8 @@ export interface WorkerEnv {
   DRIVE_BETA_SHARES_ENABLED?: string;
   DRIVE_EXPORT_KEY?: string;
   DRIVE_LIFECYCLE_ENABLED?: string;
+  DRIVE_MAIL_SAVE_ENABLED?: string;
+  DRIVE_MAIL_SAVE_KEY?: string;
   DRIVE_ENROLLMENT_PAUSED?: string;
   DRIVE_READ_ONLY?: string;
   DRIVE_SEARCH_ENABLED?: string;
@@ -87,12 +89,22 @@ function betaInteger(value: string | undefined, max: number) {
   return Number.isSafeInteger(size) && size > 0 && size <= max ? size : undefined;
 }
 
+function testHost(host: string) {
+  return host === '127.0.0.1' || host === 'localhost' || /^ts-[a-z\d-]+\.[a-z\d-]+\.workers\.dev$/.test(host);
+}
+
+const previewKeyLength = (key: string | undefined) => !!key && key.length >= 16 && key.length <= 128;
+
+// A library preview, with its two synthetic members, runs only on the local or workers.dev test host in PREVIEW_HOST.
+export function libraryPreviewSite(env: WorkerEnv) {
+  return env.PREVIEW_MODE === 'library' && !!env.PREVIEW_HOST && testHost(env.PREVIEW_HOST) &&
+    previewKeyLength(env.PREVIEW_KEY) && previewKeyLength(env.PREVIEW_SECOND_KEY) && env.PREVIEW_SECOND_KEY !== env.PREVIEW_KEY;
+}
+
 function previewConfig(event: RequestEvent) {
   const env = event.locals.env;
   const host = event.url.hostname;
-  const local = host === '127.0.0.1' || host === 'localhost';
-  const testSite = /^ts-[a-z\d-]+\.[a-z\d-]+\.workers\.dev$/.test(host);
-  if (host === env?.PREVIEW_HOST && (local || testSite) && env.PREVIEW_KEY &&
+  if (host === env?.PREVIEW_HOST && testHost(host) && env.PREVIEW_KEY &&
       env.PREVIEW_KEY.length >= 16 && env.PREVIEW_KEY.length <= 128) {
     const namespace = env.PREVIEW_WORKSPACES;
     if (!namespace) return;
