@@ -57,10 +57,90 @@ evidence and the observation start and end times with it.
 
 ## Rollback
 
-Merge a revert of the bad change, or run `deploy-production.yml` from `main`
-(`workflow_dispatch`) to redeploy the current commit. Check first that the
-previous release still works with the current D1 schema; migrations are
-add-only for that reason. For a first release, which has nothing to roll back
-to, detach the public hostname from the web Worker in the Cloudflare dashboard
-and read back that the mapping is gone. Record the run URL and the previous
-version IDs in the release thread.
+### Never go back to an unsigned storage client
+
+Workers adds a `cache-control` header to storage requests, and Kofra refuses it
+unless the client signed it. With storage on, a build with an unsigned client
+still deploys green, and then every upload and download fails. The deploy runs no
+smoke, so it does not notice. The `kofra-s3-v0.1.0` tag is unsigned.
+
+Do not merge a revert that moves the `kofra-s3` pin back, do not pin a core commit
+that dropped the signing, and do not promote an older Worker version built with
+either. To check a commit, take its `kofra-s3` revision from `Cargo.lock` and run
+this in a checkout of TogetherWeOwn/riaklo. No output means the client is
+unsigned.
+
+```sh
+git grep presign_get_no_store <core-commit> -- crates/kofra-s3/src/lib.rs
+```
+
+Drive's web Worker sends the header that the storage API signs, so a commit needs
+both halves. This must print a line in the Drive checkout too.
+
+```sh
+git grep "'cache-control': 'no-store'" <drive-commit> -- web/src/lib/server/storage.ts
+```
+
+### Fix forward
+
+Prefer this while members can still work. Merge the fix, or a revert that leaves
+the storage client alone. The deploy rebuilds both Workers from that commit. To
+redeploy the current commit without a merge, run `deploy-production.yml` from
+`main` (`workflow_dispatch`).
+
+### Before you withdraw or roll back
+
+Set `DRIVE_CORE_PROD_LIVE` to `false` and wait for any running deploy to end.
+Otherwise the next merge puts `main` back. Keep both Workers, their versions and
+D1.
+
+Riaklo Mail saves files through a service binding, so a detached hostname does not
+stop it. If `DRIVE_MAIL_SAVE_ENABLED` is `true`, release it as `false` before you
+turn releases off, and roll back only to a web version that also has it off.
+
+### Withdraw a first release
+
+The first release with the signed client has no earlier pair to go back to. The
+deploy attaches no hostname, so if none was attached by hand nothing is public.
+Otherwise detach the public hostname from the web Worker in the Cloudflare
+dashboard (Workers → riaklo-drive-web → Domains) and read back that the mapping is
+gone.
+
+Then fix forward. Merge the fix, set `DRIVE_CORE_PROD_LIVE` to `true`, run
+`deploy-production.yml` from `main`, check both Workers as in step 4 below, and
+attach the hostname again.
+
+### Roll the web and API Workers back as a pair
+
+Do this only when members cannot work and the fix has to wait.
+
+1. Find the last good version of each Worker in the release record or with
+   `versions list`. In the JSON, `GIT_SHA` names the commit it was built from.
+   Both versions must name the same commit, and that commit must pass the check
+   above.
+
+   ```sh
+   npx wrangler versions list --name riaklo-drive-web
+   npx wrangler versions view <version-id> --name riaklo-drive-web --json
+   npx wrangler versions list --name riaklo-drive
+   npx wrangler versions view <version-id> --name riaklo-drive --json
+   ```
+2. Detach the hostname as for a first release and wait until it no longer answers.
+   The Workers change one after the other, and members must not reach a mixed
+   pair.
+3. Roll both back.
+
+   ```sh
+   npx wrangler rollback <api-version-id> --name riaklo-drive
+   npx wrangler rollback <web-version-id> --name riaklo-drive-web
+   ```
+4. Run `npx wrangler deployments list --name <worker>` for both and check that the
+   newest deployment serves the chosen version at 100%.
+5. Attach the hostname to `riaklo-drive-web` again. `/health` must answer with
+   that commit. It covers only the web Worker, so rely on step 1 for the API. If
+   anything is off, detach it and fix forward.
+6. Keep `DRIVE_CORE_PROD_LIVE` at `false` until the fix is on `main`, because the
+   next deploy ships `main`.
+
+Migrations only add, so an earlier pair runs on the current D1 schema. Record the
+run URL and the version IDs you left and restored in the release thread.
