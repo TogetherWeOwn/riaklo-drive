@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createCipheriv, createHash, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { cancelUpload, UploadError, uploadFile } from '../src/lib/upload.ts';
 import { PART_BYTES } from '../src/lib/transfer-limits.ts';
@@ -9,8 +9,9 @@ const HOSTED_TTFB_MS = 750;
 const sha256 = (bytes, encoding = 'hex') => createHash('sha256').update(bytes).digest(encoding);
 
 function fixture(index, size) {
-  const pattern = createHash('sha256').update(String(index)).digest();
-  return Buffer.alloc(size, pattern);
+  // The bytes must not repeat, or a part sent from the wrong offset still matches.
+  const key = createHash('sha256').update(String(index)).digest();
+  return createCipheriv('aes-256-ctr', key, Buffer.alloc(16)).update(Buffer.alloc(size));
 }
 
 function sample(values) {
