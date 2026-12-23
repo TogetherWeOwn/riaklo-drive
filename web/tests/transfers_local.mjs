@@ -251,6 +251,9 @@ try {
     assert.deepEqual(pausedStatuses.sort(), [303, 503]);
   } else if (shares) {
     await smoke('tests/share_smoke.py', 'prepare', '--local-read-only');
+    const { results: infringements } = await db.prepare(`SELECT item_id IN (
+      SELECT entry_id FROM drive_abuse_reports WHERE reason = 'copyright') AS copyright FROM drive_repeat_infringements`).all();
+    assert.deepEqual(infringements, [{ copyright: 1 }], 'Only the item disabled over a copyright report is kept longer');
     const undelivered = db.prepare('SELECT count(*) AS count FROM drive_abuse_reports WHERE notified_at IS NULL');
     assert.equal(await undelivered.first('count'), 3);
     assert.equal((await runtime.dispatchFetch(url.origin + '/__scheduled')).status, 204);
