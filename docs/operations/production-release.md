@@ -4,9 +4,10 @@ Drive production is dormant. Leave the `production` environment's
 `DRIVE_CORE_PROD_LIVE` variable unset or set to anything other than `true`.
 Set it to `true` only after the shared core release (CORE-PROD) is live and
 recorded in the release thread. Storage (`KOFRA_TENANT_ENABLED`), retention
-(`DRIVE_LIFECYCLE_ENABLED`) and shared sign-in (`DRIVE_CORE_SSO_ENABLED`) stay
-`false` in the checked-in production configuration. `deploy_drive.py production`
-refuses to deploy if any of them is switched on. Turning them on needs the
+(`DRIVE_LIFECYCLE_ENABLED`), abuse handling (`DRIVE_ABUSE_ENABLED`) and shared
+sign-in (`DRIVE_CORE_SSO_ENABLED`) stay `false` in the checked-in production
+configuration. `deploy_drive.py production` refuses to deploy if any of them is
+switched on. Turning them on needs the
 beta release, reviewed live bindings, the release evidence required by
 [drive-abuse-runbook.md](./drive-abuse-runbook.md), and evidence for every
 check that [drive-preview.md](./drive-preview.md) and
