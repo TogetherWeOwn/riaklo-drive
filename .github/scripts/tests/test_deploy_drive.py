@@ -34,7 +34,7 @@ class FakeTarget:
         if args[1] == "deploy":
             self.deployed[config["name"]] = config
 
-    def deploy_preview(self, changes=()):
+    def prepare(self, changes):
         for relative in D.WORKERS.values():
             (self.root / relative).mkdir(parents=True)
             text = (REPO / relative / "wrangler.toml").read_text()
@@ -51,6 +51,10 @@ class FakeTarget:
             (bundle / role / entry).touch()
         (bundle / "migrations").mkdir()
         (bundle / "migrations/0001.sql").touch()
+        return bundle
+
+    def deploy_preview(self, changes=()):
+        bundle = self.prepare(changes)
         request_id = str(uuid.UUID(int=1))
         page = {"X-Request-ID": request_id}, f"request ID {request_id}".encode()
         with (mock.patch.dict("os.environ", CLOUDFLARE_ACCOUNT_ID="synthetic", CLOUDFLARE_API_TOKEN="synthetic"),
@@ -139,4 +143,53 @@ class PreviewIsolation(unittest.TestCase):
             with self.subTest(name):
                 with self.assertRaisesRegex(RuntimeError, setting):
                     self.preview(change)
+                self.assertEqual(self.target.calls, [])
+
+
+class ProductionTarget(FakeTarget):
+    def http(self, method, url, token, body=None):
+        self.calls.append((method, url))
+        if method != "GET" or not url.endswith(f"/d1/database/{DATABASE_ID}"):
+            raise AssertionError(f"Unexpected Cloudflare call: {method} {url}")
+        return 200, {"success": True, "result": {"name": "riaklo-drive-library"}}
+
+    def deploy_production(self, changes=()):
+        bundle = self.prepare(changes)
+        workflow = "synthetic/drive/.github/workflows/deploy-production.yml@refs/heads/main"
+        env = {"CLOUDFLARE_ACCOUNT_ID": "synthetic", "CLOUDFLARE_API_TOKEN": "synthetic",
+               "CF_WEB_ANALYTICS_TOKEN": "0" * 32, "DRIVE_PRODUCTION_D1_ID": DATABASE_ID,
+               "DRIVE_CORE_PROD_LIVE": "true", "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": SHA,
+               "GITHUB_REPOSITORY": "synthetic/drive", "GITHUB_WORKFLOW_REF": workflow}
+        with (mock.patch.dict("os.environ", env, clear=True),
+              mock.patch.multiple(D, ROOT=self.root, http=self.http),
+              mock.patch.object(D.subprocess, "check_output", return_value=SHA),
+              mock.patch.object(D.subprocess, "run", self.wrangler),
+              mock.patch("sys.argv", ["deploy_drive.py", "production", str(bundle)]),
+              contextlib.redirect_stdout(io.StringIO())):
+            D.main()
+
+
+class ProductionActivation(unittest.TestCase):
+    def production(self, *changes):
+        with tempfile.TemporaryDirectory() as directory:
+            self.target = ProductionTarget(Path(directory))
+            self.target.deploy_production(changes)
+
+    def test_production_deploys_with_every_flag_off(self):
+        self.production()
+        self.assertEqual(self.target.calls[1:], [["deploy", "--no-bundle"], ["deploy", "--no-bundle"],
+                                                 ["d1", "migrations"], ["deploy", "--no-bundle"]])
+        self.assertEqual(list(self.target.deployed), ["riaklo-drive-telemetry", "riaklo-drive", "riaklo-drive-web"])
+        web = self.target.deployed["riaklo-drive-web"]
+        self.assertEqual(web["vars"]["DRIVE_ABUSE_ENABLED"], "false")
+        self.assertEqual(web["d1_databases"][0]["database_id"], DATABASE_ID)
+
+    def test_production_stops_before_the_first_call_when_a_flag_is_on(self):
+        cases = [("web", "DRIVE_ABUSE_ENABLED", value) for value in ('"true"', '"TRUE"', "true")]
+        cases += [("web", "DRIVE_LIFECYCLE_ENABLED", '"true"'), ("web", "DRIVE_CORE_SSO_ENABLED", '"true"'),
+                  ("workers/api", "KOFRA_TENANT_ENABLED", '"true"')]
+        for worker, flag, value in cases:
+            with self.subTest(f"{flag} = {value}"):
+                with self.assertRaisesRegex(RuntimeError, "requires the live beta release"):
+                    self.production((worker, f'{flag} = "false"', f"{flag} = {value}"))
                 self.assertEqual(self.target.calls, [])
