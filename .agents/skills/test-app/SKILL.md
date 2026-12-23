@@ -15,4 +15,4 @@ For local Workers, build the storage Worker (`cd workers/api && worker-build --r
 | `--lifecycle`, `--abuse` | `lifecycle` | `lifecycle-worker` |
 | `--shares`, `--observability` | `shares` | `share-worker` |
 
-For a workers.dev proof follow [docs/operations/drive-preview.md](../../../docs/operations/drive-preview.md) with a synthetic `drive`-prefixed lane, and record the request IDs it prints.
+For a workers.dev proof follow [docs/operations/drive-preview.md](../../../docs/operations/drive-preview.md) with a synthetic `drive`-prefixed lane.
