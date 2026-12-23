@@ -7,10 +7,12 @@ recorded in the release thread. Storage (`KOFRA_TENANT_ENABLED`), retention
 (`DRIVE_LIFECYCLE_ENABLED`) and shared sign-in (`DRIVE_CORE_SSO_ENABLED`) stay
 `false` in the checked-in production configuration. `deploy_drive.py production`
 refuses to deploy if any of them is switched on. Turning them on needs the
-beta release, reviewed live bindings and the Privacy & Legal checks
-named in [drive-preview.md](./drive-preview.md),
-[drive-abuse-runbook.md](./drive-abuse-runbook.md) and
-[drive-reliability.md](./drive-reliability.md).
+beta release, reviewed live bindings, the release evidence required by
+[drive-abuse-runbook.md](./drive-abuse-runbook.md), and evidence for every
+check that [drive-preview.md](./drive-preview.md) and
+[drive-reliability.md](./drive-reliability.md) require before live member
+data. The Release Reviewer checks this evidence. The release does not need a
+personal Privacy & Legal pass.
 
 ## Previews
 
