@@ -107,7 +107,6 @@ export class Abuse {
       )
     `).bind(target, accountId, id, Number(disabled), requestId, now)];
     if (disabled && reason === 'copyright' && target !== 'account') {
-      // Recorded even when the item is already disabled for another reason.
       const item = target === 'file'
         ? "SELECT account_id, id FROM drive_entries WHERE account_id = ?1 AND id = ?2 AND kind = 'file'"
         : 'SELECT account_id, file_id FROM drive_shares WHERE account_id = ?1 AND id = ?2';

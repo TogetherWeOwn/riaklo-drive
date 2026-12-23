@@ -65,7 +65,6 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
     INSERT INTO drive_abuse_actions (target, account_id, target_id, disabled, actor, request_id, created_at)
     VALUES ('share', ?, 'moderated', 1, 'moderator', 'action', 1)
   `).run(account);
-  sqlite.prepare('INSERT INTO drive_repeat_infringements VALUES (?, ?)').run(account, entry);
 
   const env = {
     DRIVE_CORE_SSO_ENABLED: 'false', DRIVE_LIFECYCLE_ENABLED: 'true',
@@ -117,8 +116,6 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
   assert.ok(confirm);
   await confirm();
   assert.deepEqual(acknowledgments, ['window', 'purge']);
-  const infringements = sqlite.prepare('SELECT item_id FROM drive_repeat_infringements WHERE account_id = ?');
-  assert.equal(infringements.get(account)?.item_id, entry, 'account purge keeps the record until its own deadline');
   assert.deepEqual(await claimDriveSeat(db, account, false), { ok: false, problem: 'inviteRequired' });
   assert.deepEqual(await claimDriveSeat(db, 'b'.repeat(64), false, proof), { ok: false, problem: 'inviteInvalid' });
   assert.equal(await issueInvitation(db, 3600, account), undefined);
@@ -146,7 +143,6 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
   `).run(recent);
   sqlite.prepare('UPDATE drive_closures SET delete_after = 1 WHERE account_id = ?').run(account);
   await purgeModerationAndInvitations(db, recent);
-  assert.equal(infringements.get(account), undefined);
   assert.deepEqual(sqlite.prepare('SELECT request_id FROM drive_abuse_reports').all().map(row => row.request_id), ['recent-report']);
   assert.deepEqual(sqlite.prepare('SELECT request_id FROM drive_abuse_actions').all(), []);
   assert.deepEqual(sqlite.prepare('SELECT id FROM drive_shares').all().map(row => row.id), ['recent']);

@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
 import type { ReportReason } from '../src/lib/shares.ts';
 import { Abuse, type AbuseTarget } from '../src/lib/server/abuse.ts';
+import type { WorkerEnv } from '../src/lib/server/core.ts';
+import { receiveCoreClosures } from '../src/lib/server/core-closures.ts';
 import { RETENTION_MS } from '../src/lib/server/lifecycle.ts';
 import { MAX_RECORD_AGE_MS, purgeModerationAndInvitations } from '../src/lib/server/retention.ts';
+import { Signals } from '../src/lib/server/signals.ts';
 
 const account = 'a'.repeat(64);
 const other = 'b'.repeat(64);
 
-async function library(t: { after(fn: () => unknown): void }) {
+async function library(t: TestContext) {
   const local = new Miniflare(convertV4MiniflareOptions({
     modules: true, script: 'export default {}', d1Databases: ['DRIVE_LIBRARY']
   }));
@@ -86,31 +89,94 @@ test('a copyright report on an item that is already disabled is recorded, and li
   assert.deepEqual([await kept(), await kept(other)], [[item], []]);
 });
 
-test('records are deleted three calendar years after the account closes and not before', async (t) => {
+type Closure = { delete_after: number; phase: 'window' | 'purge'; account_closed_at?: number };
+
+async function deliver(t: TestContext, db: D1Database, closure: Closure, ackStatus = 204) {
+  const acknowledged: string[] = [];
+  const fetch = t.mock.method(globalThis, 'fetch', async (url: URL, init?: RequestInit) => {
+    if (!url.pathname.endsWith('/ack')) {
+      return Response.json({ closures: [{ id: 'e'.repeat(43), account_id: account, ...closure }] });
+    }
+    acknowledged.push((init?.body as URLSearchParams).get('phase')!);
+    return new Response(null, { status: ackStatus });
+  });
+  try {
+    const finish = await receiveCoreClosures({
+      DRIVE_LIFECYCLE_ENABLED: 'true', DRIVE_CORE_ISSUER: 'https://account.example.test', DRIVE_CORE_CLOSURE_KEY: 'k'.repeat(43)
+    } as WorkerEnv, db, new Signals());
+    await finish?.();
+    return { acknowledged };
+  } catch (error) {
+    return { acknowledged, error: (error as Error).message };
+  } finally {
+    fetch.mock.restore();
+  }
+}
+
+const seconds = (date: string) => Date.parse(date) / 1000;
+const window = RETENTION_MS / 1000;
+
+for (const { name, closedAt, deadline, wait, phases } of [
+  { name: 'immediate closure', closedAt: '2024-06-01T12:00:00Z', deadline: '2027-06-01T12:00:00Z', wait: 0, phases: ['purge'] },
+  { name: 'closure with a download window', closedAt: '2024-06-01T12:00:00Z', deadline: '2027-06-01T12:00:00Z', wait: window, phases: ['window', 'purge'] },
+  { name: 'closure first seen at purge', closedAt: '2024-06-01T12:00:00Z', deadline: '2027-06-01T12:00:00Z', wait: window, phases: ['purge'] },
+  { name: 'closure on a leap day', closedAt: '2024-02-29T00:00:00Z', deadline: '2027-03-01T00:00:00Z', wait: 0, phases: ['purge'] }
+] as const) {
+  test(`${name}: records are deleted three calendar years after the account closed`, async (t) => {
+    const { db, file, moderate, kept } = await library(t);
+    const [own, open] = [await file(), await file(other)];
+    await moderate('file', own, 'copyright');
+    await moderate('file', open, 'copyright', true, other);
+    const closure = { account_closed_at: seconds(closedAt), delete_after: seconds(closedAt) + wait };
+    for (const phase of phases) {
+      if (phase === 'purge') await db.prepare('DELETE FROM drive_entries WHERE account_id = ?').bind(account).run();
+      assert.deepEqual(await deliver(t, db, { ...closure, phase }), { acknowledged: [phase] });
+    }
+    await purgeModerationAndInvitations(db, Date.parse(deadline) - 1);
+    assert.deepEqual(await kept(), [own]);
+    assert.equal((await purgeModerationAndInvitations(db, Date.parse(deadline))).repeatInfringementsDeleted, 1);
+    assert.deepEqual([await kept(), await kept(other)], [[], [open]]);
+  });
+}
+
+test('retried purges keep the first closure date and wait for a missing one', async (t) => {
   const { db, file, moderate, kept } = await library(t);
   const own = await file();
-  const open = await file(other);
   await moderate('file', own, 'copyright');
-  await moderate('file', open, 'copyright', true, other);
-  for (const [closed, deadline] of [
-    ['2027-06-01T12:00:00.250Z', '2030-06-01T12:00:00.250Z'],
-    ['2028-02-29T00:00:00.000Z', '2031-03-01T00:00:00.000Z']
-  ]) {
-    await db.prepare('INSERT OR REPLACE INTO drive_closures (account_id, delete_after) VALUES (?, ?)')
-      .bind(account, Date.parse(closed) + RETENTION_MS).run();
-    await db.prepare('INSERT OR IGNORE INTO drive_repeat_infringements VALUES (?, ?)').bind(account, own).run();
-    await purgeModerationAndInvitations(db, Date.parse(deadline) - 1);
-    assert.deepEqual(await kept(), [own], `kept until ${deadline}`);
-    const purged = await purgeModerationAndInvitations(db, Date.parse(deadline));
-    assert.equal(purged.repeatInfringementsDeleted, 1);
-    assert.deepEqual(await kept(), [], `deleted at ${deadline}`);
-  }
-  assert.deepEqual(await kept(other), [open], 'an open account keeps its records');
+  const closed = seconds('2024-06-01T12:00:00Z');
+  const purge = { delete_after: closed + window, phase: 'purge' } as const;
+  const dates = async () => (await db.prepare('SELECT account_closed_at AS date FROM drive_repeat_infringements')
+    .all<{ date: number | null }>()).results.map(({ date }) => date);
 
-  assert.equal((await moderate('file', own, 'copyright'))?.changed, false);
-  assert.deepEqual(await kept(), [own], 'the download window still records');
-  await db.prepare('UPDATE drive_closures SET delete_after = ? WHERE account_id = ?').bind(Date.now(), account).run();
-  await db.prepare('DELETE FROM drive_repeat_infringements WHERE account_id = ?').bind(account).run();
-  await moderate('file', own, 'copyright');
-  assert.deepEqual(await kept(), [], 'nothing is recorded once the account is due for purge');
+  assert.deepEqual(await deliver(t, db, { ...purge, account_closed_at: closed }), { acknowledged: [] }, 'files remain');
+  await db.prepare('DELETE FROM drive_entries WHERE account_id = ?').bind(account).run();
+  assert.deepEqual(await deliver(t, db, purge), { acknowledged: [], error: 'Account closure date missing' });
+  assert.deepEqual(await dates(), [null]);
+  await purgeModerationAndInvitations(db, Date.parse('2100-01-01T00:00:00Z'));
+  assert.deepEqual(await kept(), [own], 'an undated record is never deleted');
+  assert.deepEqual(await deliver(t, db, { ...purge, account_closed_at: closed + window + 1 }),
+    { acknowledged: [], error: 'Invalid account closure' });
+
+  assert.deepEqual(await deliver(t, db, { ...purge, account_closed_at: closed }, 500),
+    { acknowledged: ['purge'], error: 'Account closure acknowledgment failed' });
+  assert.deepEqual(await deliver(t, db, { ...purge, account_closed_at: closed }), { acknowledged: ['purge'] });
+  assert.deepEqual(await dates(), [closed]);
+  assert.deepEqual(await deliver(t, db, purge), { acknowledged: ['purge'] }, 'dated records need no second date');
+});
+
+test('a purge without a closure date is acknowledged when the account has no records', async (t) => {
+  const { db } = await library(t);
+  assert.deepEqual(await deliver(t, db, { delete_after: seconds('2024-06-01T12:00:00Z'), phase: 'purge' }), { acknowledged: ['purge'] });
+});
+
+test('records can be added during the download window but not after it', async (t) => {
+  const { db, file, moderate, kept } = await library(t);
+  const [first, second] = [await file(), await file()];
+  const now = Math.floor(Date.now() / 1000);
+  await deliver(t, db, { account_closed_at: now, delete_after: now + window, phase: 'window' });
+  await moderate('file', first, 'copyright');
+  assert.deepEqual(await kept(), [first]);
+  await deliver(t, db, { account_closed_at: now - window, delete_after: now, phase: 'purge' });
+  await moderate('file', second, 'copyright');
+  assert.deepEqual(await kept(), [first]);
 });

@@ -17,5 +17,9 @@ lifting the restriction removes that state.
 
 A repeat-infringer record holds only the account and item IDs. It survives the
 moderation history purge, file deletion, account purge and a lifted
-restriction. Drive deletes it three years after the account closes, which is
-when the 30-day download window starts.
+restriction. Drive deletes it three calendar years after the account closed.
+Core must send that date as `account_closed_at` with each closure delivery
+([contract](https://github.com/TogetherWeOwn/riaklo/issues/113)). Without the date,
+Drive keeps the record, leaves the purge unacknowledged so that Core sends it
+again, and fails the scheduled run. Do not turn on lifecycle and abuse handling
+together until Core sends the date.
