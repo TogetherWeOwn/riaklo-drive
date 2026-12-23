@@ -87,34 +87,52 @@ export class Abuse {
     `).bind(requestId).all<AbuseReport>();
   }
 
-  async moderate(target: AbuseTarget, accountId: string, id: string, disabled: boolean, requestId: string) {
+  async moderate(
+    target: AbuseTarget, accountId: string, id: string, disabled: boolean, requestId: string, reason?: ReportReason
+  ) {
+    const now = Date.now();
     // The insert and its trigger update enforcement and history together.
     const exists = {
       account: 'SELECT 1 WHERE ?2 = ?3',
       file: "SELECT 1 FROM drive_entries WHERE account_id = ?2 AND id = ?3 AND kind = 'file'",
       share: 'SELECT 1 FROM drive_shares WHERE account_id = ?2 AND id = ?3'
     }[target];
-    const row = await this.db.prepare(`
+    const statements = [this.db.prepare(`
       INSERT INTO drive_abuse_actions (target, account_id, target_id, disabled, actor, request_id, created_at)
       SELECT ?1, ?2, ?3, ?4, 'preview-operator', ?5, ?6
       WHERE EXISTS (${exists})
         AND NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?2 AND delete_after <= ?6)
         AND ?4 <> EXISTS (
         SELECT 1 FROM drive_disabled WHERE target = ?1 AND account_id = ?2 AND target_id = ?3
-      ) RETURNING seq
-    `).bind(target, accountId, id, Number(disabled), requestId, Date.now()).first();
-    if (!row) {
+      )
+    `).bind(target, accountId, id, Number(disabled), requestId, now)];
+    if (disabled && reason === 'copyright' && target !== 'account') {
+      // Recorded even when the item is already disabled for another reason.
+      const item = target === 'file'
+        ? "SELECT account_id, id FROM drive_entries WHERE account_id = ?1 AND id = ?2 AND kind = 'file'"
+        : 'SELECT account_id, file_id FROM drive_shares WHERE account_id = ?1 AND id = ?2';
+      statements.push(this.db.prepare(`
+        INSERT OR IGNORE INTO drive_repeat_infringements (account_id, item_id) ${item}
+          AND NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?1 AND delete_after <= ?3)
+      `).bind(accountId, id, now));
+    }
+    const [action] = await this.db.batch(statements);
+    const changed = action.meta.changes !== 0;
+    if (!changed) {
       const found = await this.db.prepare(`SELECT EXISTS (${exists}) AS found WHERE ?1 IS NOT NULL`)
         .bind(target, accountId, id).first<number>('found');
       if (!found) return null;
     }
     const repeatInfringerCount = await this.db.prepare(`
-      SELECT count(DISTINCT CASE WHEN a.target = 'share' THEN s.file_id ELSE a.target_id END) AS count
-      FROM drive_abuse_actions a LEFT JOIN drive_shares s
-        ON a.target = 'share' AND s.id = a.target_id AND s.account_id = a.account_id
-      WHERE a.account_id = ? AND a.disabled = 1 AND a.target IN ('share', 'file')
+      SELECT count(item) AS count FROM (
+        SELECT CASE WHEN a.target = 'share' THEN s.file_id ELSE a.target_id END AS item
+        FROM drive_abuse_actions a LEFT JOIN drive_shares s
+          ON a.target = 'share' AND s.id = a.target_id AND s.account_id = a.account_id
+        WHERE a.account_id = ?1 AND a.disabled = 1 AND a.target IN ('share', 'file')
+        UNION SELECT item_id FROM drive_repeat_infringements WHERE account_id = ?1
+      )
     `).bind(accountId).first<number>('count');
-    return { changed: !!row, repeatInfringerCount };
+    return { changed, repeatInfringerCount };
   }
 
   async notify(url: URL, secret: string, now: number) {

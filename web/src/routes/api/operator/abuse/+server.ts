@@ -1,5 +1,6 @@
 import { json, type RequestEvent } from '@sveltejs/kit';
 import { problem } from '#lib/drive.ts';
+import type { ReportReason } from '#lib/shares.ts';
 import { abuseFor, isSyntheticMember } from '#lib/server/core.ts';
 import { accountId as isCoreAccountId } from '#lib/server/core-oidc.ts';
 import { validId } from '#lib/server/entry-input.ts';
@@ -36,19 +37,20 @@ export const POST: RequestHandler = async (event) => {
     return reply(problem('invalid'), event);
   }
   let { accountId, id } = input;
+  let reason: ReportReason | undefined;
   if (input.reportId !== undefined) {
     if (accountId !== undefined || id !== undefined || typeof input.reportId !== 'string' || !validId(input.reportId)) {
       return reply(problem('invalid'), event);
     }
     const { results: [report] } = await abuse.inbox(input.reportId);
     if (!report) return reply(problem('missing'), event);
-    accountId = report.accountId;
+    ({ accountId, reason } = report);
     if (!isCoreAccountId(accountId) && !isSyntheticMember(accountId)) return reply(problem('invalid'), event);
     id = input.target === 'share' ? report.shareId : input.target === 'file' ? report.fileId : accountId;
     if (input.target !== 'account' && !validId(id)) return reply(problem('invalid'), event);
   } else if (typeof accountId !== 'string' || !isSyntheticMember(accountId) || typeof id !== 'string' || !validId(id)) {
     return reply(problem('invalid'), event);
   }
-  const result = await abuse.moderate(input.target, accountId, id, input.disabled, event.locals.requestId);
+  const result = await abuse.moderate(input.target, accountId, id, input.disabled, event.locals.requestId, reason);
   return result ? json({ ...result, requestId: event.locals.requestId }) : reply(problem('missing'), event);
 };

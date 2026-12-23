@@ -43,7 +43,7 @@ async function purgeCoreAccountMetadata(db: D1Database, id: string, signals: Sig
   if (remaining) return false;
   // The persisted closure prevents new entries while this account is being removed.
   const statements = [
-    // Reports and moderation actions have their own retention requirements.
+    // Reports, moderation actions and repeat infringements have their own retention requirements.
     `DELETE FROM drive_shares WHERE account_id = ?
       AND NOT EXISTS (SELECT 1 FROM drive_abuse_reports WHERE share_id = drive_shares.id)
       AND NOT EXISTS (SELECT 1 FROM drive_abuse_actions
