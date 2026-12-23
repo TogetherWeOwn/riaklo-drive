@@ -52,8 +52,9 @@ Traces, and watch request errors for at least 30 minutes.
 ## Before turning the flag on
 
 Record in the release thread: the main SHA and green CI run, verified bindings,
-CORE-PROD evidence and Privacy & Legal decisions, the previous web and API
-version IDs, and the D1 snapshot or empty-database proof. Set
+CORE-PROD evidence, the [release evidence](./drive-abuse-runbook.md) and the
+Release Reviewer's verdict on it, the previous web and API version IDs, and
+the D1 snapshot or empty-database proof. Set
 `DRIVE_CORE_PROD_LIVE=true` only after that, and keep the production smoke
 evidence and the observation start and end times with it.
 
