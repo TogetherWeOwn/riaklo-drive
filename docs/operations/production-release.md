@@ -1,7 +1,12 @@
 # Production release
 
-Drive production is dormant. Leave the `production` environment's
-`DRIVE_CORE_PROD_LIVE` variable unset or set to anything other than `true`.
+Drive production is dormant. To hold it, leave the `production` environment's
+`DRIVE_CORE_PROD_LIVE` variable unset or set it to `false`. Each run of
+`deploy-production.yml` then skips the deploy job and says why in the
+`Production hold` job. It records no deployment and posts no
+`deploy / production` status. Any value other than `true` or `false`, such as
+`True`, fails the run.
+
 Set it to `true` only after the shared core release (CORE-PROD) is live and
 recorded in the release thread. Storage (`KOFRA_TENANT_ENABLED`), retention
 (`DRIVE_LIFECYCLE_ENABLED`), abuse handling (`DRIVE_ABUSE_ENABLED`) and shared
