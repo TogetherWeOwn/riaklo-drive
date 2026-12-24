@@ -17,3 +17,11 @@ serde = { version = "1", features = ["derive"] }
 subtle = "2"
 uuid = { version = "1", features = ["v4", "js"] }
 worker = "0.9"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+dbg_macro = "deny"
