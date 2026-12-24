@@ -91,3 +91,44 @@ test("every job that checks out code does not keep the token unless it pushes", 
     }
   }
 });
+
+// The production hold. A mistake here either skips every deploy or reports one that never ran.
+{
+  const { text } = workflows.find(({ file }) => file === "deploy-production.yml");
+  const all = jobs(text);
+  const inProduction = (block) => /^ {4}environment:\n {6}name: production\n/m.test(header(block));
+
+  test("deploy-production.yml: the hold is read only by steps inside the production environment", () => {
+    // Outside those steps GitHub leaves out environment variables, so the hold would never lift.
+    assert.doesNotMatch(text.split(/^jobs:\n/m)[0], /DRIVE_CORE_PROD_LIVE/);
+    const readers = Object.entries(all).filter(([, block]) => block.includes("vars.DRIVE_CORE_PROD_LIVE"));
+    assert.deepEqual(readers.map(([name]) => name).sort(), ["deploy_production", "production_hold"]);
+    for (const [name, block] of readers) {
+      assert.ok(inProduction(block), `${name} reads the hold outside the production environment`);
+      assert.doesNotMatch(header(block), /DRIVE_CORE_PROD_LIVE/, `${name} reads the hold before its steps`);
+    }
+  });
+
+  test("deploy-production.yml: the deploy needs the hold lifted and every earlier job to pass", () => {
+    const deploy = header(all.deploy_production);
+    assert.match(deploy, /^ {4}needs: \[production_hold, core_mirror\]$/m);
+    assert.equal(
+      /^ {4}if: (.*)$/m.exec(deploy)?.[1],
+      "github.repository == 'TogetherWeOwn/riaklo-drive' && github.ref == 'refs/heads/main' && needs.production_hold.outputs.live == 'true'",
+    );
+    assert.match(header(all.production_hold), /^ {6}live: \$\{\{ steps\.hold\.outputs\.live \}\}$/m);
+    assert.doesNotMatch(text, /continue-on-error/);
+  });
+
+  test("deploy-production.yml: only a finished deploy reports a production deploy", () => {
+    for (const [name, block] of Object.entries(all)) {
+      if (name === "deploy_production") continue;
+      assert.doesNotMatch(block, /createCommitStatus|statuses: write/, `${name} can post a deploy status`);
+      // A green job in an environment records a successful deployment unless it opts out.
+      if (inProduction(block)) assert.match(header(block), /^ {6}deployment: false$/m, `${name} records a deployment`);
+    }
+    const last = steps(all.deploy_production).at(-1);
+    assert.match(last, /createCommitStatus/);
+    assert.doesNotMatch(last, /^ {8}if:/m, "the status step must not run after a failed deploy");
+  });
+}
