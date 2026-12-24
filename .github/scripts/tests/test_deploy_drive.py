@@ -153,13 +153,15 @@ class ProductionTarget(FakeTarget):
             raise AssertionError(f"Unexpected Cloudflare call: {method} {url}")
         return 200, {"success": True, "result": {"name": "riaklo-drive-library"}}
 
-    def deploy_production(self, changes=()):
+    def deploy_production(self, changes=(), live="true"):
         bundle = self.prepare(changes)
         workflow = "synthetic/drive/.github/workflows/deploy-production.yml@refs/heads/main"
         env = {"CLOUDFLARE_ACCOUNT_ID": "synthetic", "CLOUDFLARE_API_TOKEN": "synthetic",
                "CF_WEB_ANALYTICS_TOKEN": "0" * 32, "DRIVE_PRODUCTION_D1_ID": DATABASE_ID,
-               "DRIVE_CORE_PROD_LIVE": "true", "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": SHA,
+               "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": SHA,
                "GITHUB_REPOSITORY": "synthetic/drive", "GITHUB_WORKFLOW_REF": workflow}
+        if live is not None:
+            env["DRIVE_CORE_PROD_LIVE"] = live
         with (mock.patch.dict("os.environ", env, clear=True),
               mock.patch.multiple(D, ROOT=self.root, http=self.http),
               mock.patch.object(D.subprocess, "check_output", return_value=SHA),
@@ -170,10 +172,10 @@ class ProductionTarget(FakeTarget):
 
 
 class ProductionActivation(unittest.TestCase):
-    def production(self, *changes):
+    def production(self, *changes, live="true"):
         with tempfile.TemporaryDirectory() as directory:
             self.target = ProductionTarget(Path(directory))
-            self.target.deploy_production(changes)
+            self.target.deploy_production(changes, live)
 
     def test_production_deploys_with_every_flag_off(self):
         self.production()
@@ -192,4 +194,11 @@ class ProductionActivation(unittest.TestCase):
             with self.subTest(f"{flag} = {value}"):
                 with self.assertRaisesRegex(RuntimeError, "requires the live beta release"):
                     self.production((worker, f'{flag} = "false"', f"{flag} = {value}"))
+                self.assertEqual(self.target.calls, [])
+
+    def test_production_stops_before_the_first_call_unless_core_is_exactly_live(self):
+        for live in (None, "", "false", "True", "TRUE", " true", "true\n", "1"):
+            with self.subTest(live=live):
+                with self.assertRaisesRegex(RuntimeError, "live core"):
+                    self.production(live=live)
                 self.assertEqual(self.target.calls, [])
