@@ -2,6 +2,14 @@
 members = ["crates/core", "workers/api"]
 resolver = "2"
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+dbg_macro = "deny"
+
 [profile.release]
 # The Worker is built for size (WASM-SIZE-BUDGET). The crates on its hot paths keep
 # speed-tuned code: hashing and MACs get faster. SigV4 presign and JSON still measured
