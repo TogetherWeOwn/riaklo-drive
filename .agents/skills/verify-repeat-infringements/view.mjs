@@ -40,7 +40,7 @@ export const group = (v) => {
 };
 
 export const step = (action, from, to) => {
-  if (action === 'ModerateFileCopyright' || action === 'ModerateShareCopyright' || action === 'CommitInflightShareCopyright') {
+  if (action === 'FinishCopyrightBatch') {
     return 'operator disables item for copyright';
   }
   if (action === 'CoreStartWindow') return 'account closes with download window';

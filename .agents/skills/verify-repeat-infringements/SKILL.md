@@ -9,7 +9,7 @@ This check verifies that copyright repeat-infringer counts survive the 1,095-day
 
 ## Coverage and sync commit
 
-Last confirmed against commit `8e40b0917aa3023b71e263f568b332887be70105`.
+Last confirmed against commit `89103ee7d1e44e1331b446a6f8d7d5d02cd634dc`.
 
 Covered code:
 
@@ -21,11 +21,11 @@ Covered code:
 - `web/worker.ts` (`scheduled`)
 - `web/migrations/0013_repeat_infringements.sql`
 
-Before trusting a pass, run `git diff 8e40b0917aa3023b71e263f568b332887be70105 HEAD` on the files above. If any covered file changed, inspect the diff against `RepeatInfringements.tla` or run `/maintain-formal-verification-skill`. Move the sync commit forward only after confirming the model still matches the code.
+Before trusting a pass, run `git diff 89103ee7d1e44e1331b446a6f8d7d5d02cd634dc HEAD` on the files above. If any covered file changed, inspect the diff against `RepeatInfringements.tla` or run `/maintain-formal-verification-skill`. Move the sync commit forward only after confirming the model still matches the code.
 
 ## Model mapping
 
-- `ModerateFileCopyright`, `ModerateFileOther`, `LiftFileDisable`, `ModerateShareCopyright`, `BeginInflightShareCopyright`, and `CommitInflightShareCopyright` map to `Abuse.moderate` in `web/src/lib/server/abuse.ts`.
+- `BeginFileCopyrightBatch`, `BeginShareCopyrightBatch`, `BeginInflightShareCopyright`, `BeginInflightShareCopyrightBatch`, `FinishCopyrightBatch`, `ModerateFileOther`, and `LiftFileDisable` map to `Abuse.moderate` in `web/src/lib/server/abuse.ts`. Splitting copyright moderation into begin and finish steps allows `D1ClockReachesDue` to advance `d1Clock` between the two batch statements while the atomic D1 transaction blocks concurrent mutations.
 - `DeleteEntry` and `PurgeExpiredEntries` map to `purgeExpired` in `web/src/lib/server/lifecycle.ts`.
 - `HistoryPurge1095` and `PurgeRepeatInfringements` map to `purgeModerationAndInvitations` in `web/src/lib/server/retention.ts`.
 - `ReceiveWindow`, `ReceivePurgeWithDate`, and `ReceivePurgeMissingDate` map to `receiveCoreClosures`, `purgeCoreAccountMetadata`, and `dateRepeatInfringements` in `web/src/lib/server/core-closures.ts`.
@@ -49,6 +49,6 @@ When `/statechart` reports a broken invariant, replay every step of its shortest
 
 ## Scope and bounds
 
-- `RepeatInfringements.cfg` checks 2 synthetic items, 2 distinct closure dates, and independent Worker and D1 clocks (`workerClock` and `d1Clock`) across all reachable interleavings (55,062 states). `RepeatInfringementsChart.cfg` bounds the graph to 1 item and 1 date (479 states, 10 chart states, 16 arrows) and hides non-copyright disables, lifts, entry deletions, and 1,095-day history purges in `view.mjs`.
+- `RepeatInfringements.cfg` checks 2 synthetic items, 2 distinct closure dates, independent Worker and D1 clocks (`workerClock` and `d1Clock`), and mid-batch D1 clock crossings between action and repeat-infringer writes across all reachable interleavings (171,178 states, 7 invariants including `CopyrightDisableHasRecord`). `RepeatInfringementsChart.cfg` bounds the graph to 1 item and 1 date (497 states, 10 chart states, 16 arrows) and hides non-copyright disables, lifts, entry deletions, and 1,095-day history purges in `view.mjs`.
 - The TLA+ model abstracts calendar-year SQLite arithmetic into `before`, `before_1ms`, and `at_3y`. Exact SQLite `+3 years` and leap-day boundaries are checked against real D1 in `web/tests/repeat-infringements.test.ts`.
-- The model assumes D1's single-primary `unixepoch()` clock is monotonic across `delete_after` for accounts with zero prior repeat-infringer rows. It does not cover live Core Workers, production flags, R2 or Kofra object storage, or D1 backups and restores.
+- The model assumes D1's single-primary `unixepoch()` clock is monotonic across `delete_after` for accounts with zero prior repeat-infringer rows and that `db.batch()` commits both statements atomically without concurrent mutations between them. It does not cover live Core Workers, production flags, R2 or Kofra object storage, or D1 backups and restores.
