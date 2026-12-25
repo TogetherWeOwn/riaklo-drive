@@ -97,7 +97,7 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
     acknowledgments.push(delivery.phase);
     return new Response(null, { status: 204 });
   });
-  const poll = (configured = env) => receiveCoreClosures(configured, db, new Signals());
+  const poll = (configured = env, now?: number) => receiveCoreClosures(configured, db, new Signals(), now);
   assert.equal(await poll({ ...env, DRIVE_LIFECYCLE_ENABLED: 'false' }), undefined);
   assert.equal(fetch.mock.callCount(), 0);
 
@@ -112,7 +112,11 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
   assert.deepEqual(acknowledgments, ['window']);
 
   sqlite.prepare('DELETE FROM drive_entries WHERE account_id = ?').run(account);
-  const confirm = await poll();
+  const early = await poll();
+  assert.ok(early);
+  await early();
+  assert.deepEqual(acknowledgments, ['window']);
+  const confirm = await poll(env, cutoff * 1000);
   assert.ok(confirm);
   await confirm();
   assert.deepEqual(acknowledgments, ['window', 'purge']);

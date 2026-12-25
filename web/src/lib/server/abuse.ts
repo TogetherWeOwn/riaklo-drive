@@ -88,9 +88,12 @@ export class Abuse {
   }
 
   async moderate(
-    target: AbuseTarget, accountId: string, id: string, disabled: boolean, requestId: string, reason?: ReportReason
+    target: AbuseTarget, accountId: string, id: string, disabled: boolean, requestId: string, reason?: ReportReason,
+    now?: number
   ) {
-    const now = Date.now();
+    const at = now ?? Date.now();
+    const actionClock = now === undefined ? "max(?6, CAST(unixepoch('subsec') * 1000 AS INTEGER))" : '?6';
+    const recordClock = now === undefined ? "max(?3, CAST(unixepoch('subsec') * 1000 AS INTEGER))" : '?3';
     // The insert and its trigger update enforcement and history together.
     const exists = {
       account: 'SELECT 1 WHERE ?2 = ?3',
@@ -101,19 +104,21 @@ export class Abuse {
       INSERT INTO drive_abuse_actions (target, account_id, target_id, disabled, actor, request_id, created_at)
       SELECT ?1, ?2, ?3, ?4, 'preview-operator', ?5, ?6
       WHERE EXISTS (${exists})
-        AND NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?2 AND delete_after <= ?6)
+        AND NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?2 AND delete_after <= ${actionClock})
+        AND NOT EXISTS (SELECT 1 FROM drive_repeat_infringements WHERE account_id = ?2 AND account_closed_at IS NOT NULL)
         AND ?4 <> EXISTS (
         SELECT 1 FROM drive_disabled WHERE target = ?1 AND account_id = ?2 AND target_id = ?3
       )
-    `).bind(target, accountId, id, Number(disabled), requestId, now)];
+    `).bind(target, accountId, id, Number(disabled), requestId, at)];
     if (disabled && reason === 'copyright' && target !== 'account') {
       const item = target === 'file'
         ? "SELECT account_id, id FROM drive_entries WHERE account_id = ?1 AND id = ?2 AND kind = 'file'"
         : 'SELECT account_id, file_id FROM drive_shares WHERE account_id = ?1 AND id = ?2';
       statements.push(this.db.prepare(`
         INSERT OR IGNORE INTO drive_repeat_infringements (account_id, item_id) ${item}
-          AND NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?1 AND delete_after <= ?3)
-      `).bind(accountId, id, now));
+          AND NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?1 AND delete_after <= ${recordClock})
+          AND NOT EXISTS (SELECT 1 FROM drive_repeat_infringements WHERE account_id = ?1 AND account_closed_at IS NOT NULL)
+      `).bind(accountId, id, at));
     }
     const [action] = await this.db.batch(statements);
     const changed = action.meta.changes !== 0;
