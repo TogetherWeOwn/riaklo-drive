@@ -69,8 +69,9 @@ export class Abuse {
       .bind(id, keyHash, Date.now()).first<{ name: string; size: number; objectKey: string; expiresAt: number }>();
   }
 
-  // The owner can withdraw a link, or it can expire, while a visitor still has it open. Its key then
-  // opens nothing, but it still files a report until the account's content is due for deletion.
+  // The owner can withdraw a link while a visitor still has it open. Its key then opens nothing, but
+  // it still files a report until the account's content is due for deletion. The browser drops the key
+  // when the link expires, so a report sent after that is not stored.
   async reportWithdrawn(id: string, keyHash: string, item: string | null, requestId: string, reason: ReportReason) {
     const now = Date.now();
     const link = `FROM drive_shares s WHERE s.id = ?1 AND s.key_hash = ?2
