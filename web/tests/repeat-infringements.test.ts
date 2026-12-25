@@ -659,3 +659,110 @@ test('post-purge-ack undated records are prevented under clock skew and in-fligh
   await purgeModerationAndInvitations(db, plusThreeCalendarYearsMs(nowSec));
   assert.deepEqual(await kept(), [], 'all dated records expire cleanly with zero undated survivors');
 });
+
+test('deadline crossing between action and record statements never splits a copyright disable from its record', async (t) => {
+  const { db, file, share, report, kept, datesOf } = await library(t);
+
+  for (const [owner, scope] of [[account, 'file'], [other, 'share']] as const) {
+    const item = await file(owner);
+    const link = await share(item, owner);
+    await report(link, 'copyright');
+    const targetId = scope === 'file' ? item : link;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    await deliverBatch(
+      t, db,
+      [{ account_id: owner, delete_after: nowSec + 60, account_closed_at: nowSec, phase: 'window' }],
+      { now: nowSec * 1000 }
+    );
+
+    const via = {
+      prepare: (sql: string) => db.prepare(sql),
+      async batch(statements: D1PreparedStatement[]) {
+        assert.equal(statements.length, 2);
+        const cross = db.prepare('UPDATE drive_closures SET delete_after = unixepoch() * 1000 WHERE account_id = ?').bind(owner);
+        const [action, , record] = await db.batch([statements[0], cross, statements[1]]);
+        return [action, record];
+      }
+    } as unknown as D1Database;
+
+    const result = await new Abuse(via).moderate(scope, owner, targetId, true, crypto.randomUUID(), 'copyright');
+    assert.deepEqual(result, { changed: true, repeatInfringerCount: 1 }, `${scope}: disable must commit with count 1`);
+    assert.deepEqual(await kept(owner), [item], `${scope}: copyright record must commit with the disable`);
+
+    await db.prepare('DELETE FROM drive_entries WHERE account_id = ?').bind(owner).run();
+    const dueSec = Math.floor(Date.now() / 1000);
+    assert.deepEqual(
+      await deliverBatch(t, db, [{ account_id: owner, delete_after: dueSec, account_closed_at: nowSec, phase: 'purge' }], { now: dueSec * 1000 }),
+      { acknowledged: [{ id: '0'.padStart(43, 'e'), phase: 'purge' }] },
+      `${scope}: purge dates and acknowledges the record`
+    );
+    assert.deepEqual(await datesOf(owner), [nowSec], `${scope}: stored closure date matches Core`);
+
+    const start = Date.now();
+    await db.prepare('UPDATE drive_abuse_actions SET created_at = ? WHERE account_id = ?').bind(start, owner).run();
+    await purgeModerationAndInvitations(db, start + MAX_RECORD_AGE_MS);
+    assert.equal(
+      await db.prepare('SELECT count(*) AS n FROM drive_abuse_actions WHERE account_id = ?').bind(owner).first('n'),
+      0,
+      `${scope}: moderation history purged at 1,095 days`
+    );
+    assert.deepEqual(await kept(owner), [item], `${scope}: record survives 1,095-day history purge`);
+    const postPurgeCount = await new Abuse(db).moderate('account', owner, owner, true, crypto.randomUUID());
+    assert.deepEqual(postPurgeCount, { changed: false, repeatInfringerCount: 1 }, `${scope}: count survives history purge`);
+
+    const expiryMs = plusThreeCalendarYearsMs(nowSec);
+    await purgeModerationAndInvitations(db, expiryMs - 1);
+    assert.deepEqual(await kept(owner), [item], `${scope}: record kept 1 ms before three calendar years`);
+    assert.equal((await purgeModerationAndInvitations(db, expiryMs)).repeatInfringementsDeleted, 1, `${scope}: record expires at three calendar years`);
+    assert.deepEqual(await kept(owner), [], `${scope}: record gone at three calendar years`);
+  }
+
+  const reusedOwner = 'c'.repeat(64);
+  const reusedFile = await file(reusedOwner);
+  const reusedShare = await share(reusedFile, reusedOwner);
+  await report(reusedShare, 'copyright');
+  const priorRequestId = crypto.randomUUID();
+  const prior = await new Abuse(db).moderate('share', reusedOwner, reusedShare, true, priorRequestId, 'other');
+  assert.deepEqual(prior, { changed: true, repeatInfringerCount: 1 });
+  assert.deepEqual(await kept(reusedOwner), []);
+  const pastSec = Math.floor(Date.now() / 1000) - 5;
+  const priorCreatedAt = (pastSec - 10) * 1000;
+  await db.prepare('UPDATE drive_abuse_actions SET created_at = ? WHERE request_id = ?').bind(priorCreatedAt, priorRequestId).run();
+  await db.prepare('DELETE FROM drive_entries WHERE account_id = ?').bind(reusedOwner).run();
+  assert.deepEqual(
+    await deliverBatch(t, db, [{ account_id: reusedOwner, delete_after: pastSec, account_closed_at: pastSec, phase: 'purge' }]),
+    { acknowledged: [{ id: '0'.padStart(43, 'e'), phase: 'purge' }] }
+  );
+  const originalNow = Date.now;
+  Date.now = () => priorCreatedAt;
+  try {
+    const postPurgeReused = await new Abuse(db).moderate('share', reusedOwner, reusedShare, true, priorRequestId, 'copyright');
+    assert.deepEqual(postPurgeReused, { changed: false, repeatInfringerCount: 1 });
+  } finally {
+    Date.now = originalNow;
+  }
+  assert.deepEqual(await kept(reusedOwner), [], 'reused requestId and stale JS clock cannot write a record after purge');
+
+  const dedupOwner = 'd'.repeat(64);
+  const dedupFile = await file(dedupOwner);
+  const dedupShare = await share(dedupFile, dedupOwner);
+  const nowSec = Math.floor(Date.now() / 1000);
+  await deliverBatch(
+    t, db,
+    [{ account_id: dedupOwner, delete_after: nowSec + 60, account_closed_at: nowSec, phase: 'window' }],
+    { now: nowSec * 1000 }
+  );
+  await new Abuse(db).moderate('file', dedupOwner, dedupFile, true, crypto.randomUUID(), 'copyright');
+  const viaDedup = {
+    prepare: (sql: string) => db.prepare(sql),
+    async batch(statements: D1PreparedStatement[]) {
+      const cross = db.prepare('UPDATE drive_closures SET delete_after = unixepoch() * 1000 WHERE account_id = ?').bind(dedupOwner);
+      const [action, , record] = await db.batch([statements[0], cross, statements[1]]);
+      return [action, record];
+    }
+  } as unknown as D1Database;
+  const dedupShareResult = await new Abuse(viaDedup).moderate('share', dedupOwner, dedupShare, true, crypto.randomUUID(), 'copyright');
+  assert.deepEqual(dedupShareResult, { changed: true, repeatInfringerCount: 1 }, 'deduplication holds across deadline crossing');
+  assert.deepEqual(await kept(dedupOwner), [dedupFile]);
+});
