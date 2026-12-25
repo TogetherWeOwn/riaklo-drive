@@ -129,8 +129,53 @@ try {
     await page.getByRole('button', { name: 'Move to Trash: Too late.txt' }).waitFor();
     await context.close();
   }
+
+  // Another page would not show that the upload failed, so the member is asked before leaving. Downloads and folders do not ask.
+  {
+    const { context, page } = await open();
+    const asked = [];
+    page.on('dialog', async (dialog) => {
+      asked.push(dialog.type());
+      await dialog.dismiss();
+    });
+    const question = () => page.waitForEvent('dialog').catch(() => assert.fail('Leaving during an upload did not ask'));
+    const download = async () => {
+      const saved = page.waitForEvent('download');
+      await page.getByRole('link', { name: 'Download Running.txt' }).click();
+      await saved;
+    };
+    await context.route('**/api/download/*', (route) => route.fulfill({
+      headers: { 'content-disposition': 'attachment; filename="Running.txt"' }, body: 'a'
+    }));
+    // The router must still ask after a download.
+    await download();
+    const lastPart = Promise.withResolvers();
+    await page.route('**/api/upload/*/2', async (route) => {
+      await lastPart.promise;
+      await route.abort();
+    });
+    await upload(page, 'Left behind.txt', 6 * 1024 * 1024);
+    const progress = page.getByRole('progressbar', { name: 'Uploading Left behind.txt' });
+    await progress.waitFor();
+    const trash = page.getByRole('link', { name: 'Trash and export' });
+    await Promise.all([question(), trash.click()]);
+    await download();
+    await page.getByRole('link', { name: 'Plans 2027', exact: true }).click();
+    await page.getByRole('heading', { name: 'Plans 2027', exact: true }).waitFor();
+    assert.deepEqual(asked, ['confirm']);
+    await Promise.all([question(), page.evaluate(() => location.reload())]);
+    assert.deepEqual(asked, ['confirm', 'beforeunload']);
+    assert.equal(await progress.isVisible(), true);
+
+    lastPart.resolve();
+    await page.getByRole('alert').filter({ hasText: 'Select Retry upload to continue.' }).waitFor();
+    await trash.click();
+    await page.getByRole('heading', { name: 'Trash', exact: true }).waitFor();
+    assert.equal(asked.length, 2);
+    await context.close();
+  }
 } finally {
   await browser?.close();
   await site.dispose();
 }
-console.log('An interrupted upload keeps its page and Retry finishes it. A lost reply keeps the page and shows what was saved.');
+console.log('An interrupted upload keeps its page and Retry finishes it. A lost reply keeps the page and shows what was saved. Leaving asks first.');

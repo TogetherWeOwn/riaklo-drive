@@ -2,7 +2,7 @@
   import { enhance, type SubmitFunction } from '$app/forms';
   import { navigating, page } from '$app/state';
   import { tick } from 'svelte';
-  import { afterNavigate, invalidateAll } from '$app/navigation';
+  import { afterNavigate, beforeNavigate, invalidateAll } from '$app/navigation';
   import type { Entry, UploadInput } from '#lib/drive.ts';
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '#lib/upload.ts';
   import { lostReply, refreshIfReachable } from '#lib/lost-reply.ts';
@@ -36,6 +36,7 @@
   let dialogError = $state<{ message: string; requestId: string; local?: boolean }>();
   let changeError = $state<ReturnType<typeof lostReply>>();
   let uploadProblem = $state<{ message: string; requestId: string; local: boolean; retryFiles: boolean }>();
+  const sending = $derived(transfer === 'uploading' || transfer === 'retrying');
   const listing = $derived(data.workspace?.listing);
   const transfers = $derived(data.workspace?.mode === 'transfers' ? data.workspace.listing : null);
   const library = $derived(data.workspace?.mode === 'library' ? data.workspace : null);
@@ -112,6 +113,15 @@
   };
 
   afterNavigate(() => { changeError = undefined; });
+
+  // An upload shows its progress and errors only on this page. Opening another folder keeps the page.
+  beforeNavigate(({ type, to, willUnload, cancel }) => {
+    if (!sending || (!willUnload && to?.route.id === '/')) return;
+    // On 'leave' the browser asks with its own words.
+    if (type === 'leave' || !confirm(`${attempt?.file.name} is still uploading. If you leave this page, Drive cannot tell you if the upload fails. Leave this page?`)) {
+      cancel();
+    }
+  });
 
   const submitSignIn: SubmitFunction = ({ cancel, controller }) => {
     if (signingIn) {
@@ -427,7 +437,7 @@
       {#if attempt}
         <section class="transfer" aria-label="File upload">
           <div><strong>{attempt.file.name}</strong><p>{bytes(sent)} of {bytes(attempt.file.size)}</p></div>
-          {#if transfer === 'uploading' || transfer === 'retrying'}
+          {#if sending}
             <progress aria-label={'Uploading ' + attempt.file.name} max={Math.max(attempt.file.size, 1)} value={sent}></progress>
           {/if}
           {#if writable && transfer !== 'uploading' && transfer !== 'idle'}
@@ -494,7 +504,10 @@
                         <a class="plain" aria-label={'Open ' + entry.name} href={viewPath(entry.id)}>Open</a>
                       {/if}
                       {#if entry.kind === 'file' && (transfers || (library?.uploads && entry.stored))}
-                        <a class="plain" aria-label={'Download ' + entry.name} href={'/api/download/' + entry.id} data-sveltekit-reload>Download</a>
+                        <!-- The router would wait for this page to unload and skip beforeNavigate from then on, so keep the click from it.
+                          During an upload, `download` also keeps a failed download from replacing the page. -->
+                        <a class="plain" aria-label={'Download ' + entry.name} href={'/api/download/' + entry.id}
+                          download={sending ? '' : undefined} onclickcapture={(event) => event.stopPropagation()}>Download</a>
                       {/if}
                       {#if library?.shares && writable && (entry.kind === 'folder' || entry.stored)}
                         <a class="plain" aria-label={'Share ' + entry.name} href={'/links?item=' + entry.id}>Share</a>
