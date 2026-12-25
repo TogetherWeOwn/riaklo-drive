@@ -71,8 +71,8 @@ async function library(t: TestContext) {
     return id;
   };
   const moderate = async (
-    target: AbuseTarget, id: string, reason?: ReportReason, disabled = true, owner = account, now?: number
-  ) => await new Abuse(db).moderate(target, owner, id, disabled, crypto.randomUUID(), reason, now);
+    target: AbuseTarget, id: string, reason?: ReportReason, disabled = true, owner = account
+  ) => await new Abuse(db).moderate(target, owner, id, disabled, crypto.randomUUID(), reason);
   const kept = async (owner = account) => (await db.prepare(
     'SELECT item_id AS item FROM drive_repeat_infringements WHERE account_id = ? ORDER BY item_id'
   ).bind(owner).all<{ item: string }>()).results.map(({ item }) => item);
@@ -306,13 +306,13 @@ test('model-check: repeated item disables and history purges preserve distinct c
 
   for (const sequence of permutations) {
     await reset();
-    let clock = Date.parse('2024-06-01T12:00:00Z');
+    let clock = Date.now();
     const f1 = await file();
     const f2 = await file();
     const dir = await folder();
     const nested = await file(account, dir);
     const otherItem = await file(other);
-    await moderate('file', otherItem, 'copyright', true, other, clock);
+    await moderate('file', otherItem, 'copyright', true, other);
 
     let s1 = await share(f1, account, clock + MAX_RECORD_AGE_MS * 4);
     let s2 = await share(f1, account, clock + MAX_RECORD_AGE_MS * 4);
@@ -325,16 +325,15 @@ test('model-check: repeated item disables and history purges preserve distinct c
     const probe = await file();
 
     for (const op of sequence) {
-      clock += 1_000;
       if (op === 'file_other_f1') {
-        const res = await moderate('file', f1, 'other', true, account, clock);
+        const res = await moderate('file', f1, 'other', true, account);
         if (!activeSet.has('file:' + f1)) {
           activeSet.add('file:' + f1);
           historySet.add(f1);
         }
         assert.equal(res?.repeatInfringerCount, new Set([...copyrightSet, ...historySet]).size, `${sequence.join('>')}:${op}`);
       } else if (op === 'file_copy_f1') {
-        const res = await moderate('file', f1, 'copyright', true, account, clock);
+        const res = await moderate('file', f1, 'copyright', true, account);
         if (!activeSet.has('file:' + f1)) {
           activeSet.add('file:' + f1);
           historySet.add(f1);
@@ -342,7 +341,7 @@ test('model-check: repeated item disables and history purges preserve distinct c
         copyrightSet.add(f1);
         assert.equal(res?.repeatInfringerCount, new Set([...copyrightSet, ...historySet]).size, `${sequence.join('>')}:${op}`);
       } else if (op === 'share_copy_f1') {
-        const res = await moderate('share', s1, 'copyright', true, account, clock);
+        const res = await moderate('share', s1, 'copyright', true, account);
         if (!activeSet.has('share:' + s1)) {
           activeSet.add('share:' + s1);
           historySet.add(f1);
@@ -350,32 +349,32 @@ test('model-check: repeated item disables and history purges preserve distinct c
         copyrightSet.add(f1);
         assert.equal(res?.repeatInfringerCount, new Set([...copyrightSet, ...historySet]).size, `${sequence.join('>')}:${op}`);
       } else if (op === 'share2_other_f1') {
-        const res = await moderate('share', s2, 'other', true, account, clock);
+        const res = await moderate('share', s2, 'other', true, account);
         if (!activeSet.has('share:' + s2)) {
           activeSet.add('share:' + s2);
           historySet.add(f1);
         }
         assert.equal(res?.repeatInfringerCount, new Set([...copyrightSet, ...historySet]).size, `${sequence.join('>')}:${op}`);
       } else if (op === 'lift_f1') {
-        const res = await moderate('file', f1, 'copyright', false, account, clock);
+        const res = await moderate('file', f1, 'copyright', false, account);
         activeSet.delete('file:' + f1);
         assert.equal(res?.repeatInfringerCount, new Set([...copyrightSet, ...historySet]).size, `${sequence.join('>')}:${op}`);
       } else if (op === 'file_other_f2') {
-        const res = await moderate('file', f2, 'child-safety', true, account, clock);
+        const res = await moderate('file', f2, 'child-safety', true, account);
         if (!activeSet.has('file:' + f2)) {
           activeSet.add('file:' + f2);
           historySet.add(f2);
         }
         assert.equal(res?.repeatInfringerCount, new Set([...copyrightSet, ...historySet]).size, `${sequence.join('>')}:${op}`);
       } else if (op === 'folder_copy') {
-        const fileRes = await moderate('file', nested, 'copyright', true, account, clock);
+        const fileRes = await moderate('file', nested, 'copyright', true, account);
         if (!activeSet.has('file:' + nested)) {
           activeSet.add('file:' + nested);
           historySet.add(nested);
         }
         copyrightSet.add(nested);
         assert.equal(fileRes?.repeatInfringerCount, new Set([...copyrightSet, ...historySet]).size);
-        const shareRes = await moderate('share', dirShare, 'copyright', true, account, clock + 1);
+        const shareRes = await moderate('share', dirShare, 'copyright', true, account);
         if (!activeSet.has('share:' + dirShare)) {
           activeSet.add('share:' + dirShare);
           historySet.add(dir);
@@ -383,10 +382,11 @@ test('model-check: repeated item disables and history purges preserve distinct c
         copyrightSet.add(dir);
         assert.equal(shareRes?.repeatInfringerCount, new Set([...copyrightSet, ...historySet]).size);
       } else if (op === 'purge_1095') {
+        await db.prepare('UPDATE drive_abuse_actions SET created_at = ?').bind(clock).run();
         clock += MAX_RECORD_AGE_MS;
         await purgeModerationAndInvitations(db, clock);
         historySet.clear();
-        const check = await moderate('file', probe, 'other', false, account, clock + 1);
+        const check = await moderate('file', probe, 'other', false, account);
         assert.equal(check?.repeatInfringerCount, copyrightSet.size, `${sequence.join('>')}:after_purge`);
         s1 = await share(f1, account, clock + MAX_RECORD_AGE_MS * 4);
         s2 = await share(f1, account, clock + MAX_RECORD_AGE_MS * 4);
@@ -422,9 +422,10 @@ test('model-check: closure callbacks, conflicting/missing timestamps, retries an
         const staggeredAccount = 'c'.repeat(64);
         const staggeredItem = await file(staggeredAccount);
 
-        await moderate('file', item, 'copyright', true, account, closedSec * 1000 - 1_000);
-        await moderate('file', openItem, 'copyright', true, other, closedSec * 1000 - 1_000);
-        await moderate('file', staggeredItem, 'copyright', true, staggeredAccount, closedSec * 1000 - 1_000);
+        await moderate('file', item, 'copyright', true, account);
+        await moderate('file', openItem, 'copyright', true, other);
+        await moderate('file', staggeredItem, 'copyright', true, staggeredAccount);
+        await db.prepare('UPDATE drive_abuse_actions SET created_at = ?').bind(closedSec * 1000 - 1_000).run();
 
         if (mode === 'window-then-purge') {
           assert.deepEqual(
@@ -606,20 +607,20 @@ test('post-purge-ack undated records are prevented under clock skew and in-fligh
 
   const nowSec = Math.floor(Date.now() / 1000);
   const skewedDeleteAfter = nowSec + 60;
-  const early = await deliverBatch(
+  const earlyWorkerAhead = await deliverBatch(
     t, db,
     [{ account_id: account, delete_after: skewedDeleteAfter, account_closed_at: nowSec, phase: 'purge' }],
-    { now: nowSec * 1000 }
+    { now: (skewedDeleteAfter + 60) * 1000 }
   );
-  assert.deepEqual(early, { acknowledged: [] }, 'purge defers while delete_after is still ahead of now');
+  assert.deepEqual(earlyWorkerAhead, { acknowledged: [] }, 'purge defers even when scheduledTime is ahead of D1 clock');
 
   await moderate('share', s1, 'copyright');
   assert.deepEqual(await kept(), [f0, f1].sort());
 
   const acked = await deliverBatch(
     t, db,
-    [{ account_id: account, delete_after: skewedDeleteAfter, account_closed_at: nowSec, phase: 'purge' }],
-    { now: skewedDeleteAfter * 1000 }
+    [{ account_id: account, delete_after: nowSec, account_closed_at: nowSec, phase: 'purge' }],
+    { now: nowSec * 1000 }
   );
   assert.deepEqual(acked, { acknowledged: [{ id: '0'.padStart(43, 'e'), phase: 'purge' }] });
   assert.deepEqual(await datesOf(), [nowSec, nowSec]);
@@ -633,6 +634,7 @@ test('post-purge-ack undated records are prevented under clock skew and in-fligh
     await deliverBatch(t, db, [{ account_id: other, delete_after: pastSec, account_closed_at: pastSec, phase: 'purge' }]),
     { acknowledged: [{ id: '0'.padStart(43, 'e'), phase: 'purge' }] }
   );
+  const actionsBefore = await db.prepare('SELECT count(*) AS n FROM drive_abuse_actions WHERE account_id = ?').bind(other).first<number>('n');
   const originalNow = Date.now;
   Date.now = () => (pastSec - 10) * 1000;
   try {
@@ -641,11 +643,17 @@ test('post-purge-ack undated records are prevented under clock skew and in-fligh
   } finally {
     Date.now = originalNow;
   }
+  assert.equal(
+    await db.prepare('SELECT count(*) AS n FROM drive_abuse_actions WHERE account_id = ?').bind(other).first<number>('n'),
+    actionsBefore,
+    'in-flight pre-deadline JS clock cannot write moderation actions after purge ack'
+  );
   assert.deepEqual(await kept(other), [], 'in-flight pre-deadline JS clock cannot insert after purge ack');
 
+  await db.prepare('UPDATE drive_closures SET delete_after = ? WHERE account_id = ?').bind((nowSec + 60) * 1000, account).run();
   const sExtra = await share(crypto.randomUUID(), account);
-  const postDated = await moderate('share', sExtra, 'copyright', true, account, (skewedDeleteAfter - 1) * 1000);
-  assert.deepEqual(postDated, { changed: false, repeatInfringerCount: 2 });
+  await moderate('share', sExtra, 'copyright', true, account);
+  assert.deepEqual(await kept(), [f0, f1].sort(), 'already-dated account cannot accept a new undated record');
   assert.deepEqual(await datesOf(), [nowSec, nowSec]);
 
   await purgeModerationAndInvitations(db, plusThreeCalendarYearsMs(nowSec));

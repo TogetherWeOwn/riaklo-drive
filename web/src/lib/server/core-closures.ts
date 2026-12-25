@@ -87,7 +87,7 @@ async function dateRepeatInfringements(
 async function purgeCoreAccountMetadata(db: D1Database, id: string, now: number, signals: Signals) {
   const ready = await db.prepare(`
     SELECT EXISTS (
-      SELECT 1 FROM drive_closures WHERE account_id = ?1 AND delete_after <= ?2
+      SELECT 1 FROM drive_closures WHERE account_id = ?1 AND delete_after <= min(?2, unixepoch() * 1000)
     ) AND NOT EXISTS (
       SELECT 1 FROM drive_entries WHERE account_id = ?1
     ) AS ready

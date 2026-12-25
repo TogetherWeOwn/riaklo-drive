@@ -81,7 +81,7 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
     assert.equal(body.get('id'), delivery.id);
     assert.equal(body.get('phase'), delivery.phase);
     assert.equal(sqlite.prepare('SELECT delete_after FROM drive_closures WHERE account_id = ?')
-      .get(account)?.delete_after, cutoff * 1000);
+      .get(account)?.delete_after, delivery.delete_after * 1000);
     if (delivery.phase === 'purge') {
       const findInvite = sqlite.prepare('SELECT id FROM drive_invitations WHERE id = ?');
       assert.equal(findInvite.get(invite.id), undefined);
@@ -116,7 +116,8 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
   assert.ok(early);
   await early();
   assert.deepEqual(acknowledgments, ['window']);
-  const confirm = await poll(env, cutoff * 1000);
+  delivery.delete_after = Math.floor(Date.now() / 1000);
+  const confirm = await poll();
   assert.ok(confirm);
   await confirm();
   assert.deepEqual(acknowledgments, ['window', 'purge']);
