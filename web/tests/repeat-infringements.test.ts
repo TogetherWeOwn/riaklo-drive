@@ -15,6 +15,7 @@ import type { TransferUpload } from '../src/lib/server/transfer-upload.ts';
 
 const account = 'a'.repeat(64);
 const other = 'b'.repeat(64);
+const staff = (requestId: string = crypto.randomUUID()) => ({ actor: 'fixture-staff', requestId });
 
 async function library(t: TestContext) {
   const local = new Miniflare(convertV4MiniflareOptions({
@@ -72,7 +73,7 @@ async function library(t: TestContext) {
   };
   const moderate = async (
     target: AbuseTarget, id: string, reason?: ReportReason, disabled = true, owner = account
-  ) => await new Abuse(db).moderate(target, owner, id, disabled, crypto.randomUUID(), reason);
+  ) => await new Abuse(db).moderate(target, owner, id, disabled, staff(), reason);
   const kept = async (owner = account) => (await db.prepare(
     'SELECT item_id AS item FROM drive_repeat_infringements WHERE account_id = ? ORDER BY item_id'
   ).bind(owner).all<{ item: string }>()).results.map(({ item }) => item);
@@ -686,7 +687,7 @@ test('deadline crossing between action and record statements never splits a copy
       }
     } as unknown as D1Database;
 
-    const result = await new Abuse(via).moderate(scope, owner, targetId, true, crypto.randomUUID(), 'copyright');
+    const result = await new Abuse(via).moderate(scope, owner, targetId, true, staff(), 'copyright');
     assert.deepEqual(result, { changed: true, repeatInfringerCount: 1 }, `${scope}: disable must commit with count 1`);
     assert.deepEqual(await kept(owner), [item], `${scope}: copyright record must commit with the disable`);
 
@@ -708,7 +709,7 @@ test('deadline crossing between action and record statements never splits a copy
       `${scope}: moderation history purged at 1,095 days`
     );
     assert.deepEqual(await kept(owner), [item], `${scope}: record survives 1,095-day history purge`);
-    const postPurgeCount = await new Abuse(db).moderate('account', owner, owner, true, crypto.randomUUID());
+    const postPurgeCount = await new Abuse(db).moderate('account', owner, owner, true, staff());
     assert.deepEqual(postPurgeCount, { changed: false, repeatInfringerCount: 1 }, `${scope}: count survives history purge`);
 
     const expiryMs = plusThreeCalendarYearsMs(nowSec);
@@ -723,7 +724,7 @@ test('deadline crossing between action and record statements never splits a copy
   const reusedShare = await share(reusedFile, reusedOwner);
   await report(reusedShare, 'copyright');
   const priorRequestId = crypto.randomUUID();
-  const prior = await new Abuse(db).moderate('share', reusedOwner, reusedShare, true, priorRequestId, 'other');
+  const prior = await new Abuse(db).moderate('share', reusedOwner, reusedShare, true, staff(priorRequestId), 'other');
   assert.deepEqual(prior, { changed: true, repeatInfringerCount: 1 });
   assert.deepEqual(await kept(reusedOwner), []);
   const pastSec = Math.floor(Date.now() / 1000) - 5;
@@ -737,7 +738,7 @@ test('deadline crossing between action and record statements never splits a copy
   const originalNow = Date.now;
   Date.now = () => priorCreatedAt;
   try {
-    const postPurgeReused = await new Abuse(db).moderate('share', reusedOwner, reusedShare, true, priorRequestId, 'copyright');
+    const postPurgeReused = await new Abuse(db).moderate('share', reusedOwner, reusedShare, true, staff(priorRequestId), 'copyright');
     assert.deepEqual(postPurgeReused, { changed: false, repeatInfringerCount: 1 });
   } finally {
     Date.now = originalNow;
@@ -753,7 +754,7 @@ test('deadline crossing between action and record statements never splits a copy
     [{ account_id: dedupOwner, delete_after: nowSec + 60, account_closed_at: nowSec, phase: 'window' }],
     { now: nowSec * 1000 }
   );
-  await new Abuse(db).moderate('file', dedupOwner, dedupFile, true, crypto.randomUUID(), 'copyright');
+  await new Abuse(db).moderate('file', dedupOwner, dedupFile, true, staff(), 'copyright');
   const viaDedup = {
     prepare: (sql: string) => db.prepare(sql),
     async batch(statements: D1PreparedStatement[]) {
@@ -762,7 +763,7 @@ test('deadline crossing between action and record statements never splits a copy
       return [action, record];
     }
   } as unknown as D1Database;
-  const dedupShareResult = await new Abuse(viaDedup).moderate('share', dedupOwner, dedupShare, true, crypto.randomUUID(), 'copyright');
+  const dedupShareResult = await new Abuse(viaDedup).moderate('share', dedupOwner, dedupShare, true, staff(), 'copyright');
   assert.deepEqual(dedupShareResult, { changed: true, repeatInfringerCount: 1 }, 'deduplication holds across deadline crossing');
   assert.deepEqual(await kept(dedupOwner), [dedupFile]);
 });

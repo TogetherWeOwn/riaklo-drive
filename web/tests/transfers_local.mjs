@@ -6,6 +6,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
 import { proveLifecycle } from './lifecycle_local.mjs';
+import { proveStaffAccess, realSite } from './staff_access_local.mjs';
 
 const compatibilityDate = '2026-12-04';
 const previewKey = crypto.randomUUID();
@@ -129,6 +130,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       },
       outboundService: 'mock'
     },
+    ...(abuse ? [realSite(await mailSite(), operatorKey)] : []),
     { ...api, name: 'disabled-api', bindings: { KOFRA_TENANT_ENABLED: 'false' } },
     // Each stands in for Riaklo Mail, the one Worker that binds Drive's MailSave entrypoint.
     ...(mailCases ? [mailWorker('mail', 'web'),
@@ -202,6 +204,10 @@ try {
     assert.deepEqual(audit.map(({ target, disabled }) => [target, disabled]),
       ['share', 'file', 'account', 'share'].flatMap((target) => [[target, 1], [target, 0]]));
     assert.ok(audit.every((row) => row.actor === 'preview-operator' && /^[a-f0-9-]{36}$/.test(row.request_id)));
+    const { results: reads } = await db.prepare(`SELECT s.actor, s.operation FROM drive_staff_access s
+      JOIN drive_abuse_reports r ON r.request_id = s.report_id`).all();
+    assert.deepEqual(reads, [{ actor: 'preview-operator', operation: 'read' }]);
+    await proveStaffAccess({ db, runtime, operatorKey });
     const outstanding = db.prepare('SELECT notified_at FROM drive_abuse_reports');
     assert.equal(await outstanding.first('notified_at'), null);
     assert.equal((await runtime.dispatchFetch(url.origin + '/__scheduled')).status, 204);
