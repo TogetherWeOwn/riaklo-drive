@@ -59,7 +59,7 @@ export const load: PageServerLoad = async (event) => {
     session.uploads?.quota(() => listed.then((result) => {
       if (!result.ok) throw new Error('Listing unavailable');
       return result.value.usage;
-    })).catch(() => problem('unavailable'))
+    }))
   ]).catch((failure: unknown) => {
     if (isHttpError(failure)) throw failure;
     return filesUnavailable(event);
