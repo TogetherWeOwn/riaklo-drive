@@ -182,10 +182,14 @@ attacker(folder_path + "?key=" + "0" * 64, 303)
 view(attacker, folder_path, 404)
 admin(other, status=404, auth=None)
 admin(other, {"target": "file", "disabled": True, "reportId": str(uuid.uuid4())}, status=404, auth=None)
-rejected, headers = guest(folder_path + "?/report&item=" + shared, 403, method="POST",
-                          body=b"reason=copyright", content="application/x-www-form-urlencoded",
-                          origin="https://elsewhere.test", html=False)
-assert headers["x-request-id"].encode() in rejected
+for origin, fetch_site in (("https://elsewhere.test", None), ("null", "same-site"), ("null", None)):
+    extra = {"Sec-Fetch-Site": fetch_site} if fetch_site is not None else None
+    rejected, headers = guest(folder_path + "?/report&item=" + shared, 403, method="POST",
+                              body=b"reason=copyright", content="application/x-www-form-urlencoded",
+                              origin=origin, html=False, extra_headers=extra)
+    assert headers["x-request-id"].encode() in rejected
+    owner("/links?/create", 403, method="POST", body=urllib.parse.urlencode({"id": shared}).encode(),
+          content="application/x-www-form-urlencoded", html=True, origin=origin, extra_headers=extra)
 report(folder_path + "?/report&item=" + shared, 400, reason="fabricated")
 page, headers = report(folder_path + "?/report&item=" + shared, reason="copyright")
 assert b"Report received." in page
