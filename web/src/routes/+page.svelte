@@ -471,7 +471,7 @@
                       {/if}
                       {#if library?.shares && writable && (entry.kind === 'folder' || entry.stored)}
                         <a class="plain" aria-label={'Share ' + entry.name} href={'/links?item=' + entry.id}>Share</a>
-                      {:else if library?.sharing && writable && entry.kind === 'file' && entry.stored}
+                      {:else if library?.sharing && !library.shares && !library.closure && entry.kind === 'file' && entry.stored}
                         <a class="plain" aria-label={'Share ' + entry.name} href={'/sharing/' + entry.id}>Share</a>
                       {/if}
                       {#if writable}

@@ -176,6 +176,20 @@ view(guest, expiry)
 expiry_fixture.write_text(expiry.rsplit("/", 1)[1] + "\n")
 expiry_fixture.with_suffix(".cookie").write_text(expiry + "\n" + outside + "\n" + expiry_url.split("?key=")[1] + "\n")
 
+# The owner finds and withdraws a file link made before folder sharing in the same list.
+older_name = f"Older link {suffix}"
+page, _ = manage(f"/sharing/{upload(owner, older_name, None)}?/create")
+older_url = html.unescape(re.search(rb'id="public-link"[^>]+value="([^"]+)"', page)[1].decode())
+older = open_link(guest, older_url.removeprefix(base), 604800)
+view(guest, older)
+assert older_name.encode() in owner("/links", html=True)[0]
+other_manage("/links?/revoke", 404, id=older.rsplit("/", 1)[1])
+guest(older + "/download")
+manage("/links?/revoke", id=older.rsplit("/", 1)[1])
+assert older_name.encode() not in owner("/links", html=True)[0]
+view(guest, older, 404)
+guest(older + "/download", 404)
+
 _, attacker, _ = browser(base)
 view(attacker, folder_path, 404)
 attacker(folder_path + "?key=" + "0" * 64, 303)
