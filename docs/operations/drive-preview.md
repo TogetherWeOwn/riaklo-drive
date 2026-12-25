@@ -218,7 +218,8 @@ Production sign-in and closure flags are off. Keep the closure consumer and
 cron running for initiated closures if new closure requests are paused.
 Moderation reports, actions and the shares that reports reference follow their
 own retention policy. Account closure preserves those records so open reports
-remain available to moderators. Before live handling of member data, the
+remain available to moderators. The closure record of a purged Core account keeps
+only the account ID, with its deletion date set to `0`. Before live handling of member data, the
 [release evidence](drive-abuse-runbook.md) must cover that handling, including
 moderation retention, the closure tombstone and the app session's maximum
 seven-day lifetime. The Release Reviewer must check it.

@@ -164,11 +164,13 @@ export async function finishCoreSignIn(
   const admitted = await admit(identity, proof);
   if (!admitted.ok) return admitted;
 
+  // The session record must not outlast a closing account.
+  const until = Math.min(issuedAfter + CORE_SESSION_SECONDS * 1000, (identity.delete_after ?? Infinity) * 1000);
   const credential = randomToken();
   const { access_token, refresh_token, expires_in } = tokens;
   await config.sessions.getByName(credential).open({
     issuer: config.issuer, client: config.client, tokens: { access_token, refresh_token, expires_in },
-    expires: issuedAfter + expires_in * 1000, until: issuedAfter + CORE_SESSION_SECONDS * 1000, sub: identity.sub
+    expires: issuedAfter + expires_in * 1000, until, sub: identity.sub
   });
   return ok(credential);
 }
