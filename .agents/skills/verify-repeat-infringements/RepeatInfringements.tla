@@ -19,7 +19,9 @@ VARIABLES
   records,
   firstDated,
   everCopyright,
-  closureDeleteAfter,
+  closureRecorded,
+  workerClock,
+  d1Clock,
   coreMode,
   corePhase,
   coreClosedAt,
@@ -30,8 +32,8 @@ VARIABLES
 vars == <<
   entries, shares, reported, activeFileDisables, activeShareDisables,
   actionFileDisables, actionShareDisables, records, firstDated, everCopyright,
-  closureDeleteAfter, coreMode, corePhase, coreClosedAt, expiryClock,
-  postExpirySwept, inflightShareMod
+  closureRecorded, workerClock, d1Clock, coreMode, corePhase, coreClosedAt,
+  expiryClock, postExpirySwept, inflightShareMod
 >>
 
 Init ==
@@ -45,7 +47,9 @@ Init ==
   /\ records = [i \in Items |-> NONE]
   /\ firstDated = [i \in Items |-> NONE]
   /\ everCopyright = {}
-  /\ closureDeleteAfter = "none"
+  /\ closureRecorded = FALSE
+  /\ workerClock = "before_due"
+  /\ d1Clock = "before_due"
   /\ coreMode = "none"
   /\ corePhase = "open"
   /\ coreClosedAt = NONE
@@ -59,73 +63,80 @@ CountedItems ==
 HasUndated == \E i \in Items : records[i] = UNDATED
 HasDated == \E i \in Items : records[i] \in ClosureDates
 
-ModerationOpen ==
-  closureDeleteAfter /= "due" /\ ~HasDated
+ModerationOpenForRecords(reqClock) ==
+  /\ ~(closureRecorded /\ (reqClock = "due" \/ d1Clock = "due"))
+  /\ ~HasDated
+
+ModerationOpenForActions(reqClock) ==
+  ~(closureRecorded /\ (reqClock = "due" \/ d1Clock = "due"))
+
+PurgeDeadlineReady ==
+  closureRecorded /\ workerClock = "due" /\ d1Clock = "due"
 
 ModerateFileCopyright(i) ==
   /\ i \in entries
-  /\ ModerationOpen
+  /\ ModerationOpenForRecords(workerClock)
   /\ activeFileDisables' = activeFileDisables \cup {i}
   /\ actionFileDisables' = actionFileDisables \cup {i}
   /\ records' = [records EXCEPT ![i] = IF @ = NONE THEN UNDATED ELSE @]
   /\ everCopyright' = everCopyright \cup {i}
   /\ UNCHANGED <<entries, shares, reported, activeShareDisables, actionShareDisables,
-                 firstDated, closureDeleteAfter, coreMode, corePhase, coreClosedAt,
-                 expiryClock, postExpirySwept, inflightShareMod>>
+                 firstDated, closureRecorded, workerClock, d1Clock, coreMode, corePhase,
+                 coreClosedAt, expiryClock, postExpirySwept, inflightShareMod>>
 
 ModerateFileOther(i) ==
   /\ i \in entries
-  /\ ModerationOpen
+  /\ ModerationOpenForActions(workerClock)
   /\ activeFileDisables' = activeFileDisables \cup {i}
   /\ actionFileDisables' = actionFileDisables \cup {i}
   /\ UNCHANGED <<entries, shares, reported, activeShareDisables, actionShareDisables,
-                 records, firstDated, everCopyright, closureDeleteAfter, coreMode,
-                 corePhase, coreClosedAt, expiryClock, postExpirySwept, inflightShareMod>>
+                 records, firstDated, everCopyright, closureRecorded, workerClock, d1Clock,
+                 coreMode, corePhase, coreClosedAt, expiryClock, postExpirySwept, inflightShareMod>>
 
 LiftFileDisable(i) ==
   /\ i \in entries
   /\ i \in activeFileDisables
-  /\ ModerationOpen
+  /\ ModerationOpenForActions(workerClock)
   /\ activeFileDisables' = activeFileDisables \ {i}
   /\ UNCHANGED <<entries, shares, reported, activeShareDisables, actionFileDisables,
                  actionShareDisables, records, firstDated, everCopyright,
-                 closureDeleteAfter, coreMode, corePhase, coreClosedAt, expiryClock,
-                 postExpirySwept, inflightShareMod>>
+                 closureRecorded, workerClock, d1Clock, coreMode, corePhase, coreClosedAt,
+                 expiryClock, postExpirySwept, inflightShareMod>>
 
 ModerateShareCopyright(i) ==
   /\ i \in shares
-  /\ ModerationOpen
+  /\ ModerationOpenForRecords(workerClock)
   /\ activeShareDisables' = activeShareDisables \cup {i}
   /\ actionShareDisables' = actionShareDisables \cup {i}
   /\ records' = [records EXCEPT ![i] = IF @ = NONE THEN UNDATED ELSE @]
   /\ everCopyright' = everCopyright \cup {i}
   /\ UNCHANGED <<entries, shares, reported, activeFileDisables, actionFileDisables,
-                 firstDated, closureDeleteAfter, coreMode, corePhase, coreClosedAt,
-                 expiryClock, postExpirySwept, inflightShareMod>>
+                 firstDated, closureRecorded, workerClock, d1Clock, coreMode, corePhase,
+                 coreClosedAt, expiryClock, postExpirySwept, inflightShareMod>>
 
 BeginInflightShareCopyright(i) ==
   /\ i \in reported
   /\ i \in shares
   /\ i \notin inflightShareMod
-  /\ ModerationOpen
+  /\ ModerationOpenForRecords("before_due")
   /\ inflightShareMod' = inflightShareMod \cup {i}
   /\ UNCHANGED <<entries, shares, reported, activeFileDisables, activeShareDisables,
                  actionFileDisables, actionShareDisables, records, firstDated,
-                 everCopyright, closureDeleteAfter, coreMode, corePhase, coreClosedAt,
-                 expiryClock, postExpirySwept>>
+                 everCopyright, closureRecorded, workerClock, d1Clock, coreMode,
+                 corePhase, coreClosedAt, expiryClock, postExpirySwept>>
 
 CommitInflightShareCopyright(i) ==
   /\ i \in inflightShareMod
   /\ inflightShareMod' = inflightShareMod \ {i}
-  /\ IF i \in shares /\ ModerationOpen
+  /\ IF i \in shares /\ ModerationOpenForRecords("before_due")
      THEN /\ activeShareDisables' = activeShareDisables \cup {i}
           /\ actionShareDisables' = actionShareDisables \cup {i}
           /\ records' = [records EXCEPT ![i] = IF @ = NONE THEN UNDATED ELSE @]
           /\ everCopyright' = everCopyright \cup {i}
      ELSE UNCHANGED <<activeShareDisables, actionShareDisables, records, everCopyright>>
   /\ UNCHANGED <<entries, shares, reported, activeFileDisables, actionFileDisables,
-                 firstDated, closureDeleteAfter, coreMode, corePhase, coreClosedAt,
-                 expiryClock, postExpirySwept>>
+                 firstDated, closureRecorded, workerClock, d1Clock, coreMode, corePhase,
+                 coreClosedAt, expiryClock, postExpirySwept>>
 
 DeleteEntry(i) ==
   /\ i \in entries
@@ -133,8 +144,8 @@ DeleteEntry(i) ==
   /\ activeFileDisables' = activeFileDisables \ {i}
   /\ UNCHANGED <<shares, reported, activeShareDisables, actionFileDisables,
                  actionShareDisables, records, firstDated, everCopyright,
-                 closureDeleteAfter, coreMode, corePhase, coreClosedAt, expiryClock,
-                 postExpirySwept, inflightShareMod>>
+                 closureRecorded, workerClock, d1Clock, coreMode, corePhase, coreClosedAt,
+                 expiryClock, postExpirySwept, inflightShareMod>>
 
 HistoryPurge1095 ==
   /\ actionFileDisables' = {}
@@ -143,8 +154,8 @@ HistoryPurge1095 ==
   /\ shares' = {}
   /\ activeShareDisables' = {}
   /\ UNCHANGED <<entries, activeFileDisables, records, firstDated, everCopyright,
-                 closureDeleteAfter, coreMode, corePhase, coreClosedAt, expiryClock,
-                 postExpirySwept, inflightShareMod>>
+                 closureRecorded, workerClock, d1Clock, coreMode, corePhase, coreClosedAt,
+                 expiryClock, postExpirySwept, inflightShareMod>>
 
 CoreStartWindow(d) ==
   /\ corePhase = "open"
@@ -153,8 +164,8 @@ CoreStartWindow(d) ==
   /\ coreClosedAt' = d
   /\ UNCHANGED <<entries, shares, reported, activeFileDisables, activeShareDisables,
                  actionFileDisables, actionShareDisables, records, firstDated,
-                 everCopyright, closureDeleteAfter, expiryClock, postExpirySwept,
-                 inflightShareMod>>
+                 everCopyright, closureRecorded, workerClock, d1Clock, expiryClock,
+                 postExpirySwept, inflightShareMod>>
 
 CoreStartImmediate(d) ==
   /\ corePhase = "open"
@@ -163,71 +174,74 @@ CoreStartImmediate(d) ==
   /\ coreClosedAt' = d
   /\ UNCHANGED <<entries, shares, reported, activeFileDisables, activeShareDisables,
                  actionFileDisables, actionShareDisables, records, firstDated,
-                 everCopyright, closureDeleteAfter, expiryClock, postExpirySwept,
-                 inflightShareMod>>
+                 everCopyright, closureRecorded, workerClock, d1Clock, expiryClock,
+                 postExpirySwept, inflightShareMod>>
 
 ReceiveWindow ==
   /\ corePhase = "window_pending"
-  /\ closureDeleteAfter' = IF closureDeleteAfter = "due" THEN "due" ELSE "future"
+  /\ closureRecorded' = TRUE
   /\ corePhase' = "purge_pending"
   /\ UNCHANGED <<entries, shares, reported, activeFileDisables, activeShareDisables,
                  actionFileDisables, actionShareDisables, records, firstDated,
-                 everCopyright, coreMode, coreClosedAt, expiryClock, postExpirySwept,
-                 inflightShareMod>>
+                 everCopyright, workerClock, d1Clock, coreMode, coreClosedAt,
+                 expiryClock, postExpirySwept, inflightShareMod>>
 
-WindowBecomesDue ==
+WorkerClockReachesDue ==
   /\ corePhase = "purge_pending"
-  /\ closureDeleteAfter' = "due"
+  /\ workerClock = "before_due"
+  /\ workerClock' = "due"
   /\ UNCHANGED <<entries, shares, reported, activeFileDisables, activeShareDisables,
                  actionFileDisables, actionShareDisables, records, firstDated,
-                 everCopyright, coreMode, corePhase, coreClosedAt, expiryClock,
-                 postExpirySwept, inflightShareMod>>
+                 everCopyright, closureRecorded, d1Clock, coreMode, corePhase,
+                 coreClosedAt, expiryClock, postExpirySwept, inflightShareMod>>
+
+D1ClockReachesDue ==
+  /\ corePhase = "purge_pending"
+  /\ d1Clock = "before_due"
+  /\ d1Clock' = "due"
+  /\ UNCHANGED <<entries, shares, reported, activeFileDisables, activeShareDisables,
+                 actionFileDisables, actionShareDisables, records, firstDated,
+                 everCopyright, closureRecorded, workerClock, coreMode, corePhase,
+                 coreClosedAt, expiryClock, postExpirySwept, inflightShareMod>>
 
 PurgeExpiredEntries ==
-  /\ closureDeleteAfter = "due"
+  /\ closureRecorded
+  /\ workerClock = "due"
   /\ entries /= {}
   /\ entries' = {}
   /\ activeFileDisables' = {}
   /\ UNCHANGED <<shares, reported, activeShareDisables, actionFileDisables,
                  actionShareDisables, records, firstDated, everCopyright,
-                 closureDeleteAfter, coreMode, corePhase, coreClosedAt, expiryClock,
-                 postExpirySwept, inflightShareMod>>
+                 closureRecorded, workerClock, d1Clock, coreMode, corePhase, coreClosedAt,
+                 expiryClock, postExpirySwept, inflightShareMod>>
 
 ReceivePurgeWithDate(d, ackOk) ==
   /\ corePhase = "purge_pending"
-  /\ LET nextDeadline ==
-       IF closureDeleteAfter = "due" THEN "due"
-       ELSE IF coreMode = "immediate" /\ closureDeleteAfter = "none" THEN "future"
-       ELSE closureDeleteAfter
-     IN /\ closureDeleteAfter' = nextDeadline
-        /\ IF nextDeadline /= "due" \/ entries /= {}
-           THEN UNCHANGED <<shares, activeFileDisables, activeShareDisables, records, firstDated, corePhase>>
-           ELSE /\ shares' = shares \cap (reported \cup actionShareDisables)
-                /\ activeFileDisables' = {}
-                /\ activeShareDisables' = {}
-                /\ records' = [i \in Items |-> IF records[i] = UNDATED THEN d ELSE records[i]]
-                /\ firstDated' = [i \in Items |-> IF firstDated[i] = NONE /\ records[i] = UNDATED THEN d ELSE firstDated[i]]
-                /\ corePhase' = IF ackOk THEN "purge_acked" ELSE "purge_pending"
+  /\ closureRecorded' = TRUE
+  /\ IF ~(workerClock = "due" /\ d1Clock = "due") \/ entries /= {}
+     THEN UNCHANGED <<shares, activeFileDisables, activeShareDisables, records, firstDated, corePhase>>
+     ELSE /\ shares' = shares \cap (reported \cup actionShareDisables)
+          /\ activeFileDisables' = {}
+          /\ activeShareDisables' = {}
+          /\ records' = [i \in Items |-> IF records[i] = UNDATED THEN d ELSE records[i]]
+          /\ firstDated' = [i \in Items |-> IF firstDated[i] = NONE /\ records[i] = UNDATED THEN d ELSE firstDated[i]]
+          /\ corePhase' = IF ackOk THEN "purge_acked" ELSE "purge_pending"
   /\ UNCHANGED <<entries, reported, actionFileDisables, actionShareDisables,
-                 everCopyright, coreMode, coreClosedAt, expiryClock, postExpirySwept,
-                 inflightShareMod>>
+                 everCopyright, workerClock, d1Clock, coreMode, coreClosedAt,
+                 expiryClock, postExpirySwept, inflightShareMod>>
 
 ReceivePurgeMissingDate ==
   /\ corePhase = "purge_pending"
-  /\ LET nextDeadline ==
-       IF closureDeleteAfter = "due" THEN "due"
-       ELSE IF coreMode = "immediate" /\ closureDeleteAfter = "none" THEN "future"
-       ELSE closureDeleteAfter
-     IN /\ closureDeleteAfter' = nextDeadline
-        /\ IF nextDeadline /= "due" \/ entries /= {}
-           THEN UNCHANGED <<shares, activeFileDisables, activeShareDisables, corePhase>>
-           ELSE /\ shares' = shares \cap (reported \cup actionShareDisables)
-                /\ activeFileDisables' = {}
-                /\ activeShareDisables' = {}
-                /\ corePhase' = IF HasUndated THEN "purge_pending" ELSE "purge_acked"
+  /\ closureRecorded' = TRUE
+  /\ IF ~(workerClock = "due" /\ d1Clock = "due") \/ entries /= {}
+     THEN UNCHANGED <<shares, activeFileDisables, activeShareDisables, corePhase>>
+     ELSE /\ shares' = shares \cap (reported \cup actionShareDisables)
+          /\ activeFileDisables' = {}
+          /\ activeShareDisables' = {}
+          /\ corePhase' = IF HasUndated THEN "purge_pending" ELSE "purge_acked"
   /\ UNCHANGED <<entries, reported, actionFileDisables, actionShareDisables,
-                 records, firstDated, everCopyright, coreMode, coreClosedAt,
-                 expiryClock, postExpirySwept, inflightShareMod>>
+                 records, firstDated, everCopyright, workerClock, d1Clock, coreMode,
+                 coreClosedAt, expiryClock, postExpirySwept, inflightShareMod>>
 
 AdvanceToBefore1ms ==
   /\ coreClosedAt /= NONE
@@ -235,8 +249,8 @@ AdvanceToBefore1ms ==
   /\ expiryClock' = "before_1ms"
   /\ UNCHANGED <<entries, shares, reported, activeFileDisables, activeShareDisables,
                  actionFileDisables, actionShareDisables, records, firstDated,
-                 everCopyright, closureDeleteAfter, coreMode, corePhase, coreClosedAt,
-                 postExpirySwept, inflightShareMod>>
+                 everCopyright, closureRecorded, workerClock, d1Clock, coreMode,
+                 corePhase, coreClosedAt, postExpirySwept, inflightShareMod>>
 
 AdvanceToAt3y ==
   /\ coreClosedAt /= NONE
@@ -244,8 +258,8 @@ AdvanceToAt3y ==
   /\ expiryClock' = "at_3y"
   /\ UNCHANGED <<entries, shares, reported, activeFileDisables, activeShareDisables,
                  actionFileDisables, actionShareDisables, records, firstDated,
-                 everCopyright, closureDeleteAfter, coreMode, corePhase, coreClosedAt,
-                 postExpirySwept, inflightShareMod>>
+                 everCopyright, closureRecorded, workerClock, d1Clock, coreMode,
+                 corePhase, coreClosedAt, postExpirySwept, inflightShareMod>>
 
 PurgeRepeatInfringements ==
   /\ records' = [i \in Items |->
@@ -255,8 +269,8 @@ PurgeRepeatInfringements ==
   /\ postExpirySwept' = IF expiryClock = "at_3y" /\ corePhase = "purge_acked" THEN TRUE ELSE postExpirySwept
   /\ UNCHANGED <<entries, shares, reported, activeFileDisables, activeShareDisables,
                  actionFileDisables, actionShareDisables, firstDated, everCopyright,
-                 closureDeleteAfter, coreMode, corePhase, coreClosedAt, expiryClock,
-                 inflightShareMod>>
+                 closureRecorded, workerClock, d1Clock, coreMode, corePhase, coreClosedAt,
+                 expiryClock, inflightShareMod>>
 
 Done ==
   /\ corePhase = "purge_acked"
@@ -276,7 +290,8 @@ Next ==
   \/ \E d \in ClosureDates : CoreStartWindow(d)
   \/ \E d \in ClosureDates : CoreStartImmediate(d)
   \/ ReceiveWindow
-  \/ WindowBecomesDue
+  \/ WorkerClockReachesDue
+  \/ D1ClockReachesDue
   \/ PurgeExpiredEntries
   \/ \E d \in ClosureDates, ok \in BOOLEAN : ReceivePurgeWithDate(d, ok)
   \/ ReceivePurgeMissingDate
@@ -308,6 +323,7 @@ ChartBound ==
   /\ inflightShareMod = {}
   /\ activeShareDisables = {}
   /\ actionShareDisables = {}
+  /\ (d1Clock = "due" => workerClock = "due")
   /\ (corePhase = "open" => entries = Items)
 
 ====
