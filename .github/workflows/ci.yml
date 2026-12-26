@@ -137,12 +137,13 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      # Native lints cover the whole workspace and its tests; the storage Worker
-      # also ships for wasm32, so lint that target too.
+      # Native lints cover the whole workspace and its tests; the storage and
+      # smoke Workers ship for wasm32, so lint those targets too.
       - name: Check lints
         run: |
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy -p drive-worker --target wasm32-unknown-unknown --locked -- -D warnings
+          cargo clippy --manifest-path workers/kofra-smoke/Cargo.toml --target wasm32-unknown-unknown --locked -- -D warnings
 
   # Builds the storage Worker exactly as it ships, holds it to its wasm gzip
   # budget (.github/wasm-budget.json) and hands it to the Web job's local smokes.
@@ -314,12 +315,13 @@ jobs:
           python3 -B .github/scripts/deploy_drive.py dry-run "$RUNNER_TEMP/drive-bundle"
 
       # Only same-repository PRs: preview.yml deploys this bundle from main's workflow
-      # without ever running the PR's code, and nothing else reads it.
+      # without ever running the PR's code, and nothing else reads it. It is named for
+      # its PR because GitHub does not record which PR a run was for.
       - name: Upload the preview bundle
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: drive-preview-bundle
+          name: drive-preview-bundle-${{ github.event.pull_request.number }}
           path: ${{ runner.temp }}/drive-bundle
           if-no-files-found: error
           retention-days: 1

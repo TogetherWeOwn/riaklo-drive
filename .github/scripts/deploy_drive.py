@@ -285,8 +285,9 @@ def main():
         raise RuntimeError("The production Worker requires its Web Analytics token")
     if (config["api"]["vars"]["KOFRA_TENANT_ENABLED"] != "false"
             or config["web"]["vars"]["DRIVE_LIFECYCLE_ENABLED"] != "false"
+            or config["web"]["vars"]["DRIVE_ABUSE_ENABLED"] != "false"
             or config["web"]["vars"]["DRIVE_CORE_SSO_ENABLED"] != "false"):
-        raise RuntimeError("Activating storage, retention or shared sign-in requires the live beta release")
+        raise RuntimeError("Activating storage, retention, abuse handling or shared sign-in requires the live beta release")
     database = config["web"]["d1_databases"][0]
     database_id = str(uuid.UUID(os.environ["DRIVE_PRODUCTION_D1_ID"]))
     _, remote = cf("GET", f"d1/database/{database_id}")

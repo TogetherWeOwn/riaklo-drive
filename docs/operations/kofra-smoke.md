@@ -2,7 +2,7 @@
 
 Run the smoke on the row's temporary workers.dev site declared in `workers/kofra-smoke/wrangler.toml`. The Worker builds against the pinned `kofra-s3` revision and uses its Workers transport. The smoke build needs read access to the private core repository.
 
-The API and smoke Workers default `KOFRA_TENANT_ENABLED` to `false`. The API checks its tenant configuration on request startup when enabled, and returns a request ID and the name of any required binding that is missing. Tenant activation and member-data use require the Velmora `KOFRA-TENANT-RIAKLO` handoff, the release gate, and Privacy & Legal clearance.
+The API and smoke Workers default `KOFRA_TENANT_ENABLED` to `false`. The API checks its tenant configuration on request startup when enabled, and returns a request ID and the name of any required binding that is missing. Tenant activation and member-data use require the Velmora `KOFRA-TENANT-RIAKLO` handoff, the release gate, and the [release evidence](drive-abuse-runbook.md) checked by the Release Reviewer.
 
 1. Confirm with Kofra that the two buckets exist in the Drive customer tenant and that each key is scoped to its own bucket. Verify the production bucket name separately before running the probe, since an S3 service can deny requests to names that do not exist.
 2. Deploy the test Worker from the PR head with `KOFRA_TENANT_ENABLED=true`. Supply `KOFRA_ENDPOINT`, `KOFRA_REGION`, `KOFRA_BUCKET` (the staging bucket), and `KOFRA_PRODUCTION_BUCKET` as non-secret Worker variables. Install the staging `KOFRA_ACCESS_KEY_ID` and `KOFRA_SECRET_ACCESS_KEY` directly as Worker secrets, along with a random `SMOKE_TOKEN` of at least 32 characters. Keep the production credentials in the production Worker secret bindings through its release gate.

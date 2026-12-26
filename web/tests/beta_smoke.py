@@ -78,6 +78,16 @@ with ThreadPoolExecutor(max_workers=2) as pool:
     owner(f"/api/upload/{sample}/2", method="PUT", body=b"b" * 31)
     assert command(owner, "complete", sample)["size"] == SAMPLE_BYTES
     page(owner, 0)
+    if BASE.startswith("http:"):
+        # A storage outage is a named 503 on the request that needs storage. The file list still loads.
+        outage = "?fixtureStorageUnavailable=1"
+        listing, _ = owner("/" + outage, html=True)
+        assert sample.encode() in listing and b"data-storage-remaining" not in listing
+        for path, body in (
+            (f"/api/download/{sample}", None),
+            ("/api/upload", dict(operation="start", id=str(uuid.uuid4()), parent=None, name="Outage.bin", size=1)),
+        ):
+            owner(path + outage, 503, method="POST" if body else "GET", body=json.dumps(body).encode() if body else None)
     print("Cohort admits one concurrent invite and retained plus reserved bytes stop at 5,000,000,000.", flush=True)
 
     # A failed abort keeps its reservation until alarm-driven deletion succeeds.

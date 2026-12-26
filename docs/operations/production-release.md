@@ -1,16 +1,24 @@
 # Production release
 
-Drive production is dormant. Leave the `production` environment's
-`DRIVE_CORE_PROD_LIVE` variable unset or set to anything other than `true`.
+Drive production is dormant. To hold it, leave the `production` environment's
+`DRIVE_CORE_PROD_LIVE` variable unset or set it to `false`. Each run of
+`deploy-production.yml` then skips the deploy job and says why in the
+`Production hold` job. It records no deployment and posts no
+`deploy / production` status. Any value other than `true` or `false`, such as
+`True`, fails the run.
+
 Set it to `true` only after the shared core release (CORE-PROD) is live and
 recorded in the release thread. Storage (`KOFRA_TENANT_ENABLED`), retention
-(`DRIVE_LIFECYCLE_ENABLED`) and shared sign-in (`DRIVE_CORE_SSO_ENABLED`) stay
-`false` in the checked-in production configuration. `deploy_drive.py production`
-refuses to deploy if any of them is switched on. Turning them on needs the
-beta release, reviewed live bindings and the Privacy & Legal checks
-named in [drive-preview.md](./drive-preview.md),
-[drive-abuse-runbook.md](./drive-abuse-runbook.md) and
-[drive-reliability.md](./drive-reliability.md).
+(`DRIVE_LIFECYCLE_ENABLED`), abuse handling (`DRIVE_ABUSE_ENABLED`) and shared
+sign-in (`DRIVE_CORE_SSO_ENABLED`) stay `false` in the checked-in production
+configuration. `deploy_drive.py production` refuses to deploy if any of them is
+switched on. Turning them on needs the
+beta release, reviewed live bindings, the release evidence required by
+[drive-abuse-runbook.md](./drive-abuse-runbook.md), and evidence for every
+check that [drive-preview.md](./drive-preview.md) and
+[drive-reliability.md](./drive-reliability.md) require before live member
+data. The Release Reviewer checks this evidence. The release does not need a
+personal Privacy & Legal pass.
 
 ## Previews
 
@@ -50,8 +58,9 @@ Traces, and watch request errors for at least 30 minutes.
 ## Before turning the flag on
 
 Record in the release thread: the main SHA and green CI run, verified bindings,
-CORE-PROD evidence and Privacy & Legal decisions, the previous web and API
-version IDs, and the D1 snapshot or empty-database proof. Set
+CORE-PROD evidence, the [release evidence](./drive-abuse-runbook.md) and the
+Release Reviewer's verdict on it, the previous web and API version IDs, and
+the D1 snapshot or empty-database proof. Set
 `DRIVE_CORE_PROD_LIVE=true` only after that, and keep the production smoke
 evidence and the observation start and end times with it.
 

@@ -47,12 +47,14 @@ if (lifecycle || beta || shares) {
         if (url.searchParams.has('fixtureBetaSharesOff')) env = { ...env, DRIVE_BETA_SHARES_ENABLED: 'false' };
         if (url.searchParams.has('fixtureSearchOff')) env = { ...env, DRIVE_SEARCH_ENABLED: 'false' };
         if (url.searchParams.has('fixtureReadOnly')) env = { ...env, DRIVE_READ_ONLY: 'true' };
-        if (url.pathname !== '/__scheduled') {
-          return withEnv(env, () => app.fetch(request, env, ctx));
-        }
         if (url.searchParams.has('fixtureStorageUnavailable')) {
           env = { ...env, DRIVE_STORAGE: { fetch: () => new Response(null, { status: 503 }) } };
         }
+        if (url.pathname !== '/__scheduled') {
+          return withEnv(env, () => app.fetch(request, env, ctx));
+        }
+        // Export links need this key. The retention sweep must run without it.
+        env = { ...env, DRIVE_EXPORT_KEY: undefined };
         const deferred = [];
         const scheduled = app.scheduled({ scheduledTime: Date.now() }, env, {
           waitUntil(task) { deferred.push(task); }
@@ -249,6 +251,9 @@ try {
     assert.deepEqual(pausedStatuses.sort(), [303, 503]);
   } else if (shares) {
     await smoke('tests/share_smoke.py', 'prepare', '--local-read-only');
+    const { results: infringements } = await db.prepare(`SELECT item_id IN (
+      SELECT entry_id FROM drive_abuse_reports WHERE reason = 'copyright') AS copyright FROM drive_repeat_infringements`).all();
+    assert.deepEqual(infringements, [{ copyright: 1 }], 'Only the item disabled over a copyright report is kept longer');
     const undelivered = db.prepare('SELECT count(*) AS count FROM drive_abuse_reports WHERE notified_at IS NULL');
     assert.equal(await undelivered.first('count'), 3);
     assert.equal((await runtime.dispatchFetch(url.origin + '/__scheduled')).status, 204);

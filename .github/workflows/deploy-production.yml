@@ -13,6 +13,33 @@ permissions:
   id-token: none
 
 jobs:
+  # Skips the deploy while the owner holds production, and fails on a malformed setting
+  # (.github/scripts/production-hold.cjs). GitHub gives an environment variable only to
+  # the steps of a job in that environment, never to a job's `if`, so this job reads the
+  # hold and hands the answer to the deploy job.
+  production_hold:
+    name: Production hold
+    if: github.repository == 'TogetherWeOwn/riaklo-drive' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: production
+      # This job deploys nothing, so it must not record a production deployment.
+      deployment: false
+    outputs:
+      live: ${{ steps.hold.outputs.live }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: .github/scripts
+
+      - id: hold
+        name: Check the production hold
+        env:
+          DRIVE_CORE_PROD_LIVE: ${{ vars.DRIVE_CORE_PROD_LIVE }}
+        run: node .github/scripts/production-hold.cjs
+
   # The shared core repository is private. Only this job holds the read-only core app
   # token; the deploy job reads the mirror it uploads.
   core_mirror:
@@ -56,9 +83,10 @@ jobs:
 
   deploy_production:
     name: Deploy production
-    needs: core_mirror
+    needs: [production_hold, core_mirror]
     # A manual run from another branch would deploy that branch to production.
-    if: github.repository == 'TogetherWeOwn/riaklo-drive' && github.ref == 'refs/heads/main'
+    # `==` ignores case, so production-hold.cjs makes the exact check and writes `live`.
+    if: github.repository == 'TogetherWeOwn/riaklo-drive' && github.ref == 'refs/heads/main' && needs.production_hold.outputs.live == 'true'
     runs-on: ${{ vars.CI_HEAVY_RUNNER == 'boat' && 'boat' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     # Job-level so that a run the `if` skips, such as a manual run from another
