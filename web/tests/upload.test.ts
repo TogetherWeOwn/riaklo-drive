@@ -70,3 +70,19 @@ test('a connection failure names the upload step and retries with the same ticke
   assert.equal((await uploadFile(attempt, () => {}, fetcher)).name, 'empty.txt');
   assert.deepEqual(requests, ['start', 'complete', 'complete']);
 });
+
+
+test('start reply exposes reserved quota before a connection loss and retains it for retry', async () => {
+  const quota = { used: 7, reserved: 5, limit: 100 };
+  const attempt: UploadAttempt = { file: new File(['abcde'], 'fixture.txt'), id: 'key', parent: null, sent: 0 };
+  const observed: unknown[] = [];
+  const fetcher: typeof fetch = async (_url, init) => {
+    if (init?.method === 'POST') return Response.json({ id: 'key', partBytes: 2, quota });
+    throw new TypeError('Connection lost');
+  };
+  await assert.rejects(uploadFile(attempt, () => observed.push(attempt.ticket?.quota), fetcher),
+    (error) => error instanceof UploadError && error.status === 0);
+  assert.deepEqual(observed, [quota]);
+  assert.deepEqual(attempt.ticket?.quota, quota);
+  assert.equal(await attempt.file.text(), 'abcde');
+});
