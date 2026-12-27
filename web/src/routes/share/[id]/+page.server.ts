@@ -3,7 +3,7 @@ import { problem, type Problem } from '#lib/drive.ts';
 import { reportReasons, type ReportReason } from '#lib/shares.ts';
 import { validId } from '#lib/server/entry-input.ts';
 import { describe, readForm, unwrap } from '#lib/server/http.ts';
-import { findShare, shareCookie } from '#lib/server/share-access.ts';
+import { findShare, presentedShare, shareCookie } from '#lib/server/share-access.ts';
 import { findBetaShare, openShare } from '#lib/server/share-request.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -36,13 +36,20 @@ function reportError(event: RequestEvent, code: Problem) {
   return fail(status, body);
 }
 
+// The page behind a withdrawn link no longer renders, so the error page carries the answer.
+async function reportWithdrawn(event: RequestEvent<{ id: string }>, item: string | null, reason: ReportReason) {
+  const share = await presentedShare(event, event.cookies.get(shareCookie));
+  const result = await share?.abuse.reportWithdrawn(share.id, share.hash, item, event.locals.requestId, reason);
+  if (result === 'recorded') return unwrap(problem('reportWithdrawn'), event);
+  return unwrap(problem(result === 'limited' ? 'reportLimited' : 'shareMissing'), event);
+}
+
 export const actions: Actions = {
   report: async (event) => {
     const item = event.url.searchParams.get('item');
     if (item !== null && !validId(item)) return unwrap(problem('shareMissing'), event);
     const beta = await findBetaShare(event);
     const legacy = !item && await findShare(event, event.cookies.get(shareCookie));
-    if (!legacy && !beta) return unwrap(problem('shareMissing'), event);
     const form = await readForm(event.request);
     const reason = form?.get('reason');
     if (typeof reason !== 'string' || !Object.hasOwn(reportReasons, reason)) return reportError(event, 'reportInvalid');
@@ -51,12 +58,12 @@ export const actions: Actions = {
       if (await legacy.abuse.report(legacy.id, legacy.hash, requestId, reason as ReportReason)) {
         return { reported: true, requestId };
       }
-      if (!await legacy.abuse.file(legacy.id, legacy.hash)) return unwrap(problem('shareMissing'), event);
+      if (!await legacy.abuse.file(legacy.id, legacy.hash)) return reportWithdrawn(event, item, reason as ReportReason);
       return reportError(event, 'reportLimited');
     }
-    if (!beta) return unwrap(problem('shareMissing'), event);
+    if (!beta) return reportWithdrawn(event, item, reason as ReportReason);
     const result = await beta.shares.report(beta.link, item, reason as ReportReason, Date.now(), requestId);
-    if (result === 'missing') return unwrap(problem('shareMissing'), event);
+    if (result === 'missing') return reportWithdrawn(event, item, reason as ReportReason);
     if (result === 'limited') return reportError(event, 'reportLimited');
     return { reported: true, requestId };
   }
