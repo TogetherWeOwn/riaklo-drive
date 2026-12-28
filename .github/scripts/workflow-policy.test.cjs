@@ -591,6 +591,8 @@ function inspectGhCommand(argv, source, result) {
   else result.calls.push({ call: `gh ${sub}`, source, need });
 }
 
+const CURL_GITHUB_API = /^(?:--url=)?(?:https?:\/\/)?api\.github\.com\//i;
+
 function inspectShellSource(script, source, readRepoFile, visited, result) {
   for (const tokens of tokenizeShellCommands(script)) {
     let start = 0;
@@ -606,12 +608,12 @@ function inspectShellSource(script, source, readRepoFile, visited, result) {
       if (sub === "push") result.calls.push({ call: "git push", source, need: NEED("contents", "write") });
       else if (sub === "fetch" || sub === "ls-remote") result.calls.push({ call: `git ${sub}`, source, need: NEED("contents", "read") });
     } else if (cmd[0] === "curl") {
-      const url = cmd.find((arg) => arg.includes("api.github.com/"));
+      const url = cmd.find((arg) => CURL_GITHUB_API.test(arg));
       if (url) {
         const mIdx = cmd.findIndex((arg) => arg === "-X" || arg === "--request");
         const hasData = cmd.some((arg) => ["-d", "--data", "--data-raw", "--data-binary"].includes(arg));
         const method = mIdx !== -1 ? cmd[mIdx + 1] : hasData ? "POST" : "GET";
-        lookupRestEndpoint(method, url.replace(/^https?:\/\/api\.github\.com\//, ""), `curl ${method} ${url}`, source, result);
+        lookupRestEndpoint(method, url.replace(CURL_GITHUB_API, ""), `curl ${method} ${url}`, source, result);
       }
     }
 
@@ -885,6 +887,19 @@ test("permission check rejects unknown GitHub calls instead of passing them", ()
     const { findings } = checkWorkflowPermissions("probe.yml", yaml);
     assert.equal(findings.length, 1, `expected failure for unknown ${label}`);
     assert.match(findings[0], /unknown GitHub call/);
+  }
+});
+
+test("permission check reads curl calls to api.github.com and leaves other hosts alone", () => {
+  const curl = (args) => `permissions:\n  contents: read\njobs:\n  run:\n    steps:\n      - run: curl -sS ${args}\n`;
+  const pull = "api.github.com/repos/o/r/pulls/1";
+  for (const args of [`https://${pull}`, `"https://${pull}"`, pull, `--url=https://${pull}`, `--url https://${pull}`]) {
+    const { findings } = checkWorkflowPermissions("probe.yml", curl(args));
+    assert.equal(findings.length, 1, args);
+    assert.match(findings[0], /requires pull-requests: read/, args);
+  }
+  for (const args of [`https://example.com/${pull}`, `https://evil-${pull}`, `https://example.com/?next=https://${pull}`]) {
+    assert.deepEqual(checkWorkflowPermissions("probe.yml", curl(args)).findings, [], args);
   }
 });
 
