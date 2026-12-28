@@ -158,6 +158,7 @@
     status = '';
     uploadStatus = !current.ticket ? 'Preparing upload.' : current.sent === current.file.size ? 'Saving file.' : 'Sending file data.';
     uploadProblem = undefined;
+    let answered = true;
     try {
       let refreshReservation = !!library?.quota && !current.ticket;
       let milestone = Math.floor(current.sent / Math.max(current.file.size, 1) * 4);
@@ -182,6 +183,7 @@
       status = `Uploaded ${file.name}.`;
     } catch (error) {
       const response = error instanceof UploadError ? error : null;
+      answered = !!response && response.status > 0 && response.status < 500;
       canRetry = !response || response.status === 0 || response.problem === 'incomplete' ||
         (response.problem === 'quota' && !!current.ticket) ||
         (response.status >= 500 && response.problem !== 'readOnly');
@@ -203,7 +205,8 @@
     } finally {
       uploadStatus = '';
     }
-    if (library?.quota || !attempt) {
+    // A refresh that fails replaces this page, and the chosen file and Retry upload are lost with it.
+    if (!attempt || (library?.quota && answered)) {
       await invalidateAll().catch((error: unknown) => {
         if (!uploadProblem) showUploadError(error, 'refresh');
       });

@@ -246,6 +246,9 @@ jobs:
       - name: Check accessibility with axe
         run: npm run test:a11y
 
+      - name: Lose the connection halfway in a real browser
+        run: node tests/interruptions.mjs
+
       - name: Enforce mobile Core Web Vitals budgets
         run: node tests/mobile-vitals.mjs
 
