@@ -42,6 +42,9 @@ if (lifecycle || beta || shares) {
     export default {
       fetch(request, env, ctx) {
         const url = new URL(request.url);
+        if (url.searchParams.has('fixtureLibraryUnavailable')) {
+          env = { ...env, DRIVE_LIBRARY: { prepare() { throw new Error('Library unavailable'); } } };
+        }
         if (url.searchParams.has('fixtureLifecycleOff')) env = { ...env, DRIVE_LIFECYCLE_ENABLED: 'false' };
         if (url.searchParams.has('fixtureEnrollmentPaused')) env = { ...env, DRIVE_ENROLLMENT_PAUSED: 'true' };
         if (url.searchParams.has('fixtureBetaSharesOff')) env = { ...env, DRIVE_BETA_SHARES_ENABLED: 'false' };

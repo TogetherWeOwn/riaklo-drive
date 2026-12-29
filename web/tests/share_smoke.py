@@ -133,6 +133,11 @@ if local_read_only:
     # The abuse-only preview must never serve a file or folder link from the beta.
     view(guest, folder_path + "?fixtureBetaSharesOff", 404)
     guest(folder_path + "/download/" + shared + "?fixtureBetaSharesOff", 404)
+    # A database error while a link opens must not make a good link look withdrawn.
+    _, unlucky, _ = browser(base)
+    unlucky(direct + "&fixtureLibraryUnavailable", 303, html=True)
+    assert b"This shared item is unavailable." not in view(unlucky, direct_path + "?fixtureLibraryUnavailable", 500)
+    view(unlucky, direct_path)
 assert f"Private parent {suffix}".encode() not in view(guest, folder_path)
 assert f"Shared file {suffix}".encode() in view(guest, folder_path + "?item=" + nested)
 assert f"Other member same ID {suffix}".encode() not in view(guest, folder_path + "?item=" + shared)
