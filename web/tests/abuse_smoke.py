@@ -46,6 +46,9 @@ credential = share + "?" + link.query
 assert link.scheme + "://" + link.netloc == base
 assert share.startswith("/share/") and re.fullmatch(r"key=[a-f0-9]{64}", link.query)
 owner_form(manage + "?/create", 409)
+# Read-only mode pauses new links but still leads the owner to one they want to withdraw.
+assert manage.encode() in owner("/?fixtureReadOnly", html=True)[0]
+assert b"Revoke link" in owner(manage + "?fixtureReadOnly", html=True)[0]
 guest(share, 404, html=True)
 guest(share + "/download", 404)
 _, redirect = guest(credential, 303, html=True)
