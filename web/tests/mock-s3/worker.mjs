@@ -28,6 +28,26 @@ export class Fixture extends DurableObject {
     });
   }
 
+  // The local proof holds one part upload so it can look at a save that has not committed.
+  hold() {
+    this.gate = { armed: true, arrived: Promise.withResolvers(), released: Promise.withResolvers() };
+  }
+
+  async pass() {
+    if (!this.gate?.armed) return;
+    this.gate.armed = false;
+    this.gate.arrived.resolve();
+    await this.gate.released.promise;
+  }
+
+  arrival() {
+    return this.gate.arrived.promise;
+  }
+
+  release() {
+    this.gate.released.resolve();
+  }
+
   async fetch(request) {
     const query = new URL(request.url).searchParams;
     if (request.method === 'POST' && query.has('uploads')) {
@@ -151,6 +171,10 @@ export default {
         request.headers.get('idempotency-key') === requestId && Object.keys(rest).length === 0;
       return new Response(null, { status: valid ? 204 : 400 });
     }
+    if (env.MOCK_GATE === 'true' && /^\/gate\/(hold|arrival|release)$/.test(pathname)) {
+      await env.FIXTURES.getByName('gate')[pathname.slice(6)]();
+      return new Response(null, { status: 204 });
+    }
     const prefix = '/drive-fixtures/lanes/' + (env.MOCK_LANE ?? 'drivetransfers') + '/';
     const key = pathname.slice(prefix.length);
     if (!pathname.startsWith(prefix) || !/^[a-f0-9-]{36}$/.test(key)) return s3error(404, 'NoSuchKey');
@@ -173,6 +197,9 @@ export default {
       if (request.method === 'DELETE' && searchParams.has('uploadId') && await failures.failOnce('abort')) {
         return s3error(503, 'ServiceUnavailable');
       }
+    }
+    if (env.MOCK_GATE === 'true' && request.method === 'PUT' && searchParams.has('uploadId')) {
+      await env.FIXTURES.getByName('gate').pass();
     }
     return env.FIXTURES.getByName(key).fetch(request);
   }
