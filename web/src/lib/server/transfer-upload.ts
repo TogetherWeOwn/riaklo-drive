@@ -1,11 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
-import { ok, problem, type UploadInput } from '../drive';
-import { partDigest } from '../part-digest';
-import { MAX_TRANSFER_BYTES, PART_BYTES } from '../transfer-limits';
-import { nameOf } from './entry-input';
-import { Library } from './library';
-import { Storage } from './storage';
-import { Signals } from './signals';
+import { ok, problem, type UploadInput } from '../drive.ts';
+import { partDigest } from '../part-digest.ts';
+import { MAX_TRANSFER_BYTES, PART_BYTES } from '../transfer-limits.ts';
+import { nameOf } from './entry-input.ts';
+import { Library } from './library.ts';
+import { Storage } from './storage.ts';
+import { Signals } from './signals.ts';
 
 const UPLOAD_LIFETIME = 24 * 60 * 60 * 1000;
 const CLEANUP_RETRY = 60 * 1000;
@@ -212,7 +212,16 @@ export class TransferUpload extends DurableObject<Binding> {
   }
 
   abort(owner: Owner, outcome: DiscardOutcome = 'cancelled') {
-    return this.run(() => this.discardWithRetry(owner, outcome));
+    return this.run(async () => {
+      const cancelled = outcome === 'cancelled';
+      const state = await this.ctx.storage.get<UploadState>('upload');
+      // Save the member's discard before any call that can fail. It replaces an earlier expiry
+      // and marks a failed start, so neither lets a late retry store the file.
+      if (cancelled && state) await this.save({ ...state, discarding: true, discardOutcome: outcome });
+      const result = await this.discardWithRetry(owner, outcome);
+      if (cancelled && result.ok) await this.ctx.storage.put('discarded', Date.now());
+      return result;
+    });
   }
 
   private async discardWithRetry(owner: Owner, outcome: DiscardOutcome = 'cancelled') {
@@ -236,6 +245,9 @@ export class TransferUpload extends DurableObject<Binding> {
       state.discardOutcome ??= outcome;
       await this.save(state);
       await this.storage().discard(row.objectKey, state.uploadId);
+    }
+    // A failed start that nobody discarded has no outcome and can start again.
+    if (state.discardOutcome) {
       await this.ctx.storage.put('discarded', state.discardOutcome === 'cancelled' ? Date.now() : true);
     }
     if (await library.discard(owner.id) && state.discardOutcome) {
