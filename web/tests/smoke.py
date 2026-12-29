@@ -29,7 +29,9 @@ def browser(base):
     def request(path, status=200, *, method="GET", body=None, content="application/json", html=False, origin=base, cookie=None, measure=None, authorization=None, extra_headers=None):
         assert path.startswith("/") and not path.startswith("//")
         headers = {"Accept": "text/html" if html else "application/json",
-                   "Origin": origin, "User-Agent": "DrivePreviewSmoke/1.0"}
+                   "User-Agent": "DrivePreviewSmoke/1.0"}
+        if origin is not None:
+            headers["Origin"] = origin
         headers.update(extra_headers or {})
         if authorization is not None:
             headers["Authorization"] = authorization

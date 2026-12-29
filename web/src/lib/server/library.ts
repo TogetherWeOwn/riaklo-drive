@@ -5,10 +5,11 @@ import { Signals } from './signals.ts';
 
 const PAGE_SIZE = 50;
 const columns = 'id, parent_id AS parent, name, kind, size, added_at AS addedAt, modified_at AS modifiedAt, object_key IS NOT NULL AS stored';
-// Limit the count and byte sum to the account's pending uploads.
+// Limit the count and byte sum to the account's pending uploads. The database's own time orders two reads.
 const storageUsage = `
   SELECT coalesce((SELECT bytes FROM drive_usage WHERE account_id = ?1), 0) AS used,
-    coalesce(sum(pending_size), 0) AS reserved, count(*) AS pending
+    coalesce(sum(pending_size), 0) AS reserved, count(*) AS pending,
+    CAST(unixepoch('subsec') * 1000 AS INTEGER) AS readAt
   FROM drive_entries INDEXED BY drive_pending_uploads
   WHERE account_id = ?1 AND pending_size IS NOT NULL
 `;
@@ -16,7 +17,7 @@ const storageUsage = `
 type Row = Omit<Entry, 'kind' | 'stored'> & { kind: 'folder' | 'file'; size: number; addedAt: number; stored: 0 | 1 };
 type TransferRow = Row & { objectKey: string; pendingSize: number | null };
 type PendingUpload = Pick<UploadInput, 'id' | 'name' | 'size'>;
-export type StorageUsage = { used: number; reserved: number };
+export type StorageUsage = { used: number; reserved: number; readAt: number };
 type ReservationFailure = 'duplicate' | 'quota' | 'pendingUploadsFull';
 type Position = { addedAt: number; id: string };
 export type LibraryPage = Position & { direction: 'after' | 'before' };
@@ -101,7 +102,7 @@ export class Library {
       this.db.prepare(storageUsage).bind(this.accountId)
     );
     if (!usage) throw new Error('Missing storage totals');
-    return { used: usage.used, reserved: usage.reserved };
+    return { used: usage.used, reserved: usage.reserved, readAt: usage.readAt };
   }
 
   async find(id: string): Promise<Result<Entry>> {
@@ -154,7 +155,7 @@ export class Library {
     const last = rows.at(-1) ?? page;
     const measuredUsage = measured.results[0] as StorageUsage | undefined;
     if (!measuredUsage) throw new Error('Missing storage totals');
-    const usage = { used: measuredUsage.used, reserved: measuredUsage.reserved };
+    const usage = { used: measuredUsage.used, reserved: measuredUsage.reserved, readAt: measuredUsage.readAt };
     return ok({
       entries: rows.map(entry),
       path: walked.results as LibraryListing['path'],
