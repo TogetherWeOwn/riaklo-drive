@@ -61,8 +61,59 @@ try {
     assert.deepEqual(results, [{ size: 6 * 1024 * 1024, pending: null }]);
     await context.close();
   }
+
+  // A change is saved and its reply is lost. The page, the upload on it and a true list of files must stay.
+  {
+    const { context, page } = await open();
+    const loseReply = (action) => page.route(`**/*${action}*`, async (route) => {
+      await route.fetch();
+      await route.abort();
+    }, { times: 1 });
+    const notice = page.getByRole('alert').filter({ hasText: /did not confirm this change.*Client request ID [a-f0-9-]{36}/s });
+    await page.getByRole('button', { name: 'New folder' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Plans');
+    await page.getByRole('button', { name: 'Create folder' }).click();
+    await page.getByRole('link', { name: 'Plans', exact: true }).waitFor();
+    const lastPart = Promise.withResolvers();
+    await page.route('**/api/upload/*/2', async (route) => {
+      await lastPart.promise;
+      await route.continue();
+    });
+    await upload(page, 'Running.txt', 6 * 1024 * 1024);
+    const progress = page.getByRole('progressbar', { name: 'Uploading Running.txt' });
+    await progress.waitFor();
+
+    await loseReply('rename');
+    await page.getByRole('button', { name: 'Rename Plans' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Plans 2027');
+    await page.getByRole('button', { name: 'Save name' }).click();
+    await notice.waitFor();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('link', { name: 'Plans 2027', exact: true }).waitFor();
+
+    await loseReply('trash');
+    await page.getByRole('button', { name: 'Move to Trash: Plans 2027' }).click();
+    await notice.waitFor();
+    await page.getByRole('link', { name: 'Plans 2027', exact: true }).waitFor({ state: 'detached' });
+
+    // Without a connection there is nothing to refresh, and the page still stays.
+    await context.setOffline(true);
+    await page.getByRole('button', { name: 'Move to Trash: Lost connection.txt' }).click();
+    await notice.waitFor();
+    await context.setOffline(false);
+    assert.equal(await progress.isVisible(), true);
+    lastPart.resolve();
+    await page.getByRole('status').filter({ hasText: 'Uploaded Running.txt.' }).waitFor();
+
+    await page.getByRole('link', { name: 'Trash and export' }).click();
+    await loseReply('restore');
+    await page.getByRole('button', { name: 'Restore Plans 2027' }).click();
+    await notice.waitFor();
+    await page.getByText('Trash is empty.').waitFor();
+    await context.close();
+  }
 } finally {
   await browser?.close();
   await site.dispose();
 }
-console.log('An upload that loses the connection or the database keeps its page, and Retry finishes it.');
+console.log('An interrupted upload keeps its page and Retry finishes it. A change with a lost reply keeps the page and shows what was saved.');
