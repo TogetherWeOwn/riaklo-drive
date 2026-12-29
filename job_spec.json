@@ -1,0 +1,18 @@
+{
+  "attempt": 1,
+  "environment": "github-hosted-ubuntu-24.04",
+  "job_identity": "job-work-117-expired-report-r1-a1-912f12de43b9",
+  "mode": "diagnose",
+  "model": "gpt-6.3-astra",
+  "private_work": true,
+  "reasoning_effort": "high",
+  "ref_tag": "eng-queue-job-work-117-expired-report-r1",
+  "repo": "TogetherWeOwn/riaklo-drive",
+  "require_environment_measurement": true,
+  "require_isolation_checks": false,
+  "revision": "ff7b3d26fd1848fe34386b32cc7e18fbd8798d4b",
+  "setup": "full",
+  "start_by": 1798534018,
+  "task": "job-work-117-expired-report-r1",
+  "timeout_seconds": 3600
+}
