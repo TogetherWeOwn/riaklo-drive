@@ -3,7 +3,7 @@
   import { navigating, page } from '$app/state';
   import { tick } from 'svelte';
   import { afterNavigate, beforeNavigate, invalidateAll } from '$app/navigation';
-  import type { Entry, UploadInput } from '#lib/drive.ts';
+  import type { Entry, Quota, UploadInput } from '#lib/drive.ts';
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '#lib/upload.ts';
   import { lostReply, refreshIfReachable } from '#lib/lost-reply.ts';
   import RequestReference from '#lib/RequestReference.svelte';
@@ -41,8 +41,9 @@
   const transfers = $derived(data.workspace?.mode === 'transfers' ? data.workspace.listing : null);
   const library = $derived(data.workspace?.mode === 'library' ? data.workspace : null);
   const uploads = $derived(transfers ?? library?.uploads);
-  let uploadQuota = $state.raw<{ source: typeof library; value: NonNullable<NonNullable<typeof library>['quota']> }>();
-  const quota = $derived(uploadQuota?.source === library ? uploadQuota?.value : library?.quota);
+  let startQuota = $state.raw<Quota>();
+  // A start reply and a page refresh can arrive in either order. Show the one the database read last.
+  const quota = $derived(library?.quota && startQuota && startQuota.readAt > library.quota.readAt ? startQuota : library?.quota);
   const remaining = $derived(quota ? Math.max(0, quota.limit - quota.used - quota.reserved) : null);
   const moving = $derived(library?.moving);
   const writable = $derived(!data.readOnly && !library?.closure);
@@ -188,7 +189,6 @@
     uploadStatus = !current.ticket ? 'Preparing upload.' : current.sent === current.file.size ? 'Saving file.' : 'Sending file data.';
     uploadProblem = undefined;
     try {
-      let starting = !current.ticket;
       let milestone = Math.floor(current.sent / Math.max(current.file.size, 1) * 4);
       const file = await uploadFile(current, (count) => {
         sent = count;
@@ -201,9 +201,7 @@
         } else if (uploadStatus === 'Preparing upload.') {
           uploadStatus = 'Sending file data.';
         }
-        // Only the start reply is newer than the page. Later refreshes of the page win.
-        if (starting && current.ticket?.quota) uploadQuota = { source: library, value: current.ticket.quota };
-        starting = false;
+        startQuota = current.ticket?.quota;
       });
       attempt = undefined;
       transfer = 'idle';

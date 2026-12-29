@@ -72,7 +72,7 @@ test('a connection failure names the upload step and retries with the same ticke
 });
 
 test('start reply exposes reserved quota before a connection loss and retains it for retry', async () => {
-  const quota = { used: 7, reserved: 5, limit: 100 };
+  const quota = { used: 7, reserved: 5, limit: 100, readAt: 1 };
   const attempt: UploadAttempt = { file: new File(['abcde'], 'fixture.txt'), id: 'key', parent: null, sent: 0 };
   const observed: unknown[] = [];
   const fetcher: typeof fetch = async (_url, init) => {

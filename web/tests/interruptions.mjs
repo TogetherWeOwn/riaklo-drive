@@ -78,6 +78,60 @@ try {
     await context.close();
   }
 
+  // A rename refreshes the page while the reply that starts an upload is on its way. The later figure must win in both orders.
+  for (const order of ['reservation first', 'refresh first']) {
+    const { context, page } = await open();
+    const available = page.locator('[data-storage-remaining]');
+    const remaining = async () => Number(await available.getAttribute('data-storage-remaining'));
+    const folder = `Order ${order}`;
+    await page.getByRole('button', { name: 'New folder' }).click();
+    await page.getByLabel('Name', { exact: true }).fill(folder);
+    await page.getByRole('button', { name: 'Create folder' }).click();
+    await page.getByRole('link', { name: folder, exact: true }).waitFor();
+    const before = await remaining();
+    const size = 6 * 1024 * 1024;
+    let taken = size;
+
+    const waiting = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route('**/api/upload', async (route) => {
+      const response = order === 'reservation first' ? await route.fetch() : undefined;
+      waiting.resolve();
+      await release.promise;
+      await (response ? route.fulfill({ response }) : route.continue());
+    }, { times: 1 });
+    const lastPart = Promise.withResolvers();
+    const lastPartSent = Promise.withResolvers();
+    await page.route('**/api/upload/*/2', async (route) => {
+      lastPartSent.resolve();
+      await lastPart.promise;
+      await route.continue();
+    });
+    await upload(page, `${order}.txt`, size);
+    await waiting.promise;
+
+    if (order === 'reservation first') {
+      const other = await open();
+      await upload(other.page, 'Other tab.txt', 1024);
+      await other.page.getByRole('status').filter({ hasText: 'Uploaded Other tab.txt.' }).waitFor();
+      await other.context.close();
+      taken += 1024;
+    }
+    await page.getByRole('button', { name: `Rename ${folder}` }).click();
+    await page.getByLabel('Name', { exact: true }).fill(`${folder} renamed`);
+    await page.getByRole('button', { name: 'Save name' }).click();
+    await page.getByRole('link', { name: `${folder} renamed`, exact: true }).waitFor();
+    assert.equal(await remaining(), order === 'reservation first' ? before - taken : before, `${order}: after the refresh`);
+
+    release.resolve();
+    await lastPartSent.promise;
+    assert.equal(await remaining(), before - taken, `${order}: after the start reply`);
+    lastPart.resolve();
+    await page.getByRole('status').filter({ hasText: `Uploaded ${order}.txt.` }).waitFor();
+    assert.equal(await remaining(), before - taken, `${order}: after the upload`);
+    await context.close();
+  }
+
   // A change is saved and its reply is lost. The page, the upload on it and a true list of files must stay.
   {
     const { context, page } = await open();
