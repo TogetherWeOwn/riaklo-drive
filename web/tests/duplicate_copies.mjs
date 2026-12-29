@@ -156,17 +156,18 @@ export async function proveDuplicateCopies(origin, keys, db, worker, fake, basel
   const twinA = randomUUID();
   const twinB = randomUUID();
   const distinct = randomUUID();
-  const small = Buffer.from('synthetic bytes');
-  const other = Buffer.from('different bytes');
-  assert.equal(small.length, other.length);
-  await Promise.all([stage(a, twinA, 'Twin A.bin', small), stage(a, twinB, 'Twin B.bin', small)]);
+  // The same first part, so reuse must compare every part.
+  const twin = Buffer.concat([Buffer.alloc(PART_BYTES, 0x63), Buffer.from('synthetic bytes')]);
+  const other = Buffer.concat([Buffer.alloc(PART_BYTES, 0x63), Buffer.from('different bytes')]);
+  assert.equal(twin.length, other.length);
+  await Promise.all([stage(a, twinA, 'Twin A.bin', twin), stage(a, twinB, 'Twin B.bin', twin)]);
   await Promise.all([finish(a, twinA), finish(a, twinB)]);
   await upload(a, distinct, 'Distinct bytes.bin', other);
   const object = await key(twinA, 'Twin A.bin');
   if (!baseline) assert.equal(object, await key(twinB, 'Twin B.bin'));
   assert.notEqual(object, await key(distinct, 'Distinct bytes.bin'));
-  await verify(a, '/api/download/' + twinA, 200, small);
-  await verify(a, '/api/download/' + twinB, 200, small);
+  await verify(a, '/api/download/' + twinA, 200, twin);
+  await verify(a, '/api/download/' + twinB, 200, twin);
   await verify(a, '/api/download/' + distinct, 200, other);
   for (const id of [twinA, twinB, distinct]) await action('trash', id);
   await ageTrash();
