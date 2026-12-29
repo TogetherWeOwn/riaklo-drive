@@ -1,51 +1,197 @@
-// Run against a local quota-enabled Worker with synthetic members only:
-// TRANSFER_TEST_URL=http://127.0.0.1:8787 PREVIEW_KEY=... node tests/interruptions.mjs
+// What a member sees when Drive cannot be reached halfway, in a real browser on a local Worker.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { localSite } from './fixtures/local-site.mjs';
 
-const origin = process.env.TRANSFER_TEST_URL;
-assert.match(origin ?? '', /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/);
-assert.ok(process.env.PREVIEW_KEY, 'A synthetic member preview key is required');
-const browser = await chromium.launch();
+const previewKey = crypto.randomUUID();
+const site = await localSite(previewKey, { quota: true });
+let browser;
 try {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.goto(origin);
-  await page.locator('#preview-key').fill(process.env.PREVIEW_KEY);
-  await page.locator('#preview-key').press('Enter');
-  await page.getByRole('button', { name: 'Sign out' }).waitFor();
-  const available = page.locator('[data-storage-remaining]');
-  await available.waitFor();
-  const before = Number(await available.getAttribute('data-storage-remaining'));
-  const payload = Buffer.alloc(6 * 1024 * 1024 + 17, 0x61);
-  assert.ok(before >= payload.length, 'Fixture workspace needs enough available quota');
-  let drop = true;
-  let refreshes = 0;
-  await page.route('**/*', async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    if (url.pathname.endsWith('/__data.json') && drop) {
-      refreshes++;
-      return route.abort('internetdisconnected');
+  const { origin } = await site.ready;
+  const db = await site.getD1Database('DRIVE_LIBRARY', 'web');
+  browser = await chromium.launch();
+
+  async function open() {
+    const context = await browser.newContext();
+    await context.route('https://static.cloudflareinsights.com/**', (route) => route.abort());
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    await page.goto(origin);
+    await page.getByLabel('Preview key').fill(previewKey);
+    await page.keyboard.press('Enter');
+    await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
+    await page.reload({ waitUntil: 'networkidle' });
+    return { context, page };
+  }
+
+  async function upload(page, name, size) {
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Upload file' }).click();
+    await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.alloc(size, 97) });
+  }
+
+  const outages = {
+    async connection({ context, page }) {
+      await page.route('**/api/upload/*/2', async (route) => {
+        await context.setOffline(true);
+        await route.abort();
+      }, { times: 1 });
+      return () => context.setOffline(false);
+    },
+    // Issue #118: the connection dropped while the page refreshed itself during an upload.
+    async refresh({ context, page }) {
+      const drop = async (route) => {
+        await context.setOffline(true);
+        await route.abort();
+      };
+      await page.route('**/__data.json*', drop);
+      await page.route('**/api/upload/*/2', drop);
+      return async () => {
+        await page.unrouteAll({ behavior: 'wait' });
+        await context.setOffline(false);
+      };
+    },
+    async database({ page }) {
+      await page.route('**/api/upload/*/2', async (route) => {
+        await db.prepare('ALTER TABLE drive_entries RENAME TO drive_entries_away').run();
+        await route.continue();
+      }, { times: 1 });
+      return () => db.prepare('ALTER TABLE drive_entries_away RENAME TO drive_entries').run();
     }
-    if (/^\/api\/upload\/[^/]+\/\d+$/.test(url.pathname) && drop) {
-      return route.abort('internetdisconnected');
-    }
-    return route.continue();
-  });
-  await page.locator('input[type=file]').setInputFiles({ name: 'Synthetic interruption.bin', mimeType: 'application/octet-stream', buffer: payload });
-  await page.getByRole('button', { name: 'Retry upload', exact: true }).waitFor();
-  assert.equal(await available.getAttribute('data-storage-remaining'), String(before - payload.length));
-  assert.equal(refreshes, 0, 'Upload start and failure must not invalidate the page');
-  assert.equal(await page.getByRole('region', { name: 'File upload' }).getByText('Synthetic interruption.bin', { exact: true }).count(), 1);
-  drop = false;
-  await page.getByRole('button', { name: 'Retry upload', exact: true }).click();
-  await page.getByText('Uploaded Synthetic interruption.bin.', { exact: true }).waitFor();
-  const row = page.getByRole('row').filter({ hasText: 'Synthetic interruption.bin' });
-  await row.waitFor();
-  const download = await context.request.get(new URL(await row.getByRole('link', { name: 'Download Synthetic interruption.bin', exact: true }).getAttribute('href'), origin).href);
-  assert.equal(download.status(), 200);
-  assert.deepEqual(await download.body(), payload);
+  };
+  for (const [outage, begin] of Object.entries(outages)) {
+    const session = await open();
+    const { context, page } = session;
+    const available = page.locator('[data-storage-remaining]');
+    const before = Number(await available.getAttribute('data-storage-remaining'));
+    const end = await begin(session);
+    const name = `Lost ${outage}.txt`;
+    await upload(page, name, 6 * 1024 * 1024);
+    await page.getByRole('alert').filter({ hasText: 'Select Retry upload to continue.' }).waitFor();
+    await page.waitForLoadState('networkidle');
+    assert.equal(Number(await available.getAttribute('data-storage-remaining')), before - 6 * 1024 * 1024);
+    await end();
+    await page.getByRole('button', { name: 'Retry upload' }).click();
+    await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
+    const { results } = await db.prepare('SELECT size, pending_size AS pending FROM drive_entries WHERE name = ?').bind(name).all();
+    assert.deepEqual(results, [{ size: 6 * 1024 * 1024, pending: null }]);
+    await context.close();
+  }
+
+  // A change is saved and its reply is lost. The page, the upload on it and a true list of files must stay.
+  {
+    const { context, page } = await open();
+    const loseReply = (action) => page.route(`**/*${action}*`, async (route) => {
+      await route.fetch();
+      await route.abort();
+    }, { times: 1 });
+    const notice = page.getByRole('alert').filter({ hasText: /did not confirm this change.*Client request ID [a-f0-9-]{36}/s });
+    await page.getByRole('button', { name: 'New folder' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Plans');
+    await page.getByRole('button', { name: 'Create folder' }).click();
+    await page.getByRole('link', { name: 'Plans', exact: true }).waitFor();
+    const lastPart = Promise.withResolvers();
+    await page.route('**/api/upload/*/2', async (route) => {
+      await lastPart.promise;
+      await route.continue();
+    });
+    await upload(page, 'Running.txt', 6 * 1024 * 1024);
+    const progress = page.getByRole('progressbar', { name: 'Uploading Running.txt' });
+    await progress.waitFor();
+
+    await loseReply('rename');
+    await page.getByRole('button', { name: 'Rename Plans' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Plans 2027');
+    await page.getByRole('button', { name: 'Save name' }).click();
+    await notice.waitFor();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('link', { name: 'Plans 2027', exact: true }).waitFor();
+
+    await loseReply('trash');
+    await page.getByRole('button', { name: 'Move to Trash: Plans 2027' }).click();
+    await notice.waitFor();
+    await page.getByRole('link', { name: 'Plans 2027', exact: true }).waitFor({ state: 'detached' });
+
+    // Without a connection there is nothing to refresh, and the page still stays.
+    await context.setOffline(true);
+    await page.getByRole('button', { name: 'Move to Trash: Lost connection.txt' }).click();
+    await notice.waitFor();
+    await context.setOffline(false);
+    assert.equal(await progress.isVisible(), true);
+    lastPart.resolve();
+    await page.getByRole('status').filter({ hasText: 'Uploaded Running.txt.' }).waitFor();
+
+    await page.getByRole('link', { name: 'Trash and export' }).click();
+    await loseReply('restore');
+    await page.getByRole('button', { name: 'Restore Plans 2027' }).click();
+    await notice.waitFor();
+    await page.getByText('Trash is empty.').waitFor();
+    await context.close();
+  }
+
+  // The upload finished but its reply was lost, so a discard comes too late. The member must see that the file is saved.
+  {
+    const { context, page } = await open();
+    let lost = false;
+    await page.route('**/api/upload', async (route) => {
+      if (lost || route.request().postDataJSON().operation !== 'complete') return route.continue();
+      lost = true;
+      await route.fetch();
+      await route.abort();
+    });
+    await upload(page, 'Too late.txt', 10);
+    await page.getByRole('button', { name: 'Discard upload' }).click();
+    await page.getByRole('alert').filter({ hasText: 'It already finished or was removed. Check your files.' }).waitFor();
+    await page.getByRole('button', { name: 'Move to Trash: Too late.txt' }).waitFor();
+    await context.close();
+  }
+
+  // Another page would not show that the upload failed, so the member is asked before leaving. Downloads and folders do not ask.
+  {
+    const { context, page } = await open();
+    const asked = [];
+    page.on('dialog', async (dialog) => {
+      asked.push(dialog.type());
+      await dialog.dismiss();
+    });
+    const question = () => page.waitForEvent('dialog').catch(() => assert.fail('Leaving during an upload did not ask'));
+    const download = async () => {
+      const saved = page.waitForEvent('download');
+      await page.getByRole('link', { name: 'Download Running.txt' }).click();
+      await saved;
+    };
+    await context.route('**/api/download/*', (route) => route.fulfill({
+      headers: { 'content-disposition': 'attachment; filename="Running.txt"' }, body: 'a'
+    }));
+    // The router must still ask after a download.
+    await download();
+    const lastPart = Promise.withResolvers();
+    await page.route('**/api/upload/*/2', async (route) => {
+      await lastPart.promise;
+      await route.abort();
+    });
+    await upload(page, 'Left behind.txt', 6 * 1024 * 1024);
+    const progress = page.getByRole('progressbar', { name: 'Uploading Left behind.txt' });
+    await progress.waitFor();
+    const trash = page.getByRole('link', { name: 'Trash and export' });
+    await Promise.all([question(), trash.click()]);
+    await download();
+    await page.getByRole('link', { name: 'Plans 2027', exact: true }).click();
+    await page.getByRole('heading', { name: 'Plans 2027', exact: true }).waitFor();
+    assert.deepEqual(asked, ['confirm']);
+    await Promise.all([question(), page.evaluate(() => location.reload())]);
+    assert.deepEqual(asked, ['confirm', 'beforeunload']);
+    assert.equal(await progress.isVisible(), true);
+
+    lastPart.resolve();
+    await page.getByRole('alert').filter({ hasText: 'Select Retry upload to continue.' }).waitFor();
+    await trash.click();
+    await page.getByRole('heading', { name: 'Trash', exact: true }).waitFor();
+    assert.equal(asked.length, 2);
+    await context.close();
+  }
 } finally {
-  await browser.close();
+  await browser?.close();
+  await site.dispose();
 }
+console.log('An interrupted upload keeps its page and Retry finishes it. A lost reply keeps the page and shows what was saved. Leaving asks first.');

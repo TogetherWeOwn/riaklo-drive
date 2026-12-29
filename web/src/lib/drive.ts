@@ -66,6 +66,7 @@ export const problems = {
   expired: [410, 'This download link expired. Open a new link from your files.'],
   downloadUnavailable: [503, 'The file could not be opened. Try the download again.'],
   shareMissing: [404, 'This shared item is unavailable.'],
+  reportWithdrawn: [404, 'Report received. This shared item is no longer available.'],
   shareCreate: [409, 'This item cannot be shared or the workspace has reached 100 current links.'],
   reportInvalid: [400, 'Choose a reason for your report.'],
   reportLimited: [429, 'This link has received too many reports. Try again later.'],
@@ -73,9 +74,9 @@ export const problems = {
 } as const;
 
 export type Problem = keyof typeof problems;
-export type Result<T> = { ok: true; value: T } | { ok: false; problem: Problem };
-export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
-export const problem = (code: Problem): Result<never> => ({ ok: false, problem: code });
+export type Result<T, P extends Problem = Problem> = { ok: true; value: T } | { ok: false; problem: P };
+export const ok = <T>(value: T): Result<T, never> => ({ ok: true, value });
+export const problem = <P extends Problem>(code: P): Result<never, P> => ({ ok: false, problem: code });
 
 export interface CoreFilesClient {
   list(folder: FolderId): Promise<Result<PreviewListing>>;

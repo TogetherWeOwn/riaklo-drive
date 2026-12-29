@@ -69,6 +69,35 @@ export class Abuse {
       .bind(id, keyHash, Date.now()).first<{ name: string; size: number; objectKey: string; expiresAt: number }>();
   }
 
+  // The owner can withdraw a link while a visitor still has it open. Its key then opens nothing, but
+  // it still files a report until the account's content is due for deletion. The browser drops the key
+  // when the link expires, so a report sent after that is not stored.
+  async reportWithdrawn(id: string, keyHash: string, item: string | null, requestId: string, reason: ReportReason) {
+    const now = Date.now();
+    const link = `FROM drive_shares s WHERE s.id = ?1 AND s.key_hash = ?2
+      AND NOT EXISTS (SELECT 1 FROM drive_closures c WHERE c.account_id = s.account_id AND c.delete_after <= ?3)`;
+    // Name the reported item only if it is still under the shared entry. Otherwise the report is about the link.
+    const [report, found] = await this.db.batch([
+      this.db.prepare(`
+        WITH RECURSIVE lineage(id, parent_id) AS (
+          SELECT e.id, e.parent_id FROM drive_shares s JOIN drive_entries e ON e.account_id = s.account_id AND e.id = ?4
+          WHERE s.id = ?1
+          UNION ALL
+          SELECT e.id, e.parent_id FROM lineage p CROSS JOIN drive_shares s JOIN drive_entries e
+            ON e.account_id = s.account_id AND e.id = p.parent_id
+          WHERE s.id = ?1 AND p.id <> s.file_id
+        )
+        INSERT INTO drive_abuse_reports (request_id, share_id, entry_id, reason, created_at)
+        SELECT ?5, s.id, CASE WHEN EXISTS (SELECT 1 FROM lineage WHERE id = s.file_id) THEN ?4 END, ?6, ?3 ${link}
+          AND (SELECT count(*) FROM drive_abuse_reports WHERE share_id = s.id AND created_at > ?3 - 3600000
+            AND (reason = 'child-safety') = (?6 = 'child-safety')) < 30
+      `).bind(id, keyHash, now, item, requestId, reason),
+      this.db.prepare(`SELECT 1 ${link}`).bind(id, keyHash, now)
+    ]);
+    if (report.meta.changes) return 'recorded';
+    return found.results.length ? 'limited' : 'missing';
+  }
+
   async report(id: string, keyHash: string, requestId: string, reason: ReportReason) {
     const result = await this.db.prepare(`
       INSERT INTO drive_abuse_reports (request_id, share_id, reason, created_at)
@@ -91,6 +120,7 @@ export class Abuse {
     target: AbuseTarget, accountId: string, id: string, disabled: boolean, requestId: string, reason?: ReportReason
   ) {
     const now = Date.now();
+    const recordCopyright = disabled && reason === 'copyright' && target !== 'account';
     // The insert and its trigger update enforcement and history together.
     const exists = {
       account: 'SELECT 1 WHERE ?2 = ?3',
@@ -101,19 +131,28 @@ export class Abuse {
       INSERT INTO drive_abuse_actions (target, account_id, target_id, disabled, actor, request_id, created_at)
       SELECT ?1, ?2, ?3, ?4, 'preview-operator', ?5, ?6
       WHERE EXISTS (${exists})
-        AND NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?2 AND delete_after <= ?6)
+        AND NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?2 AND delete_after <= max(?6, unixepoch() * 1000))
+        ${recordCopyright ? 'AND NOT EXISTS (SELECT 1 FROM drive_repeat_infringements WHERE account_id = ?2 AND account_closed_at IS NOT NULL)' : ''}
         AND ?4 <> EXISTS (
         SELECT 1 FROM drive_disabled WHERE target = ?1 AND account_id = ?2 AND target_id = ?3
       )
     `).bind(target, accountId, id, Number(disabled), requestId, now)];
-    if (disabled && reason === 'copyright' && target !== 'account') {
+    if (recordCopyright) {
       const item = target === 'file'
         ? "SELECT account_id, id FROM drive_entries WHERE account_id = ?1 AND id = ?2 AND kind = 'file'"
         : 'SELECT account_id, file_id FROM drive_shares WHERE account_id = ?1 AND id = ?2';
       statements.push(this.db.prepare(`
         INSERT OR IGNORE INTO drive_repeat_infringements (account_id, item_id) ${item}
-          AND NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?1 AND delete_after <= ?3)
-      `).bind(accountId, id, now));
+          AND NOT EXISTS (SELECT 1 FROM drive_repeat_infringements WHERE account_id = ?1 AND account_closed_at IS NOT NULL)
+          AND EXISTS (SELECT 1 FROM drive_disabled WHERE target = ?5 AND account_id = ?1 AND target_id = ?2)
+          AND (
+            EXISTS (
+              SELECT 1 FROM drive_abuse_actions
+              WHERE request_id = ?4 AND target = ?5 AND account_id = ?1 AND target_id = ?2 AND disabled = 1 AND created_at = ?3
+            )
+            OR NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?1 AND delete_after <= max(?3, unixepoch() * 1000))
+          )
+      `).bind(accountId, id, now, requestId, target));
     }
     const [action] = await this.db.batch(statements);
     const changed = action.meta.changes !== 0;
