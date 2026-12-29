@@ -158,7 +158,8 @@
   function showUploadError(error: unknown, fallback: FileStep, recovery = '') {
     const response = error instanceof UploadError ? error : null;
     const step = response?.step ?? fallback;
-    const detail = response?.problem === 'expired' ? 'This upload has expired.' : response?.message;
+    const detail = response?.problem === 'expired' ? 'This upload has expired.'
+      : step === 'discard' && response?.problem === 'missing' ? 'It already finished or was removed.' : response?.message;
     const message = [failedStep[step], detail, recovery].filter(Boolean).join(' ');
     uploadProblem = {
       message,
@@ -282,9 +283,13 @@
       status = 'Upload canceled.';
       await invalidateAll();
     } catch (error) {
+      // The upload finished and its reply was lost. The file is saved, so show it.
+      const missing = error instanceof UploadError && error.problem === 'missing';
       if (error instanceof UploadError && error.status >= 400 && error.status < 500) attempt = undefined;
       transfer = attempt ? 'failed' : 'idle';
-      showUploadError(error, 'discard', attempt ? 'Select Discard upload again.' : 'Reload your files to check for pending uploads.');
+      showUploadError(error, 'discard', attempt ? 'Select Discard upload again.'
+        : missing ? 'Check your files.' : 'Reload your files to check for pending uploads.');
+      if (missing) await invalidateAll();
     } finally {
       uploadStatus = '';
       await focusAfterUpload(focused);

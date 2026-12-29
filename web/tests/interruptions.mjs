@@ -112,8 +112,25 @@ try {
     await page.getByText('Trash is empty.').waitFor();
     await context.close();
   }
+
+  // The upload finished but its reply was lost, so a discard comes too late. The member must see that the file is saved.
+  {
+    const { context, page } = await open();
+    let lost = false;
+    await page.route('**/api/upload', async (route) => {
+      if (lost || route.request().postDataJSON().operation !== 'complete') return route.continue();
+      lost = true;
+      await route.fetch();
+      await route.abort();
+    });
+    await upload(page, 'Too late.txt', 10);
+    await page.getByRole('button', { name: 'Discard upload' }).click();
+    await page.getByRole('alert').filter({ hasText: 'It already finished or was removed. Check your files.' }).waitFor();
+    await page.getByRole('button', { name: 'Move to Trash: Too late.txt' }).waitFor();
+    await context.close();
+  }
 } finally {
   await browser?.close();
   await site.dispose();
 }
-console.log('An interrupted upload keeps its page and Retry finishes it. A change with a lost reply keeps the page and shows what was saved.');
+console.log('An interrupted upload keeps its page and Retry finishes it. A lost reply keeps the page and shows what was saved.');
