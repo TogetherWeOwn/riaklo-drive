@@ -63,11 +63,12 @@ test('Drive admission is invite-only and atomic through the final available seat
   assert.deepEqual(await claimDriveSeat(db, winner, true), accepted);
   denied(await revokeInvitation(db, shared.id), 'inviteUsed');
   const abuse = new Abuse(db);
+  const staff = () => ({ actor: 'fixture-staff', requestId: crypto.randomUUID() });
   assert.equal(await hasActiveDriveSeat(db, winner), true);
-  await abuse.moderate('account', winner, winner, true, crypto.randomUUID());
+  await abuse.moderate('account', winner, winner, true, staff());
   assert.equal(await hasDriveSeat(db, winner), true);
   assert.equal(await hasActiveDriveSeat(db, winner), false);
-  await abuse.moderate('account', winner, winner, false, crypto.randomUUID());
+  await abuse.moderate('account', winner, winner, false, staff());
   assert.equal(await hasActiveDriveSeat(db, winner), true);
 
   const simultaneous = await Promise.all([issue(), issue()]);

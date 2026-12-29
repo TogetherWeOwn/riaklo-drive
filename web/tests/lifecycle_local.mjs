@@ -1,7 +1,7 @@
 const owner = '4fb28b99-fb58-4396-8ca6-cc8450dee650';
 const retention = 30 * 24 * 60 * 60 * 1000;
 
-export async function proveLifecycle({ db, runtime, url, access, smoke }) {
+export async function proveLifecycle({ db, runtime, url, access, smoke, secondKey }) {
   async function tick(suffix = '', expectedStatus = 204) {
     const response = await runtime.dispatchFetch(url.origin + '/__scheduled' + suffix);
     const body = await response.text();
@@ -86,7 +86,33 @@ export async function proveLifecycle({ db, runtime, url, access, smoke }) {
     ...Array.from({ length: 10 }, () => folder.bind(freshOwner, crypto.randomUUID(), expiredAt, null))
   ]);
   await tick('?fixtureStorageUnavailable=1', 500);
-  if (await count.bind(freshOwner).first('total') !== 5 || await count.bind(retryOwner).first('total') !== 10) {
-    throw new Error('A full batch of fresh expiries blocked retries or exceeded the batch limit');
+  if (await count.bind(freshOwner).first('total') !== 0 || await count.bind(retryOwner).first('total') !== 10) {
+    throw new Error('Failed storage deletes left other expired entries for a later sweep');
+  }
+
+  // Mail retries a save with the same operation after Mail stopped. It must not bring back a file the member moved to Trash.
+  const mail = await runtime.getWorker('mail');
+  const drive = async (method, ...args) => (await mail.fetch('https://mail.internal/', {
+    method: 'POST', body: JSON.stringify({ method, args })
+  })).json();
+  const second = 'cf4ecb1b-6812-4244-a299-fcb65f6762db';
+  const operation = crypto.randomUUID();
+  const saved = await drive('save', second, operation, 'Minutes.md');
+  if (!saved.ok) throw new Error('Mail save failed: ' + JSON.stringify(saved));
+  const signIn = await fetch(new URL('/?/signIn', url), {
+    method: 'POST', headers: { origin: url.origin }, body: new URLSearchParams({ previewKey: secondKey }), redirect: 'manual'
+  });
+  await fetch(new URL('/?/trash', url), {
+    method: 'POST', redirect: 'manual', body: new URLSearchParams({ id: saved.value.id }),
+    headers: { origin: url.origin, cookie: signIn.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ') }
+  });
+  const entries = db.prepare('SELECT id, size, trashed_at FROM drive_entries WHERE account_id = ? AND name LIKE ?').bind(second, 'Minutes%');
+  const trashed = (await entries.all()).results;
+  if (trashed.length !== 1 || !trashed[0].trashed_at) throw new Error('The saved file did not move to Trash');
+  const retries = await Promise.all([drive('find', second, operation), drive('save', second, operation, 'Minutes.md'),
+    drive('save', second, operation, 'Minutes.md')]);
+  if (retries.some((result) => result.ok || result.problem !== 'missing') ||
+      JSON.stringify((await entries.all()).results) !== JSON.stringify(trashed)) {
+    throw new Error('A Mail retry brought back a file in Trash: ' + JSON.stringify(retries));
   }
 }

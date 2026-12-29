@@ -224,7 +224,10 @@ function stubStorage(t: TestContext) {
   t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const bytes = objects.get(new URL(String(input)).pathname.slice(1));
     if (!bytes) return new Response(null, { status: 404 });
-    const range = /^bytes=(\d+)-(\d+)$/.exec(String((init?.headers as Record<string, string> | undefined)?.range ?? ''));
+    const headers = new Headers(init?.headers);
+    assert.equal(init?.cache, 'no-store');
+    assert.equal(headers.get('cache-control'), 'no-store');
+    const range = /^bytes=(\d+)-(\d+)$/.exec(headers.get('range') ?? '');
     if (!range) return new Response(bytes as BodyInit, { headers: { 'content-length': String(bytes.length) } });
     const [start, end] = [Number(range[1]), Number(range[2])];
     const slice = bytes.subarray(start, end + 1);

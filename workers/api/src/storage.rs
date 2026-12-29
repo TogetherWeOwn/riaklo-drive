@@ -147,7 +147,7 @@ impl Storage {
             (Method::Get, None) => {
                 let url = self
                     .client
-                    .presign_get(bucket, &key, Duration::from_secs(SIGNED_GET_SECONDS))
+                    .presign_get_no_store(bucket, &key, Duration::from_secs(SIGNED_GET_SECONDS))
                     .map_err(upstream)?;
                 Response::from_json(&url.as_str())
             }
