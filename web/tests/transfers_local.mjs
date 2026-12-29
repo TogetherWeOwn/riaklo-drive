@@ -255,7 +255,7 @@ try {
       SELECT entry_id FROM drive_abuse_reports WHERE reason = 'copyright') AS copyright FROM drive_repeat_infringements`).all();
     assert.deepEqual(infringements, [{ copyright: 1 }], 'Only the item disabled over a copyright report is kept longer');
     const undelivered = db.prepare('SELECT count(*) AS count FROM drive_abuse_reports WHERE notified_at IS NULL');
-    assert.equal(await undelivered.first('count'), 3);
+    assert.equal(await undelivered.first('count'), 6);
     assert.equal((await runtime.dispatchFetch(url.origin + '/__scheduled')).status, 204);
     assert.equal(await undelivered.first('count'), 0, 'Folder share reports must reach the operator notification path');
     const [sharePath, , key] = (await readFile('.svelte-kit/share-expiry-fixture.cookie', 'utf8')).trim().split('\n');

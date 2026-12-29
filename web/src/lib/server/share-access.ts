@@ -7,14 +7,19 @@ import { unwrap } from './http';
 
 export const shareCookie = 'drive_share';
 
-export async function findShare(event: RequestEvent<{ id: string }>, key: string | undefined) {
+/** The presented link, live or not. It grants nothing by itself. */
+export async function presentedShare(event: RequestEvent<{ id: string }>, key: string | undefined) {
   const abuse = abuseFor(event);
   const { id } = event.params;
   if (!abuse || !validId(id) || !key || !shareKeyPattern.test(key)) return;
-  const hash = await shareKeyHash(key);
-  const file = await abuse.file(id, hash);
+  return { abuse, id, hash: await shareKeyHash(key) };
+}
+
+export async function findShare(event: RequestEvent<{ id: string }>, key: string | undefined) {
+  const share = await presentedShare(event, key);
+  const file = share && await share.abuse.file(share.id, share.hash);
   if (!file) return;
-  return { abuse, file, hash, id };
+  return { ...share, file };
 }
 
 export async function shareAccess(event: RequestEvent<{ id: string }>) {
