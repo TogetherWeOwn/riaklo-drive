@@ -74,9 +74,9 @@ export const problems = {
 } as const;
 
 export type Problem = keyof typeof problems;
-export type Result<T> = { ok: true; value: T } | { ok: false; problem: Problem };
-export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
-export const problem = (code: Problem): Result<never> => ({ ok: false, problem: code });
+export type Result<T, P extends Problem = Problem> = { ok: true; value: T } | { ok: false; problem: P };
+export const ok = <T>(value: T): Result<T, never> => ({ ok: true, value });
+export const problem = <P extends Problem>(code: P): Result<never, P> => ({ ok: false, problem: code });
 
 export interface CoreFilesClient {
   list(folder: FolderId): Promise<Result<PreviewListing>>;

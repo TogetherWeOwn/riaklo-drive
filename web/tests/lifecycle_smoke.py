@@ -144,6 +144,8 @@ elif phase == "grace":
 elif phase in {"expired", "removed"}:
     a("/api/export", 410)
     a(f"/api/download/{ACTIVE}", 404)
+    _, redirect = a("/", 303, html=True)
+    assert redirect["Location"] == "/data"
     assert b"The download window for this workspace has ended." in a("/data", html=True)[0]
     if BASE.startswith("http:"):
         a(f"/api/download/{ACTIVE}?fixtureLifecycleOff=1", 404)
