@@ -1,5 +1,6 @@
 <script lang="ts">
   import { enhance, type SubmitFunction } from '$app/forms';
+  import { lostReply, refreshIfReachable } from '#lib/lost-reply.ts';
   import RequestReference from '#lib/RequestReference.svelte';
   import type { PageProps } from './$types';
 
@@ -7,12 +8,22 @@
   let trashHeading = $state<HTMLHeadingElement>();
   const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 
-  const restore: SubmitFunction = ({ submitter }) => async ({ result, update }) => {
-    const hadFocus = document.activeElement === submitter;
-    await update();
-    if (result.type === 'success' && hadFocus && !submitter?.isConnected && document.activeElement === document.body) {
-      trashHeading?.focus();
-    }
+  let restoreError = $state<ReturnType<typeof lostReply>>();
+
+  const restore: SubmitFunction = ({ submitter }) => {
+    restoreError = undefined;
+    return async ({ result, update }) => {
+      const hadFocus = document.activeElement === submitter;
+      if (result.type === 'error') {
+        restoreError = lostReply(result.error);
+        await refreshIfReachable();
+      } else {
+        await update();
+      }
+      if ((result.type === 'success' || result.type === 'error') && hadFocus && !submitter?.isConnected && document.activeElement === document.body) {
+        trashHeading?.focus();
+      }
+    };
   };
 </script>
 
@@ -27,12 +38,14 @@
     <button type="submit" class="plain">Sign out</button>
   </form>
   <div role="alert">
-    {#if form?.requestId}
+    {#if restoreError}
+      <p class="notice error">{restoreError.message} <small><RequestReference requestId={restoreError.requestId} local={restoreError.local} /></small></p>
+    {:else if form?.requestId}
       <p class="notice error">{form.message} <small><RequestReference requestId={form.requestId} /></small></p>
     {/if}
   </div>
   <div role="status">
-    {#if form?.message && !form.requestId}<p class="notice">{form.message}</p>{/if}
+    {#if form?.message && !form.requestId && !restoreError}<p class="notice">{form.message}</p>{/if}
   </div>
 
   {#if data.readOnly}
