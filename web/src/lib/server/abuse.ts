@@ -3,6 +3,7 @@ import type { ReportReason } from '#lib/shares.ts';
 import { hashSecret, randomHexSecret } from './secret.ts';
 
 export type AbuseTarget = 'share' | 'file' | 'account';
+export type Staff = { actor: string; requestId: string };
 export { hexSecretPattern as shareKeyPattern, randomHexSecret as newShareKey, hashSecret as shareKeyHash } from './secret.ts';
 
 type AbuseReport = {
@@ -107,17 +108,26 @@ export class Abuse {
     return result.meta.changes !== 0;
   }
 
-  inbox(requestId: string | null) {
-    return this.db.prepare(`
-      SELECT r.request_id AS requestId, r.reason, r.created_at AS createdAt, r.notified_at AS notifiedAt,
-        s.id AS shareId, s.account_id AS accountId, coalesce(r.entry_id, s.file_id) AS fileId
-      FROM drive_abuse_reports r JOIN drive_shares s ON s.id = r.share_id
-      WHERE (?1 IS NULL OR r.request_id = ?1) ORDER BY r.created_at DESC LIMIT 50
-    `).bind(requestId).all<AbuseReport>();
+  // The read and the record of who made it commit together, so a failed record returns no report.
+  async inbox(reportId: string | null, { actor, requestId }: Staff, operation: 'read' | 'moderate' = 'read') {
+    const matched = `FROM drive_abuse_reports r JOIN drive_shares s ON s.id = r.share_id
+      WHERE (?1 IS NULL OR r.request_id = ?1) ORDER BY r.created_at DESC, r.request_id LIMIT 50`;
+    const [{ results }] = await this.db.batch<AbuseReport>([
+      this.db.prepare(`
+        SELECT r.request_id AS requestId, r.reason, r.created_at AS createdAt, r.notified_at AS notifiedAt,
+          s.id AS shareId, s.account_id AS accountId, coalesce(r.entry_id, s.file_id) AS fileId ${matched}
+      `).bind(reportId),
+      this.db.prepare(`
+        INSERT INTO drive_staff_access (actor, operation, request_id, report_id, created_at)
+        SELECT ?2, ?3, ?4, matched.request_id, ?5 FROM (SELECT 1)
+        LEFT JOIN (SELECT r.request_id ${matched}) AS matched ON 1
+      `).bind(reportId, actor, operation, requestId, Date.now())
+    ]);
+    return results;
   }
 
   async moderate(
-    target: AbuseTarget, accountId: string, id: string, disabled: boolean, requestId: string, reason?: ReportReason
+    target: AbuseTarget, accountId: string, id: string, disabled: boolean, { actor, requestId }: Staff, reason?: ReportReason
   ) {
     const now = Date.now();
     const recordCopyright = disabled && reason === 'copyright' && target !== 'account';
@@ -129,14 +139,14 @@ export class Abuse {
     }[target];
     const statements = [this.db.prepare(`
       INSERT INTO drive_abuse_actions (target, account_id, target_id, disabled, actor, request_id, created_at)
-      SELECT ?1, ?2, ?3, ?4, 'preview-operator', ?5, ?6
+      SELECT ?1, ?2, ?3, ?4, ?7, ?5, ?6
       WHERE EXISTS (${exists})
         AND NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?2 AND delete_after <= max(?6, unixepoch() * 1000))
         ${recordCopyright ? 'AND NOT EXISTS (SELECT 1 FROM drive_repeat_infringements WHERE account_id = ?2 AND account_closed_at IS NOT NULL)' : ''}
         AND ?4 <> EXISTS (
         SELECT 1 FROM drive_disabled WHERE target = ?1 AND account_id = ?2 AND target_id = ?3
       )
-    `).bind(target, accountId, id, Number(disabled), requestId, now)];
+    `).bind(target, accountId, id, Number(disabled), requestId, now, actor)];
     if (recordCopyright) {
       const item = target === 'file'
         ? "SELECT account_id, id FROM drive_entries WHERE account_id = ?1 AND id = ?2 AND kind = 'file'"

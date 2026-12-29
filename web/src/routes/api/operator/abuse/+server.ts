@@ -1,31 +1,33 @@
 import { json, type RequestEvent } from '@sveltejs/kit';
 import { problem } from '#lib/drive.ts';
 import type { ReportReason } from '#lib/shares.ts';
-import { abuseFor, isSyntheticMember } from '#lib/server/core.ts';
+import { abuseFor, isPreview, isSyntheticMember } from '#lib/server/core.ts';
 import { accountId as isCoreAccountId } from '#lib/server/core-oidc.ts';
 import { validId } from '#lib/server/entry-input.ts';
 import { boundedBody, reply, unwrap } from '#lib/server/http.ts';
-import { authorizedOperator } from '#lib/server/operator.ts';
+import { authorizedOperator, staffActor } from '#lib/server/operator.ts';
 import type { RequestHandler } from './$types';
 
 async function operator(event: RequestEvent) {
+  const { env, requestId } = event.locals;
   const abuse = abuseFor(event);
-  if (!abuse || !await authorizedOperator(event.request, event.locals.env.DRIVE_ABUSE_OPERATOR_KEY)) {
-    return unwrap(problem('missing'), event);
+  if (abuse && await authorizedOperator(event.request, env.DRIVE_ABUSE_OPERATOR_KEY)) {
+    // The key is shared. Away from the synthetic preview, staff must also prove who they are.
+    const actor = isPreview(event) ? 'preview-operator' : await staffActor(event.request, env);
+    if (actor) return { abuse, staff: { actor, requestId } };
   }
-  return abuse;
+  return unwrap(problem('missing'), event);
 }
 
 export const GET: RequestHandler = async (event) => {
-  const abuse = await operator(event);
+  const { abuse, staff } = await operator(event);
   const id = event.url.searchParams.get('report');
   if (id !== null && !validId(id)) return reply(problem('invalid'), event);
-  const { results } = await abuse.inbox(id);
-  return json({ reports: results });
+  return json({ reports: await abuse.inbox(id, staff) });
 };
 
 export const POST: RequestHandler = async (event) => {
-  const abuse = await operator(event);
+  const { abuse, staff } = await operator(event);
   const body = await boundedBody(event.request, 1024);
   let input;
   try {
@@ -42,7 +44,7 @@ export const POST: RequestHandler = async (event) => {
     if (accountId !== undefined || id !== undefined || typeof input.reportId !== 'string' || !validId(input.reportId)) {
       return reply(problem('invalid'), event);
     }
-    const { results: [report] } = await abuse.inbox(input.reportId);
+    const [report] = await abuse.inbox(input.reportId, staff, 'moderate');
     if (!report) return reply(problem('missing'), event);
     ({ accountId, reason } = report);
     if (!isCoreAccountId(accountId) && !isSyntheticMember(accountId)) return reply(problem('invalid'), event);
@@ -51,6 +53,6 @@ export const POST: RequestHandler = async (event) => {
   } else if (typeof accountId !== 'string' || !isSyntheticMember(accountId) || typeof id !== 'string' || !validId(id)) {
     return reply(problem('invalid'), event);
   }
-  const result = await abuse.moderate(input.target, accountId, id, input.disabled, event.locals.requestId, reason);
+  const result = await abuse.moderate(input.target, accountId, id, input.disabled, staff, reason);
   return result ? json({ ...result, requestId: event.locals.requestId }) : reply(problem('missing'), event);
 };

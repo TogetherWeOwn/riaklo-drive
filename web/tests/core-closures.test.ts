@@ -154,7 +154,7 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
   assert.deepEqual(sqlite.prepare('SELECT id FROM drive_invitations').all().map(row => row.id), [unassigned.id]);
   const restrictions = () => sqlite.prepare('SELECT target FROM drive_disabled ORDER BY target').all().map(row => row.target);
   assert.deepEqual(restrictions(), ['account', 'file', 'share']);
-  assert.ok((await new Abuse(db).moderate('account', restricted, restricted, false, 'new-enable'))?.changed);
+  assert.ok((await new Abuse(db).moderate('account', restricted, restricted, false, { actor: 'fixture-staff', requestId: 'new-enable' }))?.changed);
   assert.deepEqual(restrictions(), ['file', 'share']);
   sqlite.prepare('DELETE FROM drive_entries WHERE account_id = ? AND id = ?').run(restricted, entry);
   assert.deepEqual(restrictions(), ['share']);
