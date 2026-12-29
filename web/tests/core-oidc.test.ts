@@ -43,7 +43,7 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
   const client = 'drive';
   const token = () => randomBytes(32).toString('base64url');
   const sub = token();
-  const identity = { sub, account_id: 'a'.repeat(64), delete_after: null };
+  const identity = { sub, account_id: 'a'.repeat(64), delete_after: null as number | null };
   const cookie = new Map<string, string>();
   const grants: Grant[] = [];
   const event = {
@@ -157,4 +157,10 @@ test('Drive binds the OIDC callback to its issuer, browser flow and verified cor
   assert.equal(grants.length, 1);
   assert.equal(grants[0].sub, sub);
   assert.equal(grants[0].tokens.access_token, bearer);
+
+  // Signing in during the last days of a closed account's download window.
+  identity.delete_after = Math.floor(Date.now() / 1000) + 86_400;
+  grants.length = 0;
+  assert.ok((await finish()).ok);
+  assert.equal(grants[0].until, identity.delete_after * 1000, 'the session record goes with the account');
 });
