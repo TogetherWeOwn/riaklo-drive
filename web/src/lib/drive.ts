@@ -25,7 +25,7 @@ export type PreviewListing = Listing & {
 };
 
 export type UploadInput = { id: string; parent: FolderId; name: string; size: number };
-export type Upload = { id: string; partBytes: number; acceptedPartDigests?: string[]; completed?: Entry };
+export type Upload = { id: string; partBytes: number; acceptedPartDigests?: string[]; quota?: { used: number; reserved: number; limit: number }; completed?: Entry };
 export type Download = { url: string; expiresAt: number };
 // Only the core session adapter supplies this opaque account identifier.
 export type Member = { accountId: string; name: string };

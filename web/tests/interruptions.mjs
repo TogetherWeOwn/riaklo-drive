@@ -38,6 +38,19 @@ try {
       }, { times: 1 });
       return () => context.setOffline(false);
     },
+    // Issue #118: the connection dropped while the page refreshed itself during an upload.
+    async refresh({ context, page }) {
+      const drop = async (route) => {
+        await context.setOffline(true);
+        await route.abort();
+      };
+      await page.route('**/__data.json*', drop);
+      await page.route('**/api/upload/*/2', drop);
+      return async () => {
+        await page.unrouteAll({ behavior: 'wait' });
+        await context.setOffline(false);
+      };
+    },
     async database({ page }) {
       await page.route('**/api/upload/*/2', async (route) => {
         await db.prepare('ALTER TABLE drive_entries RENAME TO drive_entries_away').run();
@@ -49,11 +62,14 @@ try {
   for (const [outage, begin] of Object.entries(outages)) {
     const session = await open();
     const { context, page } = session;
+    const available = page.locator('[data-storage-remaining]');
+    const before = Number(await available.getAttribute('data-storage-remaining'));
     const end = await begin(session);
     const name = `Lost ${outage}.txt`;
     await upload(page, name, 6 * 1024 * 1024);
     await page.getByRole('alert').filter({ hasText: 'Select Retry upload to continue.' }).waitFor();
     await page.waitForLoadState('networkidle');
+    assert.equal(Number(await available.getAttribute('data-storage-remaining')), before - 6 * 1024 * 1024);
     await end();
     await page.getByRole('button', { name: 'Retry upload' }).click();
     await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
