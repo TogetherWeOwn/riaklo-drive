@@ -38,17 +38,29 @@ def prove(base, revision=None):
 
     request_id, report = follow_error(*request("/support/unknown", 404, html=True))
     follow_error(*request("/data", 401, html=True))
-    follow_error(*request(
-        "/support/contact", 403, method="POST", body=b"message=ignored", html=True,
-        content="application/x-www-form-urlencoded", origin="https://invalid.example",
-    ))
-    share_error, share_headers = request(
-        "/share/synthetic?/report", 403, method="POST", body=b"reason=other", html=True,
-        content="application/x-www-form-urlencoded", origin="https://invalid.example",
+    rejected_origins = (
+        ("https://invalid.example", "cross-site"),
+        ("https://invalid.example", "same-origin"),
+        ("null", "cross-site"),
+        ("null", "same-site"),
+        ("null", "none"),
+        ("null", None),
+        (None, "same-origin"),
+        (None, None),
     )
-    assert b"Report could not be submitted" in share_error
-    assert "noindex" in share_headers["X-Robots-Tag"] and "no-store" in share_headers["Cache-Control"]
-    follow_error(share_error, share_headers)
+    for origin, fetch_site in rejected_origins:
+        extra = {"Sec-Fetch-Site": fetch_site} if fetch_site is not None else None
+        follow_error(*request(
+            "/support/contact", 403, method="POST", body=b"message=ignored", html=True,
+            content="application/x-www-form-urlencoded", origin=origin, extra_headers=extra,
+        ))
+        share_error, share_headers = request(
+            "/share/synthetic?/report", 403, method="POST", body=b"reason=other", html=True,
+            content="application/x-www-form-urlencoded", origin=origin, extra_headers=extra,
+        )
+        assert b"Report could not be submitted" in share_error
+        assert "noindex" in share_headers["X-Robots-Tag"] and "no-store" in share_headers["Cache-Control"]
+        follow_error(share_error, share_headers)
     crafted = f"?%72equestId={request_id}&requestId=duplicate&title=%ZZ&next=%2F%2Fexample.test"
     for path, query, method in (
         ("/support", crafted, "GET"),

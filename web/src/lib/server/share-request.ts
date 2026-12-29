@@ -25,6 +25,11 @@ export async function shareAccess(event: RequestEvent<{ id: string }>) {
   return await findBetaShare(event) ?? unwrap(problem('shareMissing'), event);
 }
 
+async function linkExpiry(event: RequestEvent<{ id: string }>, key: string) {
+  const beta = await findBetaShare(event, key);
+  return (beta && await beta.shares.expiry(beta.link)) ?? (await findShare(event, key))?.file.expiresAt ?? 0;
+}
+
 export async function openShare(event: RequestEvent<{ id: string }>) {
   const key = event.url.searchParams.get('key');
   if (key === null) return;
@@ -33,12 +38,15 @@ export async function openShare(event: RequestEvent<{ id: string }>) {
   const path = `/share/${id}`;
   const now = Date.now();
   // Exchange either share format's bearer before rendering HTML or starting Web Analytics.
-  const beta = await findBetaShare(event, key);
-  const expiresAt = (beta && await beta.shares.expiry(beta.link)) ?? (await findShare(event, key))?.file.expiresAt;
-  if (expiresAt && expiresAt > now) {
+  const expiresAt = await linkExpiry(event, key).catch(() => {
+    console.error({ event: 'drive_share_open_failed', requestId: event.locals.requestId });
+    return null;
+  });
+  // After a failed lookup, keep the key until the browser closes so a reload can try again. Every request checks it.
+  if (expiresAt === null || expiresAt > now) {
     event.cookies.set(shareCookie, key, {
       path, httpOnly: true, secure: event.url.protocol === 'https:', sameSite: 'lax',
-      maxAge: Math.ceil((expiresAt - now) / 1000)
+      maxAge: expiresAt === null ? undefined : Math.ceil((expiresAt - now) / 1000)
     });
   } else {
     event.cookies.delete(shareCookie, { path });

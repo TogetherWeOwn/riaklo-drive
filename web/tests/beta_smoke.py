@@ -78,6 +78,22 @@ with ThreadPoolExecutor(max_workers=2) as pool:
     owner(f"/api/upload/{sample}/2", method="PUT", body=b"b" * 31)
     assert command(owner, "complete", sample)["size"] == SAMPLE_BYTES
     page(owner, 0)
+    if BASE.startswith("http:"):
+        outage = "?fixtureStorageUnavailable=1"
+        listing, headers = owner("/" + outage, html=True)
+        assert sample.encode() in listing and b"data-storage-remaining" not in listing
+        assert b"Storage availability could not be loaded." in listing
+        assert headers["x-request-id"].encode() in listing
+        for suffix in (outage, "?fixtureStorageUnavailable=fetch"):
+            payload, headers = owner(f"/api/download/{sample}{suffix}", 503)
+            actual = json.loads(payload)
+            assert actual["message"] == "The file could not be opened. Try the download again.", (suffix, actual)
+            assert actual["requestId"] == headers["x-request-id"], (suffix, actual)
+        html_error, headers = owner(f"/api/download/{sample}{outage}", 503, html=True)
+        assert b"The file could not be opened. Try the download again." in html_error
+        assert headers["x-request-id"].encode() in html_error
+        upload_outage = dict(operation="start", id=str(uuid.uuid4()), parent=None, name="Outage.bin", size=1)
+        owner("/api/upload" + outage, 503, method="POST", body=json.dumps(upload_outage).encode())
     print("Cohort admits one concurrent invite and retained plus reserved bytes stop at 5,000,000,000.", flush=True)
 
     # A failed abort keeps its reservation until alarm-driven deletion succeeds.

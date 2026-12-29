@@ -86,8 +86,8 @@ export async function proveLifecycle({ db, runtime, url, access, smoke, secondKe
     ...Array.from({ length: 10 }, () => folder.bind(freshOwner, crypto.randomUUID(), expiredAt, null))
   ]);
   await tick('?fixtureStorageUnavailable=1', 500);
-  if (await count.bind(freshOwner).first('total') !== 5 || await count.bind(retryOwner).first('total') !== 10) {
-    throw new Error('A full batch of fresh expiries blocked retries or exceeded the batch limit');
+  if (await count.bind(freshOwner).first('total') !== 0 || await count.bind(retryOwner).first('total') !== 10) {
+    throw new Error('Failed storage deletes left other expired entries for a later sweep');
   }
 
   // Mail retries a save with the same operation after Mail stopped. It must not bring back a file the member moved to Trash.

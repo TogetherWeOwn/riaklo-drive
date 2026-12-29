@@ -17,9 +17,9 @@ The preview Durable Object holds a separate synthetic workspace per session. Sig
 
 ## Shared core integration
 
-`CoreClient` defines sign-in and session resolution. `CoreFilesClient` defines file metadata, quota, multipart operations and download URLs. The member adapter needs the shared issuer's sign-in and session endpoints, Drive metadata and quota persistence, and authorized file operations backed by the tagged core Kofra S3 client. The shared core's S3 tag supplies the storage library. The observed core HTTP API supplies only health.
+`CoreClient` defines sign-in and session resolution. `CoreFilesClient` defines file metadata, quota, multipart operations and download URLs. The member adapter needs the shared issuer's sign-in and session endpoints, Drive metadata and quota persistence, and authorized file operations backed by the shared Kofra S3 client. The observed core HTTP API supplies only health.
 
-A preview key is accepted only with the preview binding, secret and exact test hostname configured together. The default Worker has no preview binding. Keep preview storage synthetic. Privacy & Legal review is required before the live release handles member files.
+A preview key is accepted only with the preview binding, secret and exact test hostname configured together. The default Worker has no preview binding. Keep preview storage synthetic. Before the live release handles member files, the Release Reviewer must check the [release evidence](drive-abuse-runbook.md).
 
 ## D1 library preview
 
@@ -38,7 +38,7 @@ Set distinct random `PREVIEW_KEY` and `PREVIEW_SECOND_KEY` values between 16 and
 
 For a Cloudflare test site, create the lane's D1 database and put its assigned ID in an untracked copy of the Wrangler config. Keep `workers_dev = true` and `routes = []`. Apply the migrations and seed `tests/fixtures/library.sql` using the same config and `--remote`. This fixture provides three pages of 50 files and leaves room for migrations and smoke writes within the 5,000-written-row budget. Set both preview keys as Worker secrets, set `DRIVE_SEARCH_ENABLED` to `true` (the library smoke checks name search) and set the exact workers.dev hostname, analytics beacon token and commit SHA as for the MVP preview. Run the library smoke with `DRIVE_PREVIEW_SHA` and `DRIVE_LIBRARY_FIXTURE_COUNT=150`. After recording proof, delete the lane Worker, D1 database and analytics site, then confirm removal.
 
-The identity seam is `CoreClient.session`, which returns a trusted opaque `Member.accountId`. Wire the tagged issuer there and construct the library using that ID. Transfers reserve a hidden library entry before contacting storage and publish it after storage confirms completion. Rename and move preserve entry IDs and listing order. D1 updates account storage totals in the same statement as a file entry change. The schema and bindings require Privacy & Legal review before the app uses member data live.
+The identity seam is `CoreClient.session`, which returns a trusted opaque `Member.accountId`. Wire the tagged issuer there and construct the library using that ID. Transfers reserve a hidden library entry before contacting storage and publish it after storage confirms completion. Rename and move preserve entry IDs and listing order. D1 updates account storage totals in the same statement as a file entry change. Before the app uses member data live, the [release evidence](drive-abuse-runbook.md) must cover the schema and bindings, and the Release Reviewer must check it.
 
 
 ## Name search
@@ -55,11 +55,11 @@ To measure the API on a workers.dev site, deploy the `library` environment with 
 
 ## Library transfers
 
-The `transfers` environment uses the versioned `kofra-s3-v0.1.0` client through a private Rust service binding. The web Worker resolves the account from the session and coordinates each upload in a Durable Object keyed by account and entry ID. Pending data consists of metadata, digests and S3 part ETags. Completed object bytes live in S3. Only completed, stored entries can be downloaded through this adapter. The web Worker authorizes the entry before using a 60-second presigned GET to stream an attachment.
+The `transfers` environment uses the pinned `kofra-s3` client through a private Rust service binding. The web Worker resolves the account from the session and coordinates each upload in a Durable Object keyed by account and entry ID. Pending data consists of metadata, digests and S3 part ETags. Completed object bytes live in S3. Only completed, stored entries can be downloaded through this adapter. The web Worker authorizes the entry before using a 60-second presigned GET to stream an attachment.
 
 S3 parts use 5 MiB chunks and files can be up to 256 MiB in this preview. A retry in the same page starts at the last acknowledged byte. To resume from another session, select **Resume upload** in the original folder and choose the original file. The browser checks the accepted chunks against their saved digests before sending the remaining bytes. An upload can be resumed for 24 hours from the initial reservation. Drive then expires the reservation and aborts the upload if it recorded the upload ID. The Core API sweeps the Drive prefix on Kofra and aborts incomplete uploads that began at least 36 hours earlier, including uploads whose initiation response was lost.
 
-The Worker reuses matching content within one member after verifying every part. A reused object stays available until its final library reference expires. Each file retains its own name, download authorization, Trash and export entry, and full size in storage usage. Previously published files keep their original object keys until deletion. After shared objects exist, use a build with reference-aware retention for rollback. The read-only switch stops new writes while keeping downloads and exports available. If an emergency rollback requires an older build, keep `DRIVE_LIFECYCLE_ENABLED=false` for the duration. This pauses scheduled purge, Trash, restore and export until the reference-aware build is restored.
+The Worker reuses matching content within one member after verifying every part. A reused object stays available until its final library reference expires. Each file retains its own name, download authorization, Trash and export entry, and full size in storage usage. Previously published files keep their original object keys until deletion. After shared objects exist, use a build with reference-aware retention for rollback. The read-only switch stops new writes while keeping downloads and exports available. If an emergency rollback requires an older build, choose one that [signs its storage requests](./production-release.md#never-go-back-to-an-unsigned-storage-client) and keep `DRIVE_LIFECYCLE_ENABLED=false` for the duration. This pauses scheduled purge, Trash, restore and export until the reference-aware build is restored.
 
 To run the integration smoke locally, run `worker-build --release -- --locked` in `workers/api/`. From `web/`, run:
 
@@ -111,7 +111,7 @@ Trash shows the deletion deadline for each item and keeps the folder tree and st
 
 The JSON export uses entry IDs and parent IDs to describe the tree. Follow `next` while signed in for every page and resolve each `download` path against the manifest's `origin`. These links grant access to one file each for up to 15 minutes. A fresh export issues new links. The manifest includes retained Trash and omits uncommitted uploads.
 
-Closing a synthetic workspace is permanent and stops edits and uploads. The signed-in member can still download active files and export all retained files for 30 days. Items still in Trash at closure inherit the closure deadline. After that deadline, download and export access end. The scheduled handler deletes entries in bounded batches, confirming storage deletion before removing the final reference to each object. Each enabled run logs a request ID, its scheduled time and aggregate counts. Turning off the flag pauses scheduled deletion. Download deadlines still apply to existing closures. A minimal closure record preserves the write block while the identity still exists. Live closure must be connected to the shared account lifecycle and reviewed by Privacy & Legal.
+Closing a synthetic workspace is permanent and stops edits and uploads. The signed-in member can still download active files and export all retained files for 30 days. Items still in Trash at closure inherit the closure deadline. After that deadline, download and export access end. Each scheduled run deletes every entry that is due, up to 500 entries or five minutes, and confirms storage deletion before removing the final reference to each object. It ends early if storage refuses a whole batch, and the next run tries again. Each enabled run logs a request ID, its scheduled time and aggregate counts. Turning off the flag pauses scheduled deletion. Download deadlines still apply to existing closures. A minimal closure record preserves the write block while the identity still exists. Live closure must be connected to the shared account lifecycle. The [release evidence](drive-abuse-runbook.md) must cover live closure, and the Release Reviewer must check it.
 
 After building both Workers as for transfers, run the focused integration proof from `web/`.
 
@@ -126,9 +126,9 @@ On an isolated site, run `python3 tests/lifecycle_smoke.py prepare`, set only th
 
 The `shares` environment enables `DRIVE_BETA_SHARES_ENABLED` only for the isolated synthetic library site. Apply all D1 migrations to a fresh test database. Use the same setup as transfers with the `driveshares` row slug, an isolated D1 database and mock S3 namespace, and the private Rust API Worker named `ts-riaklo-driveshares-api`. Set the exact test hostname, revision, preview keys and Web Analytics token. Set `DRIVE_ABUSE_OPERATOR_KEY` to a separate random 32-byte URL-safe secret. Delete the site and its resources after recording proof.
 
-Members choose 1 hour, 24 hours, 7 days or 30 days when creating a link. The default is 24 hours. Copy the full URL at creation. Opening it exchanges the key for an HTTP-only cookie and redirects to a key-free URL before rendering HTML and Web Analytics. A folder link follows its current subtree. Moving a file out removes access through that folder link. Trash revokes links to the trashed entries. Workspace closure blocks public access. Owners can revoke current links from **Share links**, including links marked **Disabled by moderation**.
+Members choose 1 hour, 24 hours, 7 days or 30 days when creating a link. The default is 24 hours. Copy the full URL at creation. Opening it exchanges the key for an HTTP-only cookie and redirects to a key-free URL before rendering HTML and Web Analytics. A folder link follows its current subtree. Moving a file out removes access through that folder link. Trash revokes links to the trashed entries. Workspace closure blocks public access. Owners can revoke current links from **Share links**, including links marked **Disabled by moderation** and file links made before `DRIVE_BETA_SHARES_ENABLED` was on.
 
-Moderators use the [abuse inbox and operator endpoint](drive-abuse-runbook.md) for both file and folder links. One `POST /api/operator/abuse` with `{"target":"share","reportId":"<request-id>","disabled":true}` disables the reported link. Use `"target":"file"` for reports about a file to disable it across public shares, private downloads and exports. For reports about a folder itself, disable its share link. Child safety reports have a separate per-link hourly allowance. The response includes the request ID and the per-member count of distinct items with a disable in the retained moderation history. Reports, repeated requests and re-enabling an item do not increase that count. Requests recheck the grant before opening an attachment and after S3 responds. Copies already delivered or downloads already streaming can remain with recipients.
+Moderators use the [abuse inbox and operator endpoint](drive-abuse-runbook.md) for both file and folder links. One `POST /api/operator/abuse` with `{"target":"share","reportId":"<request-id>","disabled":true}` disables the reported link. Use `"target":"file"` for reports about a file to disable it across public shares, private downloads and exports. For reports about a folder itself, disable its share link. Child safety reports have a separate per-link hourly allowance. A visitor who still has the page open can report a link after it was revoked or its file or folder went to Trash. The report names the file only if the link covered it, and the link itself stays closed. A report is not stored if it is sent after the link expired, or after the visitor opened the full URL of an ended link again, because the browser has then dropped the link's key. The response includes the request ID and the per-member count of distinct items with a disable in the retained moderation history or repeat-infringer records. Reports, repeated requests and re-enabling an item do not increase that count. Requests recheck the grant before opening an attachment and after S3 responds. Copies already delivered or downloads already streaming can remain with recipients.
 
 Read-only mode pauses creation of new links. Existing links remain accessible until they expire, the owner revokes them, or a moderator disables them. Owners can still revoke links, visitors can still report them, and moderators can still disable them during rollback.
 
@@ -141,7 +141,7 @@ node tests/transfers_local.mjs --shares
 
 On workers.dev, use `python3 tests/share_smoke.py prepare` with the transfer smoke environment and the moderator secret. The smoke writes an isolated expiry fixture to the ignored `.svelte-kit/` directory. Backdate that synthetic link's `created_at` and `expires_at` in the lane D1, then run `python3 tests/share_smoke.py expired` with the same environment. Remove the local fixture files with the test site.
 
-Privacy & Legal must review the share data, anonymous reports, moderation retention and observability before live member data enters the feature. Keep the release and production flag off until that gate.
+Before live member data enters the feature, the [release evidence](drive-abuse-runbook.md) must cover the share data, anonymous reports, moderation retention and observability, and the Release Reviewer must check it. Keep the release and production flag off until that gate.
 
 ## Paid pilot
 
@@ -197,8 +197,9 @@ refusals. Fill all 20 seats and test a 21st valid invitation. Check the
 refusal reason and request ID on the callback page. Purge one member,
 then confirm a sign-in without a code still fails with an open seat.
 Confirm the unused invitation from the capacity refusal can now take the
-open seat. Production activation and invitation retention require
-Privacy & Legal review before live member data is handled.
+open seat. Before live member data is handled, the
+[release evidence](drive-abuse-runbook.md) must cover production activation and
+invitation retention, and the Release Reviewer must check it.
 
 Use two invited synthetic accounts and a separate browser context for each.
 Sign into Drive through the issuer. Create a distinguishable workspace in each account
@@ -217,6 +218,8 @@ Production sign-in and closure flags are off. Keep the closure consumer and
 cron running for initiated closures if new closure requests are paused.
 Moderation reports, actions and the shares that reports reference follow their
 own retention policy. Account closure preserves those records so open reports
-remain available to moderators. Live handling of member data requires Privacy &
-Legal review, including moderation retention, the closure tombstone and the
-app session's maximum seven-day lifetime.
+remain available to moderators. The closure record of a purged Core account keeps
+only the account ID, with its deletion date set to `0`. Before live handling of member data, the
+[release evidence](drive-abuse-runbook.md) must cover that handling, including
+moderation retention, the closure tombstone and the app session's maximum
+seven-day lifetime. The Release Reviewer must check it.

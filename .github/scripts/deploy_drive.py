@@ -22,6 +22,19 @@ WRANGLER = Path(os.environ.get("DRIVE_WRANGLER", ROOT / "web/node_modules/.bin/w
 WORKERS = {"web": "web", "api": "workers/api", "tail": "workers/telemetry"}
 ENTRIES = {"web": "worker.js", "api": "index.js", "tail": "worker.js"}
 BEACON = b"https://static.cloudflareinsights.com/beacon.min.js"
+# Every Worker in the account that names a rate-limit namespace shares its counters.
+PREVIEW_RATE_LIMITS = {"SIGNIN_RATE_LIMIT": "21209", "SUPPORT_RATE_LIMIT": "21210"}
+PREVIEW_OBJECTS = {"DRIVE_UPLOADS": "TransferUpload", "DRIVE_CORE_SESSIONS": "CoreSession"}
+# Each web binding type: the field that names a binding, all its fields, and the bindings a preview needs.
+PREVIEW_BINDINGS = {
+    "d1_databases": ("binding", {"binding", "database_name", "database_id", "migrations_dir"}, {"DRIVE_LIBRARY"}),
+    "services": ("binding", {"binding", "service"}, {"DRIVE_STORAGE"}),
+    "durable_objects": ("name", {"name", "class_name"}, set(PREVIEW_OBJECTS)),
+    "ratelimits": ("name", {"name", "namespace_id", "simple"}, set(PREVIEW_RATE_LIMITS)),
+}
+PREVIEW_SETTINGS = {"name", "main", "compatibility_date", "compatibility_flags", "workers_dev", "preview_urls",
+                    "routes", "observability", "rules", "find_additional_modules", "vars"}
+PREVIEW_WEB_SETTINGS = PREVIEW_SETTINGS | {"assets", "migrations"} | PREVIEW_BINDINGS.keys()
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -123,16 +136,68 @@ def smoke(origin, sha, rum_token):
     print(f"Web health and HTML smoke passed at {origin} at {sha}.", flush=True)
 
 
+def external_targets(settings, path):
+    """Find nested settings that name something outside the Worker, such as a log destination."""
+    for key, value in settings.items():
+        if isinstance(value, dict):
+            yield from external_targets(value, f"{path}.{key}")
+        elif not isinstance(value, (bool, int, float)):
+            yield f"{path}.{key}"
+
+
+def binding_faults(web):
+    objects = web.get("durable_objects", {}).get("bindings", [])
+    limits = web.get("ratelimits", [])
+    migrations = web.get("migrations", [])
+    for section, (key, fields, required) in PREVIEW_BINDINGS.items():
+        entries = objects if section == "durable_objects" else web.get(section, [])
+        names = [entry.get(key) for entry in entries]
+        yield from (f"{name} is missing" for name in required - set(names))
+        yield from (f"{name} has no isolated value" for name in names if name not in required or names.count(name) > 1)
+        yield from (f"{entry.get(key)} needs exactly {', '.join(sorted(fields))}"
+                    for entry in entries if entry.keys() != fields)
+    for limit in limits:
+        rate = limit.get("simple", {})
+        if (rate.keys() != {"limit", "period"} or type(rate["limit"]) is not int or rate["limit"] < 1
+                or rate["period"] not in (10, 60)):
+            yield f"{limit.get('name')} needs a positive limit and a period of 10 or 60 seconds"
+    created = {name for migration in migrations for name in migration.get("new_sqlite_classes", [])}
+    for entry in objects:
+        expected = PREVIEW_OBJECTS.get(entry.get("name"))
+        if expected and (entry.get("class_name") != expected or expected not in created):
+            yield f"{entry['name']} needs class {expected} from this Worker's migrations"
+    if any("transferred_classes" in migration for migration in migrations):
+        yield "migrations take objects from another Worker"
+    if web["assets"].get("binding") != "ASSETS":
+        yield "ASSETS is missing"
+
+
+def isolate(web, api):
+    """Give a preview its own value for every production setting, or refuse to deploy it."""
+    faults = [f"web {fault}" for fault in binding_faults(web)]
+    for role, settings, allowed in (("web", web, PREVIEW_WEB_SETTINGS), ("api", api, PREVIEW_SETTINGS)):
+        for unused in ("analytics_engine_datasets", "tail_consumers", "triggers"):
+            settings.pop(unused, None)
+        variables = settings["vars"]
+        flags = {name for name, value in variables.items() if value in ("true", "false")}
+        shared = {*(settings.keys() - allowed), *(variables.keys() - flags - {"APP_NAME", "GIT_SHA"}),
+                  *external_targets(settings["observability"], "observability")}
+        faults += [f"{role} {name} has no isolated value" for name in shared]
+        faults += [f"{role} {name} is missing" for name in {"APP_NAME", "GIT_SHA"} - variables.keys()]
+        variables.update(dict.fromkeys(flags, "false"))
+    if faults:
+        raise RuntimeError(f"The preview cannot be isolated from production: {'; '.join(sorted(faults))}")
+    for limit in web["ratelimits"]:
+        limit["namespace_id"] = PREVIEW_RATE_LIMITS[limit["name"]]
+
+
 def stage(config, sha, site_key, rum_token, keep=False):
+    web, api = config["web"], config["api"]
+    isolate(web, api)
     site = f"ts-riaklo-{site_key}"
     for role, settings in config.items():
         settings["name"] = f"{site}-{role}"
-        # Analytics Engine is not needed for this proof. Avoid creating a dataset.
-        settings.pop("analytics_engine_datasets", None)
-        settings.pop("tail_consumers", None)
-        settings.pop("triggers", None)
-    config["web"]["workers_dev"] = config["api"]["workers_dev"] = True
-    web, api = config["web"], config["api"]
+    web["workers_dev"] = api["workers_dev"] = True
     web["services"][0]["service"] = api["name"]
     database = web["d1_databases"][0]
     database["database_name"] = f"{site}-db"
@@ -220,8 +285,9 @@ def main():
         raise RuntimeError("The production Worker requires its Web Analytics token")
     if (config["api"]["vars"]["KOFRA_TENANT_ENABLED"] != "false"
             or config["web"]["vars"]["DRIVE_LIFECYCLE_ENABLED"] != "false"
+            or config["web"]["vars"]["DRIVE_ABUSE_ENABLED"] != "false"
             or config["web"]["vars"]["DRIVE_CORE_SSO_ENABLED"] != "false"):
-        raise RuntimeError("Activating storage, retention or shared sign-in requires the live beta release")
+        raise RuntimeError("Activating storage, retention, abuse handling or shared sign-in requires the live beta release")
     database = config["web"]["d1_databases"][0]
     database_id = str(uuid.UUID(os.environ["DRIVE_PRODUCTION_D1_ID"]))
     _, remote = cf("GET", f"d1/database/{database_id}")

@@ -3,9 +3,9 @@
 # after setup-ci-deps installed Rust and the web app dependencies: builds the
 # bundle and deploys the telemetry, storage and web Workers (deploy_drive.py
 # production). Refuses unless the production environment sets
-# DRIVE_CORE_PROD_LIVE=true and the Workers keep storage, retention and shared
-# sign-in switched off. Credentials come from the production GitHub environment
-# through the step env.
+# DRIVE_CORE_PROD_LIVE=true and the Workers keep storage, retention, abuse
+# handling and shared sign-in switched off. Credentials come from the production
+# GitHub environment through the step env.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { Library, parseLibraryPage } from '../src/lib/server/library.ts';
+import { Lifecycle } from '../src/lib/server/lifecycle.ts';
 import { type Result } from '../src/lib/drive.ts';
 
 const fixture = readFileSync(new URL('./fixtures/library.sql', import.meta.url), 'utf8');
@@ -41,7 +42,7 @@ function setup(t: TestContext) {
       return statements.map((statement) => statement.all());
     }
   } as unknown as D1Database;
-  return { a: new Library(db, memberA), b: new Library(db, memberB), sqlite, log };
+  return { a: new Library(db, memberA), b: new Library(db, memberB), db, sqlite, log };
 }
 
 function value<T>(result: Result<T>): T {
@@ -197,6 +198,25 @@ test('download lookup applies the latest file moderation action within the ownin
   assert.ok(await b.downloadable(input.id, now));
   action.run(memberA, input.id, 0, crypto.randomUUID(), now);
   assert.equal((await a.downloadable(input.id, now))?.objectKey, key);
+});
+
+test('export links stop at the 30-day deadline when the retention sweep is late', async (t) => {
+  const { a, db } = setup(t);
+  const lifecycle = new Lifecycle(db, memberA);
+  const input = { id: id(7), parent: null, name: 'Late sweep.txt', size: 20 };
+  value(await a.reserve(input, crypto.randomUUID()));
+  value(await a.publish(input.id));
+  const minute = 60 * 1000;
+  const deadline = Date.now() + 30 * 24 * 60 * minute;
+
+  value(await lifecycle.trash(input.id));
+  assert.ok(await lifecycle.exportFile(input.id, deadline - minute));
+  assert.equal(await lifecycle.exportFile(input.id, deadline + minute), null);
+
+  value(await lifecycle.restore(input.id));
+  await lifecycle.close();
+  assert.ok(await lifecycle.exportFile(input.id, deadline - minute));
+  assert.equal(await lifecycle.exportFile(input.id, deadline + minute), null);
 });
 
 test('pending upload capacity is shared across folders and scoped to the account', async (t) => {

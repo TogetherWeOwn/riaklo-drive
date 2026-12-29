@@ -76,7 +76,7 @@ export default {
         throw new Error(failure);
       }
       const [summary, closures] = await (async () => {
-        const closures = await receiveCoreClosures(env, db, signals).catch(() => {
+        const closures = await receiveCoreClosures(env, db, signals, event.scheduledTime).catch(() => {
           console.error({ ...log, error: 'closure_poll_failed' });
           return false as const;
         });
@@ -112,6 +112,9 @@ export default {
     headers.set('x-request-id', requestId);
     headers.set('cache-control', 'no-cache');
     const url = new URL(request.url);
+    // A page that sends no-referrer posts its native forms with `Origin: null`.
+    // Page script cannot set Sec-Fetch-Site, so same-origin still proves the form is ours.
+    if (headers.get('origin') === 'null' && headers.get('sec-fetch-site') === 'same-origin') headers.set('origin', url.origin);
     let pathname = url.pathname;
     try {
       pathname = decodeURI(pathname);
@@ -123,7 +126,7 @@ export default {
     try {
       if (cleanup) {
         response = cleanup;
-      } else if (publicShare && request.method === 'POST' && request.headers.get('origin') !== url.origin) {
+      } else if (publicShare && request.method === 'POST' && headers.get('origin') !== url.origin) {
         response = requestFailure('Report could not be submitted', 403);
       } else {
         const resolved: Response = await app.fetch(new Request(request, { headers }), env);
@@ -159,7 +162,7 @@ export default {
     }
     response.headers.set('x-request-id', requestId);
     if (env.GIT_SHA) response.headers.set('x-app-revision', env.GIT_SHA);
-    // Native workspace forms need their same-origin Origin header.
+    // Native forms work under either policy, so a new page needs no entry here.
     response.headers.set('referrer-policy', ['/', '/data', '/search'].includes(pathname) ? 'same-origin' : 'no-referrer');
     if (publicShare) response.headers.set('x-robots-tag', 'noindex, nofollow');
     if (pathname.startsWith('/auth/') || publicShare || pathname === '/links' || pathname.startsWith('/sharing/') || pathname.startsWith('/api/operator/')) {

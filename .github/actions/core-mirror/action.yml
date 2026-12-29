@@ -11,8 +11,8 @@ runs:
         name: riaklo-mirror
         path: ${{ runner.temp }}/riaklo-mirror
 
-    # Cargo.toml pins suite-core and kofra-s3 by tag and web/package-lock.json pins
-    # suite-web-shell by commit, both from the private core repository. Every URL form
+    # Cargo.toml pins suite-core by tag and kofra-s3 by commit, and web/package-lock.json
+    # pins suite-web-shell by commit, all from the private core repository. Every URL form
     # they use is rewritten to the local bare mirror.
     - name: Rewrite core URLs to the mirror
       shell: bash

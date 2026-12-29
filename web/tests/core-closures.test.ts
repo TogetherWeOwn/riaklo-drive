@@ -81,7 +81,7 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
     assert.equal(body.get('id'), delivery.id);
     assert.equal(body.get('phase'), delivery.phase);
     assert.equal(sqlite.prepare('SELECT delete_after FROM drive_closures WHERE account_id = ?')
-      .get(account)?.delete_after, cutoff * 1000);
+      .get(account)?.delete_after, delivery.phase === 'purge' ? 0 : delivery.delete_after * 1000);
     if (delivery.phase === 'purge') {
       const findInvite = sqlite.prepare('SELECT id FROM drive_invitations WHERE id = ?');
       assert.equal(findInvite.get(invite.id), undefined);
@@ -97,7 +97,7 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
     acknowledgments.push(delivery.phase);
     return new Response(null, { status: 204 });
   });
-  const poll = (configured = env) => receiveCoreClosures(configured, db, new Signals());
+  const poll = (configured = env, now?: number) => receiveCoreClosures(configured, db, new Signals(), now);
   assert.equal(await poll({ ...env, DRIVE_LIFECYCLE_ENABLED: 'false' }), undefined);
   assert.equal(fetch.mock.callCount(), 0);
 
@@ -112,6 +112,11 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
   assert.deepEqual(acknowledgments, ['window']);
 
   sqlite.prepare('DELETE FROM drive_entries WHERE account_id = ?').run(account);
+  const early = await poll();
+  assert.ok(early);
+  await early();
+  assert.deepEqual(acknowledgments, ['window']);
+  delivery.delete_after = Math.floor(Date.now() / 1000);
   const confirm = await poll();
   assert.ok(confirm);
   await confirm();
@@ -149,7 +154,7 @@ test('Drive records closure windows with sign-in paused and acknowledges purge a
   assert.deepEqual(sqlite.prepare('SELECT id FROM drive_invitations').all().map(row => row.id), [unassigned.id]);
   const restrictions = () => sqlite.prepare('SELECT target FROM drive_disabled ORDER BY target').all().map(row => row.target);
   assert.deepEqual(restrictions(), ['account', 'file', 'share']);
-  assert.ok((await new Abuse(db).moderate('account', restricted, restricted, false, 'new-enable'))?.changed);
+  assert.ok((await new Abuse(db).moderate('account', restricted, restricted, false, { actor: 'fixture-staff', requestId: 'new-enable' }))?.changed);
   assert.deepEqual(restrictions(), ['file', 'share']);
   sqlite.prepare('DELETE FROM drive_entries WHERE account_id = ? AND id = ?').run(restricted, entry);
   assert.deepEqual(restrictions(), ['share']);
