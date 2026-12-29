@@ -50,15 +50,18 @@ if (lifecycle || beta || shares) {
         if (url.searchParams.has('fixtureStorageUnavailable')) {
           env = { ...env, DRIVE_STORAGE: { fetch: () => new Response(null, { status: 503 }) } };
         }
+        const exportSigningRoute = url.pathname === '/api/export' || url.pathname === '/api/export/download';
+        if (env.DRIVE_EXPORT_KEY !== undefined && !exportSigningRoute) {
+          const { DRIVE_EXPORT_KEY: _, ...withoutExportKey } = env;
+          env = withoutExportKey;
+        }
         if (url.pathname !== '/__scheduled') {
           return withEnv(env, () => app.fetch(request, env, ctx));
         }
-        // Export links need this key. The retention sweep must run without it.
-        env = { ...env, DRIVE_EXPORT_KEY: undefined };
         const deferred = [];
-        const scheduled = app.scheduled({ scheduledTime: Date.now() }, env, {
+        const scheduled = withEnv(env, () => app.scheduled({ scheduledTime: Date.now() }, env, {
           waitUntil(task) { deferred.push(task); }
-        });
+        }));
         return Promise.all([scheduled, ...deferred]).then(
           () => new Response(null, { status: 204 }),
           (error) => new Response(error.message, { status: 500 })
