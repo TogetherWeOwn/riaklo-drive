@@ -2,9 +2,10 @@
   import { enhance, type SubmitFunction } from '$app/forms';
   import { navigating, page } from '$app/state';
   import { tick } from 'svelte';
-  import { invalidateAll } from '$app/navigation';
+  import { afterNavigate, invalidateAll } from '$app/navigation';
   import type { Entry, UploadInput } from '#lib/drive.ts';
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '#lib/upload.ts';
+  import { lostReply, refreshIfReachable } from '#lib/lost-reply.ts';
   import RequestReference from '#lib/RequestReference.svelte';
   import { bytes } from '#lib/format.ts';
   import { canView, viewPath } from '#lib/view-names.ts';
@@ -32,7 +33,8 @@
   let uploadButton = $state<HTMLButtonElement>();
   let canRetry = $state(false);
   let handledDialogErrorId = $state<string>();
-  let dialogError = $state<{ message: string; requestId: string }>();
+  let dialogError = $state<{ message: string; requestId: string; local?: boolean }>();
+  let changeError = $state<ReturnType<typeof lostReply>>();
   let uploadProblem = $state<{ message: string; requestId: string; local: boolean; retryFiles: boolean }>();
   const listing = $derived(data.workspace?.listing);
   const transfers = $derived(data.workspace?.mode === 'transfers' ? data.workspace.listing : null);
@@ -76,6 +78,11 @@
     submitting = true;
     return async ({ result, update }) => {
       try {
+        if (result.type === 'error') {
+          dialogError = lostReply(result.error);
+          await refreshIfReachable();
+          return;
+        }
         if (result.type === 'failure' && typeof result.data?.message === 'string' && typeof result.data.requestId === 'string') {
           handledDialogErrorId = result.data.requestId;
           dialogError = { message: result.data.message, requestId: result.data.requestId };
@@ -88,13 +95,23 @@
     };
   };
 
-  const submitRowAction: SubmitFunction = ({ submitter }) => async ({ result, update }) => {
-    const hadFocus = document.activeElement === submitter;
-    await update();
-    if (result.type === 'success' && hadFocus && !submitter?.isConnected && document.activeElement === document.body) {
-      heading?.focus();
-    }
+  const submitChange: SubmitFunction = ({ submitter }) => {
+    changeError = undefined;
+    return async ({ result, update }) => {
+      const hadFocus = document.activeElement === submitter;
+      if (result.type === 'error') {
+        changeError = lostReply(result.error);
+        await refreshIfReachable();
+      } else {
+        await update();
+      }
+      if ((result.type === 'success' || result.type === 'error') && hadFocus && !submitter?.isConnected && document.activeElement === document.body) {
+        heading?.focus();
+      }
+    };
   };
+
+  afterNavigate(() => { changeError = undefined; });
 
   const submitSignIn: SubmitFunction = ({ cancel, controller }) => {
     if (signingIn) {
@@ -158,6 +175,7 @@
     status = '';
     uploadStatus = !current.ticket ? 'Preparing upload.' : current.sent === current.file.size ? 'Saving file.' : 'Sending file data.';
     uploadProblem = undefined;
+    let answered = true;
     try {
       let refreshReservation = !!library?.quota && !current.ticket;
       let milestone = Math.floor(current.sent / Math.max(current.file.size, 1) * 4);
@@ -182,6 +200,7 @@
       status = `Uploaded ${file.name}.`;
     } catch (error) {
       const response = error instanceof UploadError ? error : null;
+      answered = !!response && response.status > 0 && response.status < 500;
       canRetry = !response || response.status === 0 || response.problem === 'incomplete' ||
         (response.problem === 'quota' && !!current.ticket) ||
         (response.status >= 500 && response.problem !== 'readOnly');
@@ -203,7 +222,8 @@
     } finally {
       uploadStatus = '';
     }
-    if (library?.quota || !attempt) {
+    // A refresh that fails replaces this page, and the chosen file and Retry upload are lost with it.
+    if (!attempt || (library?.quota && answered)) {
       await invalidateAll().catch((error: unknown) => {
         if (!uploadProblem) showUploadError(error, 'refresh');
       });
@@ -388,7 +408,7 @@
       </header>
 
       {#if moving}
-        <form class="transfer" method="POST" action={actionUrl('move')} use:enhance aria-labelledby="move-title">
+        <form class="transfer" method="POST" action={actionUrl('move')} use:enhance={submitChange} aria-labelledby="move-title">
           <div><strong id="move-title">Move {moving.name}</strong><p>Open a folder or choose this location.</p></div>
           <input type="hidden" name="id" value={moving.id} />
           <input type="hidden" name="folder" value={folder ?? ''} />
@@ -421,15 +441,17 @@
       {@render uploadNotice()}
       <div role="status">{#if uploadStatus || status}<p class="notice">{uploadStatus || status}</p>{/if}</div>
       <div role="status">
-        {#if form && form.action !== 'signIn' && !form.requestId}<p class="notice">{form.message}</p>{/if}
+        {#if form && form.action !== 'signIn' && !form.requestId && !changeError}<p class="notice">{form.message}</p>{/if}
       </div>
       <div role="alert">
-        {#if form?.requestId && form.requestId !== handledDialogErrorId}
+        {#if changeError}
+          <p class="notice error">{changeError.message} <small><RequestReference requestId={changeError.requestId} local={changeError.local} /></small></p>
+        {:else if form?.requestId && form.requestId !== handledDialogErrorId}
           <p class="notice error">{form.message} <small><RequestReference requestId={form.requestId} /></small></p>
         {/if}
       </div>
       {#each (writable ? uploads?.pendingUploads ?? [] : []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
-        <form class="transfer pending" method="POST" action={actionUrl('discard')} use:enhance>
+        <form class="transfer pending" method="POST" action={actionUrl('discard')} use:enhance={submitChange}>
           <div><strong>{pending.name}</strong><p>Upload pending · {bytes(pending.size)} reserved</p></div>
           <input type="hidden" name="id" value={pending.id} />
           <div class="actions">
@@ -482,7 +504,7 @@
                       {:else if writable}
                         <a class="plain" aria-label={'Move ' + entry.name} href={folderUrl(folder, entry.id)}>Move</a>
                         {#if library?.lifecycle}
-                          <form method="POST" action={actionUrl('trash')} use:enhance={submitRowAction}>
+                          <form method="POST" action={actionUrl('trash')} use:enhance={submitChange}>
                             <input type="hidden" name="id" value={entry.id} />
                             <button type="submit" class="plain" aria-label={'Move to Trash: ' + entry.name}>Move to Trash</button>
                           </form>
@@ -545,7 +567,7 @@
         {/if}
         <div role="alert">
           {#if dialogError}
-            <p class="notice error">{dialogError.message} <small><RequestReference requestId={dialogError.requestId} /></small></p>
+            <p class="notice error">{dialogError.message} <small><RequestReference requestId={dialogError.requestId} local={dialogError.local} /></small></p>
           {/if}
         </div>
         <div class="actions dialog-actions">
