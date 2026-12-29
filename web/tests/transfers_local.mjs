@@ -47,7 +47,19 @@ if (lifecycle || beta || shares) {
         if (url.searchParams.has('fixtureBetaSharesOff')) env = { ...env, DRIVE_BETA_SHARES_ENABLED: 'false' };
         if (url.searchParams.has('fixtureSearchOff')) env = { ...env, DRIVE_SEARCH_ENABLED: 'false' };
         if (url.searchParams.has('fixtureReadOnly')) env = { ...env, DRIVE_READ_ONLY: 'true' };
-        if (url.searchParams.has('fixtureStorageUnavailable')) {
+        const outage = url.searchParams.get('fixtureStorageUnavailable');
+        if (outage === 'fetch') {
+          const storage = env.DRIVE_STORAGE;
+          env = {
+            ...env,
+            DRIVE_STORAGE: {
+              async fetch(input, init) {
+                const response = await storage.fetch(input, init);
+                return response.ok ? Response.json('://storage-outage.invalid') : response;
+              }
+            }
+          };
+        } else if (outage !== null) {
           env = { ...env, DRIVE_STORAGE: { fetch: () => new Response(null, { status: 503 }) } };
         }
         const exportSigningRoute = url.pathname === '/api/export' || url.pathname === '/api/export/download';

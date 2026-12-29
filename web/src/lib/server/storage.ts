@@ -1,4 +1,4 @@
-import { ok, problem } from '../drive.ts';
+import { ok, problem, type Result } from '../drive.ts';
 import type { ByteRange } from './download';
 
 const serviceUrl = 'https://storage.internal/objects/';
@@ -49,7 +49,9 @@ export class Storage {
     await this.request<null>(objectKey, 'DELETE');
   }
 
-  async download(row: { objectKey: string; name: string; size: number }, range?: ByteRange) {
+  async download(
+    row: { objectKey: string; name: string; size: number }, range?: ByteRange
+  ): Promise<Result<{ name: string; body: ReadableStream<Uint8Array> | null; size: number }, 'downloadUnavailable'>> {
     try {
       const url = await this.request<string>(row.objectKey, 'GET');
       // Keep the upstream bearer URL and object location inside the Worker.
