@@ -3,7 +3,7 @@
   import { navigating, page } from '$app/state';
   import { tick } from 'svelte';
   import { afterNavigate, beforeNavigate, invalidateAll } from '$app/navigation';
-  import type { Entry, UploadInput } from '#lib/drive.ts';
+  import type { Entry, Quota, UploadInput } from '#lib/drive.ts';
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '#lib/upload.ts';
   import { lostReply, refreshIfReachable } from '#lib/lost-reply.ts';
   import RequestReference from '#lib/RequestReference.svelte';
@@ -41,8 +41,10 @@
   const transfers = $derived(data.workspace?.mode === 'transfers' ? data.workspace.listing : null);
   const library = $derived(data.workspace?.mode === 'library' ? data.workspace : null);
   const uploads = $derived(transfers ?? library?.uploads);
-  const remaining = $derived(library?.quota
-    ? Math.max(0, library.quota.limit - library.quota.used - library.quota.reserved) : null);
+  let startQuota = $state.raw<Quota>();
+  // A start reply and a page refresh can arrive in either order. Show the one the database read last.
+  const quota = $derived(library?.quota && startQuota && startQuota.readAt > library.quota.readAt ? startQuota : library?.quota);
+  const remaining = $derived(quota ? Math.max(0, quota.limit - quota.used - quota.reserved) : null);
   const moving = $derived(library?.moving);
   const writable = $derived(!data.readOnly && !library?.closure);
   const folder = $derived(listing?.path.at(-1)?.id ?? null);
@@ -186,9 +188,7 @@
     status = '';
     uploadStatus = !current.ticket ? 'Preparing upload.' : current.sent === current.file.size ? 'Saving file.' : 'Sending file data.';
     uploadProblem = undefined;
-    let answered = true;
     try {
-      let refreshReservation = !!library?.quota && !current.ticket;
       let milestone = Math.floor(current.sent / Math.max(current.file.size, 1) * 4);
       const file = await uploadFile(current, (count) => {
         sent = count;
@@ -201,17 +201,13 @@
         } else if (uploadStatus === 'Preparing upload.') {
           uploadStatus = 'Sending file data.';
         }
-        if (refreshReservation) {
-          refreshReservation = false;
-          void invalidateAll().catch(() => {});
-        }
+        startQuota = current.ticket?.quota;
       });
       attempt = undefined;
       transfer = 'idle';
       status = `Uploaded ${file.name}.`;
     } catch (error) {
       const response = error instanceof UploadError ? error : null;
-      answered = !!response && response.status > 0 && response.status < 500;
       canRetry = !response || response.status === 0 || response.problem === 'incomplete' ||
         (response.problem === 'quota' && !!current.ticket) ||
         (response.status >= 500 && response.problem !== 'readOnly');
@@ -233,8 +229,8 @@
     } finally {
       uploadStatus = '';
     }
-    // A refresh that fails replaces this page, and the chosen file and Retry upload are lost with it.
-    if (!attempt || (library?.quota && answered)) {
+    // While the attempt lives, a refresh that fails would replace this page and lose the chosen file with it.
+    if (!attempt) {
       await invalidateAll().catch((error: unknown) => {
         if (!uploadProblem) showUploadError(error, 'refresh');
       });
@@ -361,12 +357,12 @@
           <meter aria-labelledby="storage-heading" value={transfers.quota.used + transfers.quota.reserved} max={transfers.quota.limit}></meter>
           <p>{bytes(transfers.quota.used)} of {bytes(transfers.quota.limit)} used</p>
           {#if transfers.quota.reserved}<p>{bytes(transfers.quota.reserved)} reserved</p>{/if}
-        {:else if library?.quota && remaining !== null}
-          {#if library.quota.limit > 0}
-            <meter aria-labelledby="storage-heading" value={library.quota.limit - remaining} max={library.quota.limit}></meter>
+        {:else if quota && remaining !== null}
+          {#if quota.limit > 0}
+            <meter aria-labelledby="storage-heading" value={quota.limit - remaining} max={quota.limit}></meter>
           {/if}
-          <p data-storage-bytes={library.quota.used}>{bytes(library.quota.used, 1000)} used</p>
-          <p role="status" data-storage-remaining={remaining}>{bytes(remaining, 1000)} of {bytes(library.quota.limit, 1000)} available</p>
+          <p data-storage-bytes={quota.used}>{bytes(quota.used, 1000)} used</p>
+          <p role="status" data-storage-remaining={remaining}>{bytes(remaining, 1000)} of {bytes(quota.limit, 1000)} available</p>
         {:else if library}
           <p data-storage-bytes={library.listing.used}>{bytes(library.listing.used)} used</p>
           {#if library.quotaErrorId}

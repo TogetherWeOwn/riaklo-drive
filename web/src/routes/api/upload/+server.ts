@@ -27,5 +27,9 @@ export const POST: RequestHandler = async (event) => {
       (input.parent !== null && (typeof input.parent !== 'string' || !validId(input.parent)))) {
     return reply(problem('invalid'), event);
   }
-  return reply(await session.uploads.beginUpload({ id: input.id, parent: input.parent, name: input.name, size: input.size }), event);
+  const result = await session.uploads.beginUpload({ id: input.id, parent: input.parent, name: input.name, size: input.size });
+  if (!result.ok || session.mode !== 'library') return reply(result, event);
+  // Refresh storage in the start reply without reloading the page that owns the File.
+  const quota = await session.uploads.quota();
+  return reply({ ok: true, value: { ...result.value, ...(quota?.ok ? { quota: quota.value } : {}) } }, event);
 };

@@ -61,6 +61,10 @@ export async function receiveCoreClosures(env: WorkerEnv, db: D1Database, signal
           undated = true;
           continue;
         }
+        // Core sends nothing more once this is acknowledged. The account ID alone blocks its reuse.
+        const { meta } = await db.prepare('UPDATE drive_closures SET delete_after = 0 WHERE account_id = ?')
+          .bind(event.accountId).run();
+        signals.d1(meta);
       }
       const acknowledgment = await coreRequest(issuer, path + '/ack', {
         headers, method: 'POST', body: new URLSearchParams({ id: event.id, phase: event.phase })

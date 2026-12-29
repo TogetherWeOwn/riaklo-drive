@@ -38,6 +38,19 @@ try {
       }, { times: 1 });
       return () => context.setOffline(false);
     },
+    // Issue #118: the connection dropped while the page refreshed itself during an upload.
+    async refresh({ context, page }) {
+      const drop = async (route) => {
+        await context.setOffline(true);
+        await route.abort();
+      };
+      await page.route('**/__data.json*', drop);
+      await page.route('**/api/upload/*/2', drop);
+      return async () => {
+        await page.unrouteAll({ behavior: 'wait' });
+        await context.setOffline(false);
+      };
+    },
     async database({ page }) {
       await page.route('**/api/upload/*/2', async (route) => {
         await db.prepare('ALTER TABLE drive_entries RENAME TO drive_entries_away').run();
@@ -49,16 +62,73 @@ try {
   for (const [outage, begin] of Object.entries(outages)) {
     const session = await open();
     const { context, page } = session;
+    const available = page.locator('[data-storage-remaining]');
+    const before = Number(await available.getAttribute('data-storage-remaining'));
     const end = await begin(session);
     const name = `Lost ${outage}.txt`;
     await upload(page, name, 6 * 1024 * 1024);
     await page.getByRole('alert').filter({ hasText: 'Select Retry upload to continue.' }).waitFor();
     await page.waitForLoadState('networkidle');
+    assert.equal(Number(await available.getAttribute('data-storage-remaining')), before - 6 * 1024 * 1024);
     await end();
     await page.getByRole('button', { name: 'Retry upload' }).click();
     await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
     const { results } = await db.prepare('SELECT size, pending_size AS pending FROM drive_entries WHERE name = ?').bind(name).all();
     assert.deepEqual(results, [{ size: 6 * 1024 * 1024, pending: null }]);
+    await context.close();
+  }
+
+  // A rename refreshes the page while the reply that starts an upload is on its way. The later figure must win in both orders.
+  for (const order of ['reservation first', 'refresh first']) {
+    const { context, page } = await open();
+    const available = page.locator('[data-storage-remaining]');
+    const remaining = async () => Number(await available.getAttribute('data-storage-remaining'));
+    const folder = `Order ${order}`;
+    await page.getByRole('button', { name: 'New folder' }).click();
+    await page.getByLabel('Name', { exact: true }).fill(folder);
+    await page.getByRole('button', { name: 'Create folder' }).click();
+    await page.getByRole('link', { name: folder, exact: true }).waitFor();
+    const before = await remaining();
+    const size = 6 * 1024 * 1024;
+    let taken = size;
+
+    const waiting = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route('**/api/upload', async (route) => {
+      const response = order === 'reservation first' ? await route.fetch() : undefined;
+      waiting.resolve();
+      await release.promise;
+      await (response ? route.fulfill({ response }) : route.continue());
+    }, { times: 1 });
+    const lastPart = Promise.withResolvers();
+    const lastPartSent = Promise.withResolvers();
+    await page.route('**/api/upload/*/2', async (route) => {
+      lastPartSent.resolve();
+      await lastPart.promise;
+      await route.continue();
+    });
+    await upload(page, `${order}.txt`, size);
+    await waiting.promise;
+
+    if (order === 'reservation first') {
+      const other = await open();
+      await upload(other.page, 'Other tab.txt', 1024);
+      await other.page.getByRole('status').filter({ hasText: 'Uploaded Other tab.txt.' }).waitFor();
+      await other.context.close();
+      taken += 1024;
+    }
+    await page.getByRole('button', { name: `Rename ${folder}` }).click();
+    await page.getByLabel('Name', { exact: true }).fill(`${folder} renamed`);
+    await page.getByRole('button', { name: 'Save name' }).click();
+    await page.getByRole('link', { name: `${folder} renamed`, exact: true }).waitFor();
+    assert.equal(await remaining(), order === 'reservation first' ? before - taken : before, `${order}: after the refresh`);
+
+    release.resolve();
+    await lastPartSent.promise;
+    assert.equal(await remaining(), before - taken, `${order}: after the start reply`);
+    lastPart.resolve();
+    await page.getByRole('status').filter({ hasText: `Uploaded ${order}.txt.` }).waitFor();
+    assert.equal(await remaining(), before - taken, `${order}: after the upload`);
     await context.close();
   }
 
