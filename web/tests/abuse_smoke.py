@@ -46,6 +46,9 @@ credential = share + "?" + link.query
 assert link.scheme + "://" + link.netloc == base
 assert share.startswith("/share/") and re.fullmatch(r"key=[a-f0-9]{64}", link.query)
 owner_form(manage + "?/create", 409)
+# Read-only mode pauses new links but still leads the owner to one they want to withdraw.
+assert manage.encode() in owner("/?fixtureReadOnly", html=True)[0]
+assert b"Revoke link" in owner(manage + "?fixtureReadOnly", html=True)[0]
 guest(share, 404, html=True)
 guest(share + "/download", 404)
 _, redirect = guest(credential, 303, html=True)
@@ -67,8 +70,12 @@ assert "noindex" in alias_redirect["X-Robots-Tag"]
 _, alias_page = guest(alias_redirect["Location"], html=True)
 assert "noindex" in alias_page["X-Robots-Tag"]
 
-guest(share + "?/report", 403, method="POST", body=b"reason=child-safety", html=True,
-      content="application/x-www-form-urlencoded", origin="https://elsewhere.test")
+for origin, fetch_site in (("https://elsewhere.test", None), ("null", "same-site"), ("null", None)):
+    extra = {"Sec-Fetch-Site": fetch_site} if fetch_site is not None else None
+    guest(share + "?/report", 403, method="POST", body=b"reason=child-safety", html=True,
+          content="application/x-www-form-urlencoded", origin=origin, extra_headers=extra)
+    owner(manage + "?/create", 403, method="POST", body=b"", html=True,
+          content="application/x-www-form-urlencoded", origin=origin, extra_headers=extra)
 report(share + "?/report", 400, reason="bad")
 receipt, headers = report(share + "?/report", reason="child-safety")
 report_id = headers["x-request-id"]

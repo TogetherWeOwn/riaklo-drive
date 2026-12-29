@@ -29,7 +29,9 @@ export function accountId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
 
-export function deadline(value: unknown): value is number {
+export type UnixSeconds = number & { readonly __unit: 'unix_seconds' };
+
+export function deadline(value: unknown): value is UnixSeconds {
   return typeof value === 'number' && Number.isSafeInteger(value * 1000) && Number.isInteger(value) && value > 0;
 }
 

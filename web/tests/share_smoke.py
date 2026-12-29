@@ -133,6 +133,11 @@ if local_read_only:
     # The abuse-only preview must never serve a file or folder link from the beta.
     view(guest, folder_path + "?fixtureBetaSharesOff", 404)
     guest(folder_path + "/download/" + shared + "?fixtureBetaSharesOff", 404)
+    # A database error while a link opens must not make a good link look withdrawn.
+    _, unlucky, _ = browser(base)
+    unlucky(direct + "&fixtureLibraryUnavailable", 303, html=True)
+    assert b"This shared item is unavailable." not in view(unlucky, direct_path + "?fixtureLibraryUnavailable", 500)
+    view(unlucky, direct_path)
 assert f"Private parent {suffix}".encode() not in view(guest, folder_path)
 assert f"Shared file {suffix}".encode() in view(guest, folder_path + "?item=" + nested)
 assert f"Other member same ID {suffix}".encode() not in view(guest, folder_path + "?item=" + shared)
@@ -185,16 +190,34 @@ view(guest, expiry)
 expiry_fixture.write_text(expiry.rsplit("/", 1)[1] + "\n")
 expiry_fixture.with_suffix(".cookie").write_text(expiry + "\n" + outside + "\n" + expiry_url.split("?key=")[1] + "\n")
 
+# The owner finds and withdraws a file link made before folder sharing in the same list.
+older_name = f"Older link {suffix}"
+page, _ = manage(f"/sharing/{upload(owner, older_name, None)}?/create")
+older_url = html.unescape(re.search(rb'id="public-link"[^>]+value="([^"]+)"', page)[1].decode())
+older = open_link(guest, older_url.removeprefix(base), 604800)
+view(guest, older)
+assert older_name.encode() in owner("/links", html=True)[0]
+other_manage("/links?/revoke", 404, id=older.rsplit("/", 1)[1])
+guest(older + "/download")
+manage("/links?/revoke", id=older.rsplit("/", 1)[1])
+assert older_name.encode() not in owner("/links", html=True)[0]
+view(guest, older, 404)
+guest(older + "/download", 404)
+
 _, attacker, _ = browser(base)
 view(attacker, folder_path, 404)
 attacker(folder_path + "?key=" + "0" * 64, 303)
 view(attacker, folder_path, 404)
 admin(other, status=404, auth=None)
 admin(other, {"target": "file", "disabled": True, "reportId": str(uuid.uuid4())}, status=404, auth=None)
-rejected, headers = guest(folder_path + "?/report&item=" + shared, 403, method="POST",
-                          body=b"reason=copyright", content="application/x-www-form-urlencoded",
-                          origin="https://elsewhere.test", html=False)
-assert headers["x-request-id"].encode() in rejected
+for origin, fetch_site in (("https://elsewhere.test", None), ("null", "same-site"), ("null", None)):
+    extra = {"Sec-Fetch-Site": fetch_site} if fetch_site is not None else None
+    rejected, headers = guest(folder_path + "?/report&item=" + shared, 403, method="POST",
+                              body=b"reason=copyright", content="application/x-www-form-urlencoded",
+                              origin=origin, html=False, extra_headers=extra)
+    assert headers["x-request-id"].encode() in rejected
+    owner("/links?/create", 403, method="POST", body=urllib.parse.urlencode({"id": shared}).encode(),
+          content="application/x-www-form-urlencoded", html=True, origin=origin, extra_headers=extra)
 report(folder_path + "?/report&item=" + shared, 400, reason="fabricated")
 page, headers = report(folder_path + "?/report&item=" + shared, reason="copyright")
 assert b"Report received." in page
