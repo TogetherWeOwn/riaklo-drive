@@ -6,6 +6,10 @@ import type { TransferUpload } from './transfer-upload';
 export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const PAGE_SIZE = 50;
 const PURGE_LIMIT = 10;
+// Entries must go on the day they are due, so an hourly sweep keeps claiming batches.
+// Both limits stay well inside what one scheduled run may call and how long it may take.
+const PURGE_BATCHES = 50;
+const PURGE_TIME_MS = 5 * 60 * 1000;
 
 export function trashCutoff(now: number, deleteAfter?: number) {
   // Closing preserves the Trash that was still eligible for recovery at close.
@@ -147,12 +151,38 @@ export class Lifecycle {
 export async function purgeExpired(
   db: D1Database, storage: Storage, uploads: DurableObjectNamespace<TransferUpload>, now: number, signals = new Signals()
 ) {
+  const started = Date.now();
+  let processed = 0;
+  let failures = 0;
+  for (let batch = 0; batch < PURGE_BATCHES && Date.now() - started < PURGE_TIME_MS; batch++) {
+    const purged = await purgeBatch(db, storage, uploads, now, signals);
+    processed += purged.processed;
+    failures += purged.failures;
+    // Nothing is left to claim, or storage refused the whole batch.
+    if (purged.failures === purged.processed) break;
+  }
+  // Empty workspaces can still have a usage row, including after a pending upload is discarded.
+  const usage = await db.prepare(`
+    DELETE FROM drive_usage WHERE account_id IN (
+      SELECT c.account_id FROM drive_closures c JOIN drive_usage u ON u.account_id = c.account_id
+      WHERE c.delete_after <= ?1
+        AND NOT EXISTS (SELECT 1 FROM drive_entries e WHERE e.account_id = c.account_id)
+      ORDER BY c.delete_after, c.account_id LIMIT ?2
+    )
+  `).bind(now, PURGE_LIMIT).run();
+  signals.d1(usage.meta);
+  return { processed, failures, usageRowsRemoved: usage.meta.changes };
+}
+
+async function purgeBatch(
+  db: D1Database, storage: Storage, uploads: DurableObjectNamespace<TransferUpload>, now: number, signals: Signals
+) {
   // Select whole-account expiry by the persisted closure, never by caller-supplied entry IDs.
-  // Already-claimed entries stay claimed and can be retried after any interruption.
+  // Already-claimed entries stay claimed and can be retried by a later sweep after any interruption.
   // Alternate fresh work and retries so either group can make progress under load.
   const { results, meta } = await db.prepare(`
     WITH eligible AS (
-      SELECT account_id, id, purge_attempt_at FROM drive_entries WHERE purge_attempt_at IS NOT NULL
+      SELECT account_id, id, purge_attempt_at FROM drive_entries WHERE purge_attempt_at < ?1
       UNION ALL
       SELECT e.account_id, e.id, NULL FROM drive_closures c
         JOIN drive_entries e ON e.account_id = c.account_id
@@ -211,15 +241,5 @@ export async function purgeExpired(
       failures++;
     }
   }
-  // Empty workspaces can still have a usage row, including after a pending upload is discarded.
-  const usage = await db.prepare(`
-    DELETE FROM drive_usage WHERE account_id IN (
-      SELECT c.account_id FROM drive_closures c JOIN drive_usage u ON u.account_id = c.account_id
-      WHERE c.delete_after <= ?1
-        AND NOT EXISTS (SELECT 1 FROM drive_entries e WHERE e.account_id = c.account_id)
-      ORDER BY c.delete_after, c.account_id LIMIT ?2
-    )
-  `).bind(now, PURGE_LIMIT).run();
-  signals.d1(usage.meta);
-  return { processed: results.length, failures, usageRowsRemoved: usage.meta.changes };
+  return { processed: results.length, failures };
 }

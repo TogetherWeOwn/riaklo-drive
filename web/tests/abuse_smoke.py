@@ -119,6 +119,8 @@ guest(share + "/download")
 owner_form(manage + "?/revoke", 303, shareId=case["shareId"])
 _, headers = guest(share + "/download", 404)
 assert "noindex" in headers["X-Robots-Tag"]
+# A visitor who still has the page open can report the withdrawn link.
+assert b"Report received." in report(share + "?/report", 404, reason="other")[0]
 assert moderate("share", case["shareId"], True)["changed"]
 assert moderate("share", case["shareId"], False)["changed"]
 guest(share + "/download", 404)
