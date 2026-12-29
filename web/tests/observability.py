@@ -185,7 +185,7 @@ def main():
     # This local Worker lacks the support database and limiter.
     support = "/support/contact"
     measured["@unavailable"] = check_page(
-        guest(support, 503, html=True, **form_options), base + support,
+        guest_form(support, 503, message="fixture"), base + support,
         "Support messages are temporarily unavailable", manifest, reference="data-request-reference",
     )
     failure = check_json(guest(support, 503, **form_options))
