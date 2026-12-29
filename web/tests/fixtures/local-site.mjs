@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
 
-export async function localSite(previewKey, { seedLibrary = false, revision } = {}) {
+export async function localSite(previewKey, { seedLibrary = false, revision, quota = false } = {}) {
   const bundle = resolve('.svelte-kit/test-site');
   const modulesRoot = resolve(bundle, 'test-worker');
   const files = await readdir(modulesRoot);
@@ -35,6 +35,7 @@ export async function localSite(previewKey, { seedLibrary = false, revision } = 
           PREVIEW_KEY: previewKey,
           PREVIEW_SECOND_KEY: crypto.randomUUID(),
           PREVIEW_MODE: 'library',
+          ...(quota ? { BETA_LIMITS_ENABLED: 'true', BETA_INVITE_CAP: '1', BETA_MAX_FILE_BYTES: '250000000' } : {}),
           DRIVE_LIFECYCLE_ENABLED: 'true',
           DRIVE_SEARCH_ENABLED: 'true',
           DRIVE_EXPORT_KEY: crypto.randomUUID() + crypto.randomUUID()

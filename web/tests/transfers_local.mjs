@@ -50,18 +50,33 @@ if (lifecycle || beta || shares) {
         if (url.searchParams.has('fixtureBetaSharesOff')) env = { ...env, DRIVE_BETA_SHARES_ENABLED: 'false' };
         if (url.searchParams.has('fixtureSearchOff')) env = { ...env, DRIVE_SEARCH_ENABLED: 'false' };
         if (url.searchParams.has('fixtureReadOnly')) env = { ...env, DRIVE_READ_ONLY: 'true' };
-        if (url.searchParams.has('fixtureStorageUnavailable')) {
+        const outage = url.searchParams.get('fixtureStorageUnavailable');
+        if (outage === 'fetch') {
+          const storage = env.DRIVE_STORAGE;
+          env = {
+            ...env,
+            DRIVE_STORAGE: {
+              async fetch(input, init) {
+                const response = await storage.fetch(input, init);
+                return response.ok ? Response.json('://storage-outage.invalid') : response;
+              }
+            }
+          };
+        } else if (outage !== null) {
           env = { ...env, DRIVE_STORAGE: { fetch: () => new Response(null, { status: 503 }) } };
+        }
+        const exportSigningRoute = url.pathname === '/api/export' || url.pathname === '/api/export/download';
+        if (env.DRIVE_EXPORT_KEY !== undefined && !exportSigningRoute) {
+          const { DRIVE_EXPORT_KEY: _, ...withoutExportKey } = env;
+          env = withoutExportKey;
         }
         if (url.pathname !== '/__scheduled') {
           return withEnv(env, () => app.fetch(request, env, ctx));
         }
-        // Export links need this key. The retention sweep must run without it.
-        env = { ...env, DRIVE_EXPORT_KEY: undefined };
         const deferred = [];
-        const scheduled = app.scheduled({ scheduledTime: Date.now() }, env, {
+        const scheduled = withEnv(env, () => app.scheduled({ scheduledTime: Date.now() }, env, {
           waitUntil(task) { deferred.push(task); }
-        });
+        }));
         return Promise.all([scheduled, ...deferred]).then(
           () => new Response(null, { status: 204 }),
           (error) => new Response(error.message, { status: 500 })
@@ -258,7 +273,7 @@ try {
       SELECT entry_id FROM drive_abuse_reports WHERE reason = 'copyright') AS copyright FROM drive_repeat_infringements`).all();
     assert.deepEqual(infringements, [{ copyright: 1 }], 'Only the item disabled over a copyright report is kept longer');
     const undelivered = db.prepare('SELECT count(*) AS count FROM drive_abuse_reports WHERE notified_at IS NULL');
-    assert.equal(await undelivered.first('count'), 3);
+    assert.equal(await undelivered.first('count'), 6);
     assert.equal((await runtime.dispatchFetch(url.origin + '/__scheduled')).status, 204);
     assert.equal(await undelivered.first('count'), 0, 'Folder share reports must reach the operator notification path');
     const [sharePath, , key] = (await readFile('.svelte-kit/share-expiry-fixture.cookie', 'utf8')).trim().split('\n');

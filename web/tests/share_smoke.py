@@ -174,6 +174,15 @@ if local_read_only:
 manage(revoke_action, id=revoked.rsplit("/", 1)[1])
 view(guest, revoked, 404)
 guest(revoked + "/download/" + outside, 404)
+# A visitor who still has the page open can report it. The queue names only an item the link covered.
+late_reports = []
+for item in (outside, shared):
+    page, headers = report(revoked + "?/report&item=" + item, 404, reason="child-safety")
+    assert b"Report received." in page
+    late_reports.append(headers["x-request-id"])
+_, _, stranger = browser(base)
+page, _ = stranger(revoked + "?/report", 404, reason="child-safety")
+assert b"Report received." not in page
 
 expiry_url = create(manage, outside, "1")
 expiry = open_link(guest, expiry_url, 3600)
@@ -195,6 +204,8 @@ report(folder_path + "?/report&item=" + shared, 400, reason="fabricated")
 page, headers = report(folder_path + "?/report&item=" + shared, reason="copyright")
 assert b"Report received." in page
 queue = admin(guest)["reports"]
+assert [(row["shareId"], row["fileId"]) for row in queue if row["requestId"] in late_reports] == [
+    (revoked.rsplit("/", 1)[1], outside)] * 2
 record = next(row for row in queue if row["requestId"] == headers["x-request-id"])
 assert record["shareId"] == folder_path.rsplit("/", 1)[1]
 assert record["fileId"] == shared and record["reason"] == "copyright" and record["createdAt"] > 0
@@ -235,6 +246,10 @@ if local_read_only:
     manage("/?/trash", id=trash_folder)
     view(guest, folder_in_trash, 404)
     view(guest, file_in_trash, 404)
+    page, headers = report(folder_in_trash + "?/report&item=" + trash_file, 404, reason="copyright")
+    assert b"Report received." in page
+    late = next(row for row in admin(guest)["reports"] if row["requestId"] == headers["x-request-id"])
+    assert late["fileId"] == trash_file
     manage("/data?/restore", id=trash_folder)
     view(guest, folder_in_trash, 404)
     view(guest, file_in_trash, 404)
