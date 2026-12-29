@@ -11,7 +11,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-kofra-s3 = { git = "https://github.com/TogetherWeOwn/riaklo.git", tag = "kofra-s3-v0.1.0", features = ["workers"] }
+kofra-s3 = { git = "https://github.com/TogetherWeOwn/riaklo.git", rev = "d9c69f37c0242d4d0f0cfc0a0dbeff486acd2927", features = ["workers"] }
 drive-core = { path = "../../crates/core" }
 serde = { version = "1", features = ["derive"] }
 subtle = "2"
