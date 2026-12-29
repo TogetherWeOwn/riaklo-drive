@@ -159,6 +159,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     await mailSite('web-keyless', { PREVIEW_HOST: '127.0.0.1', PREVIEW_MODE: 'library', PREVIEW_KEY: previewKey,
       PREVIEW_SECOND_KEY: secondKey }),
     mailWorker('mail-keyless', 'web-keyless')] : []),
+    ...(lifecycle ? [mailWorker('mail', 'web')] : []),
     ...(observability ? [{
       ...api, name: 'unavailable-api',
       // Exercise an actual storage Worker 503 by omitting the evaluation catalog.
@@ -167,7 +168,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     {
       name: 'mock', compatibilityDate, modules: true, scriptPath: 'tests/mock-s3/worker.mjs',
       bindings: {
-        MOCK_ACCESS_ID: access, MOCK_BETA_FAILURES: String(beta), MOCK_ABUSE_NOTIFY_KEY: alertKey,
+        MOCK_ACCESS_ID: access, MOCK_BETA_FAILURES: String(beta), MOCK_ABUSE_NOTIFY_KEY: alertKey, MOCK_GATE: String(mailCases),
         // The view smoke stores files of several sizes; the double keeps sizes, never bytes.
         ...(viewBrowser ? { FIXTURE_PROFILE: 'stored' } : view ? { FIXTURE_PROFILE: 'baseline' } : {})
       },
@@ -250,7 +251,7 @@ try {
     console.log('Audit transitions, operator notification and link expiry passed.');
   } else if (lifecycle) {
     await smoke('tests/abuse_smoke.py', 'off');
-    await proveLifecycle({ db, runtime, url, access, smoke });
+    await proveLifecycle({ db, runtime, url, access, smoke, secondKey });
   } else if (beta) {
     async function signInWhilePaused(key) {
       const response = await fetch(new URL('/?/signIn&fixtureEnrollmentPaused', url), {
@@ -309,6 +310,7 @@ try {
       method: 'POST', body: JSON.stringify({ method, args })
     })).json());
     const drive = await client('mail');
+    const mock = await runtime.getWorker('mock');
     const member = '4fb28b99-fb58-4396-8ca6-cc8450dee650';
     const other = 'cf4ecb1b-6812-4244-a299-fcb65f6762db';
     const size = 5 * 1024 * 1024 + 31;
@@ -338,10 +340,52 @@ try {
     expect('concurrent saves keep their results on retry',
       await Promise.all([drive('find', member, third), drive('find', member, fourth)]), concurrent);
     const longName = 'Quarterly planning '.repeat(10) + '.pdf';
-    const kept = [await drive('save', member, long, longName), await drive('find', member, long)];
+    // Hold the save's first part upload to look at it before it commits, then race a retry and a lookup with the commit.
+    const gate = (step) => mock.fetch('https://mock.internal/gate/' + step, { method: 'POST' });
+    const longRows = async () => (await db.prepare(`SELECT id, name, size, pending_size FROM drive_entries
+      WHERE account_id = ? AND name LIKE 'Quarterly planning %'`).bind(member).all()).results;
+    expect('a save that has not started is not found', await drive('find', member, long), { ok: false, problem: 'missing' });
+    await gate('hold');
+    const pending = drive('save', member, long, longName);
+    // A save that fails before its first part reaches storage must fail the checks below, not hang here.
+    await Promise.race([gate('arrival'), pending]);
+    const [unsaved, reserved] = await Promise.all([drive('find', member, long), longRows()]);
+    const racing = Promise.all([pending, drive('save', member, long, longName), drive('find', member, long)]);
+    await gate('release');
+    const [kept, retried, raced] = await racing;
+    expect('a save that has not committed is not found', unsaved, { ok: false, problem: 'missing' });
+    expect('a long name is cut to the limit, keeps its extension and holds its name before it commits',
+      [kept.value?.name.length, kept.value?.name.endsWith('.pdf'), reserved],
+      [120, true, [{ id: kept.value?.id, name: kept.value?.name, size: 0, pending_size: size }]]);
+    expect('a retry during the save returns the same file', retried, kept);
+    expect('a lookup during the commit finds nothing or the saved file', raced, raced.ok ? kept : { ok: false, problem: 'missing' });
+    expect('after the commit a lookup and a retry return the same file',
+      await Promise.all([drive('find', member, long), drive('save', member, long, longName)]), [kept, kept]);
+    expect('the save is one complete file', await longRows(), [{ id: kept.value?.id, name: kept.value?.name, size, pending_size: null }]);
+    const signIn = await fetch(new URL('/?/signIn', url), {
+      method: 'POST', headers: { origin: url.origin }, body: new URLSearchParams({ previewKey }), redirect: 'manual'
+    });
+    const download = await fetch(new URL('/api/download/' + kept.value?.id, url), {
+      headers: { cookie: signIn.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ') }
+    });
+    const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+    expect('the member downloads the attachment bytes', [download.status, digest(Buffer.from(await download.arrayBuffer()))],
+      [200, digest('a'.repeat(5 * 1024 * 1024) + 'b'.repeat(31))]);
+    // The member discards a held save in Drive. A retry of its operation answers missing and stores nothing.
+    const discarded = crypto.randomUUID();
+    await gate('hold');
+    const abandoned = drive('save', member, discarded, 'minutes.txt');
+    await Promise.race([gate('arrival'), abandoned]);
+    const [pendingRow] = (await db.prepare(`SELECT id FROM drive_entries WHERE account_id = ? AND name = 'minutes.txt'`).bind(member).all()).results;
+    const discard = fetch(new URL('/?/discard', url), { method: 'POST', redirect: 'manual', body: new URLSearchParams({ id: pendingRow?.id }),
+      headers: { origin: url.origin, accept: 'text/html', cookie: signIn.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ') } });
+    await gate('release');
+    await Promise.all([abandoned, discard]);
+    expect('a retry of a discarded save answers missing and stores nothing',
+      [await drive('save', member, discarded, 'minutes.txt'), await drive('find', member, discarded),
+        (await db.prepare(`SELECT count(*) AS n FROM drive_entries WHERE account_id = ? AND name = 'minutes.txt'`).bind(member).first()).n],
+      [{ ok: false, problem: 'missing' }, { ok: false, problem: 'missing' }, 0]);
     const next = (await drive('save', member, longer, longName)).value?.name ?? '';
-    expect('a long name is cut to the limit and keeps its extension',
-      [kept[0].value?.name.length, kept[0].value?.name.endsWith('.pdf'), kept[1]], [120, true, kept[0]]);
     expect('its same-name twin stays within the limit', [next.length <= 120, next.endsWith(' (2).pdf')], [true, true]);
     // A long final extension stays whole, the count goes before it, and the stem is cut by whole characters.
     const names = [
