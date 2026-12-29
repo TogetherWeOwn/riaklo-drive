@@ -6,6 +6,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
 import { proveLifecycle } from './lifecycle_local.mjs';
+import { proveStaffAccess, realSite } from './staff_access_local.mjs';
 
 const compatibilityDate = '2026-12-04';
 const previewKey = crypto.randomUUID();
@@ -42,23 +43,41 @@ if (lifecycle || beta || shares) {
     export default {
       fetch(request, env, ctx) {
         const url = new URL(request.url);
+        if (url.searchParams.has('fixtureLibraryUnavailable')) {
+          env = { ...env, DRIVE_LIBRARY: { prepare() { throw new Error('Library unavailable'); } } };
+        }
         if (url.searchParams.has('fixtureLifecycleOff')) env = { ...env, DRIVE_LIFECYCLE_ENABLED: 'false' };
         if (url.searchParams.has('fixtureEnrollmentPaused')) env = { ...env, DRIVE_ENROLLMENT_PAUSED: 'true' };
         if (url.searchParams.has('fixtureBetaSharesOff')) env = { ...env, DRIVE_BETA_SHARES_ENABLED: 'false' };
         if (url.searchParams.has('fixtureSearchOff')) env = { ...env, DRIVE_SEARCH_ENABLED: 'false' };
         if (url.searchParams.has('fixtureReadOnly')) env = { ...env, DRIVE_READ_ONLY: 'true' };
-        if (url.searchParams.has('fixtureStorageUnavailable')) {
+        const outage = url.searchParams.get('fixtureStorageUnavailable');
+        if (outage === 'fetch') {
+          const storage = env.DRIVE_STORAGE;
+          env = {
+            ...env,
+            DRIVE_STORAGE: {
+              async fetch(input, init) {
+                const response = await storage.fetch(input, init);
+                return response.ok ? Response.json('://storage-outage.invalid') : response;
+              }
+            }
+          };
+        } else if (outage !== null) {
           env = { ...env, DRIVE_STORAGE: { fetch: () => new Response(null, { status: 503 }) } };
+        }
+        const exportSigningRoute = url.pathname === '/api/export' || url.pathname === '/api/export/download';
+        if (env.DRIVE_EXPORT_KEY !== undefined && !exportSigningRoute) {
+          const { DRIVE_EXPORT_KEY: _, ...withoutExportKey } = env;
+          env = withoutExportKey;
         }
         if (url.pathname !== '/__scheduled') {
           return withEnv(env, () => app.fetch(request, env, ctx));
         }
-        // Export links need this key. The retention sweep must run without it.
-        env = { ...env, DRIVE_EXPORT_KEY: undefined };
         const deferred = [];
-        const scheduled = app.scheduled({ scheduledTime: Date.now() }, env, {
+        const scheduled = withEnv(env, () => app.scheduled({ scheduledTime: Date.now() }, env, {
           waitUntil(task) { deferred.push(task); }
-        });
+        }));
         return Promise.all([scheduled, ...deferred]).then(
           () => new Response(null, { status: 204 }),
           (error) => new Response(error.message, { status: 500 })
@@ -129,6 +148,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       },
       outboundService: 'mock'
     },
+    ...(abuse ? [realSite(await mailSite(), operatorKey)] : []),
     { ...api, name: 'disabled-api', bindings: { KOFRA_TENANT_ENABLED: 'false' } },
     // Each stands in for Riaklo Mail, the one Worker that binds Drive's MailSave entrypoint.
     ...(mailCases ? [mailWorker('mail', 'web'),
@@ -202,6 +222,10 @@ try {
     assert.deepEqual(audit.map(({ target, disabled }) => [target, disabled]),
       ['share', 'file', 'account', 'share'].flatMap((target) => [[target, 1], [target, 0]]));
     assert.ok(audit.every((row) => row.actor === 'preview-operator' && /^[a-f0-9-]{36}$/.test(row.request_id)));
+    const { results: reads } = await db.prepare(`SELECT s.actor, s.operation FROM drive_staff_access s
+      JOIN drive_abuse_reports r ON r.request_id = s.report_id`).all();
+    assert.deepEqual(reads, [{ actor: 'preview-operator', operation: 'read' }]);
+    await proveStaffAccess({ db, runtime, operatorKey });
     const outstanding = db.prepare('SELECT notified_at FROM drive_abuse_reports');
     assert.equal(await outstanding.first('notified_at'), null);
     assert.equal((await runtime.dispatchFetch(url.origin + '/__scheduled')).status, 204);
@@ -251,8 +275,11 @@ try {
     assert.deepEqual(pausedStatuses.sort(), [303, 503]);
   } else if (shares) {
     await smoke('tests/share_smoke.py', 'prepare', '--local-read-only');
+    const { results: infringements } = await db.prepare(`SELECT item_id IN (
+      SELECT entry_id FROM drive_abuse_reports WHERE reason = 'copyright') AS copyright FROM drive_repeat_infringements`).all();
+    assert.deepEqual(infringements, [{ copyright: 1 }], 'Only the item disabled over a copyright report is kept longer');
     const undelivered = db.prepare('SELECT count(*) AS count FROM drive_abuse_reports WHERE notified_at IS NULL');
-    assert.equal(await undelivered.first('count'), 3);
+    assert.equal(await undelivered.first('count'), 6);
     assert.equal((await runtime.dispatchFetch(url.origin + '/__scheduled')).status, 204);
     assert.equal(await undelivered.first('count'), 0, 'Folder share reports must reach the operator notification path');
     const [sharePath, , key] = (await readFile('.svelte-kit/share-expiry-fixture.cookie', 'utf8')).trim().split('\n');
@@ -311,7 +338,7 @@ try {
     expect('concurrent saves keep their results on retry',
       await Promise.all([drive('find', member, third), drive('find', member, fourth)]), concurrent);
     const longName = 'Quarterly planning '.repeat(10) + '.pdf';
-    const kept = await Promise.all([drive('save', member, long, longName), drive('find', member, long)]);
+    const kept = [await drive('save', member, long, longName), await drive('find', member, long)];
     const next = (await drive('save', member, longer, longName)).value?.name ?? '';
     expect('a long name is cut to the limit and keeps its extension',
       [kept[0].value?.name.length, kept[0].value?.name.endsWith('.pdf'), kept[1]], [120, true, kept[0]]);

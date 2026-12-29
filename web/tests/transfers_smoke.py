@@ -57,6 +57,10 @@ command(other, "complete", id, 404)
 command(other, "abort", id, 404)
 put(other, id, 1, b"x", 404)
 request(owner, "/api/upload", 403, "POST", {"operation": "abort", "id": id}, origin="https://elsewhere.test")
+for fetch_site in ("cross-site", "same-site", None):
+    extra = {"Sec-Fetch-Site": fetch_site} if fetch_site is not None else None
+    owner("/api/upload", 403, method="POST", body=json.dumps({"operation": "abort", "id": id}).encode(),
+          origin="null", extra_headers=extra)
 assert command(owner, "complete", id, 409)["problem"] == "incomplete"
 put(owner, id, 2, b"b" * 31, 409)
 put(owner, id, 1, b"a" * part_bytes)

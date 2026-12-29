@@ -76,7 +76,7 @@ export default {
         throw new Error(failure);
       }
       const [summary, closures] = await (async () => {
-        const closures = await receiveCoreClosures(env, db, signals).catch(() => {
+        const closures = await receiveCoreClosures(env, db, signals, event.scheduledTime).catch(() => {
           console.error({ ...log, error: 'closure_poll_failed' });
           return false as const;
         });

@@ -69,6 +69,7 @@ export class Shares {
     return created.meta.changes ? { url: `/share/${id}?key=${key}`, expiresAt } : null;
   }
 
+  // Older file links have no creation time. Their owner manages them here too.
   async owned(account: string, now: number) {
     const { results } = await this.db.prepare(`
       SELECT s.id, e.name, s.expires_at AS expiresAt,
@@ -76,7 +77,7 @@ export class Shares {
         EXISTS (SELECT 1 FROM drive_closures WHERE account_id = s.account_id) AS closed
       FROM drive_shares s JOIN drive_entries e
         ON e.account_id = s.account_id AND e.id = s.file_id
-      WHERE s.account_id = ? AND s.created_at IS NOT NULL AND s.revoked_at IS NULL AND s.expires_at > ?
+      WHERE s.account_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?
       ORDER BY s.created_at DESC, s.id LIMIT ?
     `).bind(account, now, maxLinks).all<{ id: string; name: string; expiresAt: number; moderated: 0 | 1; closed: 0 | 1 }>();
     return results;
@@ -85,7 +86,7 @@ export class Shares {
   async revoke(account: string, id: string, now: number) {
     const row = await this.db.prepare(`
       UPDATE drive_shares SET revoked_at = coalesce(revoked_at, ?3)
-      WHERE id = ?1 AND account_id = ?2 AND created_at IS NOT NULL RETURNING id
+      WHERE id = ?1 AND account_id = ?2 RETURNING id
     `).bind(id, account, now).first();
     return !!row;
   }
