@@ -599,18 +599,21 @@ function inspectGhCommand(argv, source, result) {
   else result.calls.push({ call: `gh ${sub}`, source, need });
 }
 
-const CURL_DATA_FLAGS = new Set(["-d", "--data", "--data-raw", "--data-binary"]);
+const CURL_DATA_FLAGS = new Set([
+  "-d", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json",
+]);
+const CURL_FORM_FLAGS = new Set(["-F", "--form", "--form-string"]);
 // Value-taking options from curl(1) 8.5.0. Their arguments can look like API URLs.
 const CURL_VALUE_FLAGS = new Set([
   "--abstract-unix-socket", "--alt-svc", "--aws-sigv4", "--cacert", "--capath", "-E", "--cert", "--cert-type",
   "--ciphers", "-K", "--config", "--connect-timeout", "--connect-to", "-C", "--continue-at", "-b", "--cookie",
-  "-c", "--cookie-jar", "--create-file-mode", "--crlfile", "--curves", ...CURL_DATA_FLAGS, "--data-ascii",
-  "--data-urlencode", "--delegation", "--dns-interface", "--dns-ipv4-addr",
+  "-c", "--cookie-jar", "--create-file-mode", "--crlfile", "--curves", ...CURL_DATA_FLAGS,
+  "--delegation", "--dns-interface", "--dns-ipv4-addr",
   "--dns-ipv6-addr", "--dns-servers", "--doh-url", "-D", "--dump-header", "--egd-file", "--engine",
-  "--etag-compare", "--etag-save", "--expect100-timeout", "-F", "--form", "--form-string", "--ftp-account",
+  "--etag-compare", "--etag-save", "--expect100-timeout", ...CURL_FORM_FLAGS, "--ftp-account",
   "--ftp-alternative-to-user", "--ftp-method", "-P", "--ftp-port", "--ftp-ssl-ccc-mode",
   "--happy-eyeballs-timeout-ms", "--haproxy-clientip", "-H", "--header", "-h", "--help", "--hostpubmd5",
-  "--hostpubsha256", "--hsts", "--interface", "--ipfs-gateway", "--json", "--keepalive-time", "--key",
+  "--hostpubsha256", "--hsts", "--interface", "--ipfs-gateway", "--keepalive-time", "--key",
   "--key-type", "--krb", "--libcurl", "--limit-rate", "--local-port", "--login-options", "--mail-auth",
   "--mail-from", "--mail-rcpt", "--max-filesize", "--max-redirs", "-m", "--max-time", "--netrc-file",
   "--noproxy", "--oauth2-bearer", "-o", "--output", "--output-dir", "--parallel-max", "--pass",
@@ -634,6 +637,7 @@ function inspectCurlCommand(argv, source, result) {
     const urls = [];
     let explicitMethod = null;
     let hasData = false;
+    let hasForm = false;
     let useGet = false;
     while (i < argv.length) {
       const arg = argv[i++];
@@ -672,11 +676,11 @@ function inspectCurlCommand(argv, source, result) {
       }
       if (flag === "--url" && value) urls.push(value);
       else if (flag === "-X" || flag === "--request") explicitMethod = value;
-      // Preserve the policy's existing POST inference for standalone data flags.
-      else if (CURL_DATA_FLAGS.has(arg)) hasData = true;
+      else if (CURL_DATA_FLAGS.has(flag)) hasData = true;
+      else if (CURL_FORM_FLAGS.has(flag)) hasForm = true;
     }
 
-    const method = explicitMethod || (hasData && !useGet ? "POST" : "GET");
+    const method = explicitMethod || (hasForm || (hasData && !useGet) ? "POST" : "GET");
     inspectCurlUrls(urls, method, source, result);
   }
 }
@@ -1002,6 +1006,7 @@ test("permission check reads curl calls to api.github.com and leaves other hosts
     `https://api.github.com:443${path}`,
     `https://api.github.com.${path}`,
     `https://synthetic@${pull}`,
+    `https://NAME:TOKEN@${pull}`,
     `--url=https://synthetic@API.GITHUB.COM.:443${path}?page=1`,
     "http://api.github.com/repos/${GITHUB_REPOSITORY}/pulls/1",
   ]) {
@@ -1015,6 +1020,7 @@ test("permission check reads curl calls to api.github.com and leaves other hosts
     `https://example.com${path}`,
     `https://api.github.com.example.com${path}`,
     `--url=https://api.github.com@example.com${path}`,
+    `https://NAME:TOKEN@example.com${path}`,
     `https://example.com:invalid${path}`,
   ]) {
     assert.deepEqual(curlFindings(args), [], args);
@@ -1045,6 +1051,21 @@ for (const option of [
     assert.match(findings[0], /requires pull-requests: read/);
   });
 }
+
+test("permission check infers POST from curl body options after a GET transfer", () => {
+  const issues = "https://api.github.com/repos/o/r/issues";
+  for (const body of [
+    "-dname=test", "-sSd name=test", "--data=name=test", "--data-raw=name=test",
+    "--data-binary=name=test", "--data-ascii name=test", "--data-urlencode name=test",
+    "--expand-data-raw name=test", "--json '{}'", "-Fname=test", "--form name=test", "--form-string name=test",
+  ]) {
+    const args = `-G -d page=1 ${issues} --next ${body} https://api.github.com.:443/repos/o/r/issues`;
+    const findings = curlFindings(args, "issues: read");
+    assert.equal(findings.length, 1, body);
+    assert.match(findings[0], /unknown GitHub call curl POST/, body);
+    assert.deepEqual(curlFindings(`${args} -X GET`, "issues: read"), [], body);
+  }
+});
 
 for (const query of ["-G -dpage=1", "-dpage=1 --get", "-Gdpage=1", "-G --expand-data-raw a@api.github.com/x"]) {
   test(`permission check treats curl ${query} as a GET`, () => {
