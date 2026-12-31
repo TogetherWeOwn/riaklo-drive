@@ -19,20 +19,26 @@ test('fixture storage verifies the signature and the signed no-store header', as
   const multipart = () => `?uploadId=${encodeURIComponent(uploadId)}`;
   const cases = [
     { method: 'PUT', status: 200, empty: true },
+    { method: 'HEAD', status: 200, length: '0' },
+    { method: 'DELETE', status: 204 },
+    { method: 'HEAD', status: 404 },
     { method: 'POST', status: 200, start: true },
-    { method: 'PUT', status: 200, query: () => multipart() + '&partNumber=1', body: 'a' },
+    { method: 'PUT', status: 200, query: () => multipart() + '&partNumber=1', body: 'abc' },
     {
       method: 'POST', status: 503, query: multipart,
       body: '<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>part-1</ETag></Part></CompleteMultipartUpload>'
     },
-    { method: 'HEAD', status: 200 },
-    { method: 'GET', status: 200 },
-    { method: 'GET', status: 206, range: 'bytes=0-0' },
+    { method: 'DELETE', status: 404, query: multipart, payload: '<Code>NoSuchUpload</Code>' },
+    { method: 'HEAD', status: 200, length: '3' },
+    { method: 'GET', status: 200, payload: 'abc', length: '3' },
+    { method: 'GET', status: 206, range: 'bytes=1-2', payload: 'bc', length: '2', contentRange: 'bytes 1-2/3' },
     { method: 'POST', status: 200, start: true },
     { method: 'DELETE', status: 204, query: multipart },
-    { method: 'DELETE', status: 204 }
+    { method: 'DELETE', status: 404, query: multipart, payload: '<Code>NoSuchUpload</Code>' },
+    { method: 'DELETE', status: 204 },
+    { method: 'GET', status: 404, payload: '<Code>NoSuchKey</Code>' }
   ];
-  for (const { method, status, empty, start, query, body, range } of cases) {
+  for (const { method, status, empty, start, query, body, range, payload, length, contentRange } of cases) {
     const suffix = query?.() ?? (start ? '?uploads' : method === 'GET' ? '?X-Amz-Expires=60' : '');
     const url = origin + path + suffix;
     const sign = async (cacheControl?: string, datetime?: string) => {
@@ -60,12 +66,15 @@ test('fixture storage verifies the signature and the signed no-store header', as
     if (method === 'GET') assert.equal(valid.url.searchParams.get('X-Amz-Expires'), '60');
     const response = await send(valid);
     assert.equal(response.status, status, `${method} ${suffix}: valid signature`);
-    const payload = await response.text();
+    const text = await response.text();
     if (start) {
-      uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(payload)?.[1] ?? '';
+      uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(text)?.[1] ?? '';
       assert.ok(uploadId);
     }
-    if (method === 'GET') assert.equal(payload, 'a', 'the completed fixture object was served');
+    if (payload && status === 404) assert.ok(text.includes(payload), text);
+    else if (payload) assert.equal(text, payload);
+    if (length) assert.equal(response.headers.get('content-length'), length);
+    if (contentRange) assert.equal(response.headers.get('content-range'), contentRange);
     const old = new Date(Date.now() - 3_600_000).toISOString().replace(/[:-]|\.\d{3}/g, '');
     assert.equal((await send(await sign('no-store', old))).status, 403, `${method} ${suffix}: stale signature`);
     if (method !== 'GET') {
