@@ -7,6 +7,8 @@ import { unwrap } from './http';
 import { findShare, shareCookie } from './share-access';
 import { Shares } from './shares';
 
+const REPORT_GRACE_SECONDS = 60 * 60;
+
 export function shareStore(event: RequestEvent) {
   const config = shareConfig(event);
   if (!config) return unwrap(problem('shareMissing'), event);
@@ -46,10 +48,9 @@ export async function openShare(event: RequestEvent<{ id: string }>) {
   if (expiresAt === null || expiresAt > now) {
     event.cookies.set(shareCookie, key, {
       path, httpOnly: true, secure: event.url.protocol === 'https:', sameSite: 'lax',
-      maxAge: expiresAt === null ? undefined : Math.ceil((expiresAt - now) / 1000)
+      // The reporting key can outlive the link. File and download requests still check expiry.
+      maxAge: expiresAt === null ? undefined : Math.ceil((expiresAt - now) / 1000) + REPORT_GRACE_SECONDS
     });
-  } else {
-    event.cookies.delete(shareCookie, { path });
   }
   redirect(303, path);
 }

@@ -60,7 +60,8 @@ def open_link(client, url, max_age=None):
     if base.startswith("https:"):
         assert "Secure" in cookie
     if max_age:
-        assert max_age - 10 <= int(re.search(r"Max-Age=(\d+)", cookie)[1]) <= max_age
+        cookie_age = int(re.search(r"Max-Age=(\d+)", cookie)[1])
+        assert max_age + 3600 - 10 <= cookie_age <= max_age + 3600
     return path
 
 
@@ -96,6 +97,10 @@ if sys.argv[1:] == ["expired"]:
     _, headers = guest(path, 404, cookie="drive_share=" + key, html=True)
     assert headers["X-Robots-Tag"] == "noindex, nofollow"
     guest(path + "/download/" + item, 404, cookie="drive_share=" + key)
+    page, _ = guest(path + "?/report", 404, method="POST", body=b"reason=child-safety",
+                    content="application/x-www-form-urlencoded", html=True, origin="null",
+                    extra_headers={"Sec-Fetch-Site": "same-origin"}, cookie="drive_share=" + key)
+    assert b"Report received." in page
     print("Server expiry denied an already-issued share cookie for both page and download.")
     sys.exit(0)
 
@@ -159,7 +164,8 @@ guest(folder_path + "/download/" + shared, 404)
 assert guest(direct_path + "/download/" + shared)[0] == bytes_
 manage("/?/move", 303, id=shared, folder=nested)
 
-revoked = open_link(guest, create(manage, outside))
+revoked_url = create(manage, outside)
+revoked = open_link(guest, revoked_url)
 other_manage("/links?/revoke", 404, id=revoked.rsplit("/", 1)[1])
 view(guest, revoked)
 revoke_action = "/links?/revoke"
@@ -172,6 +178,7 @@ if local_read_only:
     view(guest, revoked + "?fixtureReadOnly")
     revoke_action += "&fixtureReadOnly"
 manage(revoke_action, id=revoked.rsplit("/", 1)[1])
+guest(revoked_url, 303)
 view(guest, revoked, 404)
 guest(revoked + "/download/" + outside, 404)
 # A visitor who still has the page open can report it. The queue names only an item the link covered.
