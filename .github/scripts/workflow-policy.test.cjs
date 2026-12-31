@@ -479,44 +479,86 @@ function parseGraphqlDocument(doc, source, result) {
 
 function tokenizeShellCommands(script) {
   const commands = [];
-  const parseChunk = (text) => {
+  const text = script.replace(/\\\n/g, " ");
+  function parseParameter(start, doubleQuoted = false) {
+    // Double-quoted default and assignment words treat single quotes literally.
+    // Pattern operators still give single quotes their quoting behavior.
+    const literalSingleQuotes = doubleQuoted &&
+      /^!?(?:[a-zA-Z_]\w*(?:\[[^\]\n]*\])?|\d+|[@*#?$!_-]):?[-=+?]/.test(text.slice(start));
+    let quote = null;
+    let i = start;
+    while (i < text.length) {
+      const ch = text[i];
+      const next = text[i + 1];
+      if (ch === quote) {
+        quote = null;
+      } else if (quote !== "'") {
+        if (ch === "\\" && next !== undefined) { i += 2; continue; }
+        if (ch === "$" && next === "{") { i = parseParameter(i + 2, doubleQuoted || quote === '"'); continue; }
+        if (ch === "$" && next === "(") { i = parseChunk(i + 2); continue; }
+        if (quote === null && ch === "}") return i + 1;
+        if (quote === null && (ch === '"' || (ch === "'" && !literalSingleQuotes))) quote = ch;
+      }
+      i += 1;
+    }
+    return i;
+  }
+  // Each substitution parses its own quotes and returns just past its closing parenthesis.
+  function parseChunk(start) {
+    let depth = 1;
     let current = [];
+    let inputs = [];
+    let redirect = null;
     let token = "";
     let hasToken = false;
-    const flushToken = () => { if (hasToken) { current.push(token); token = ""; hasToken = false; } };
-    const flushCmd = () => { flushToken(); if (current.length) { commands.push(current); current = []; } };
-    const readSub = (start) => {
-      let depth = 1;
-      let j = start;
-      let quote = null;
-      while (j < text.length && depth > 0) {
-        const c = text[j];
-        if (quote === "'") { if (c === "'") quote = null; j += 1; }
-        else if (quote === '"') {
-          if (c === "\\") j += 2;
-          else if (c === '"') { quote = null; j += 1; }
-          else if (c === "$" && text[j + 1] === "(") { depth += 1; j += 2; }
-          else j += 1;
-        } else if (c === "'" || c === '"') { quote = c; j += 1; }
-        else if (c === "\\") j += 2;
-        else if (c === "$" && text[j + 1] === "(") { depth += 1; j += 2; }
-        else if (c === "(") { depth += 1; j += 1; }
-        else if (c === ")") { depth -= 1; j += 1; }
-        else j += 1;
-      }
-      parseChunk(text.slice(start, j - 1));
-      return j;
+    const flushToken = () => {
+      if (!hasToken) return;
+      if (!redirect) current.push(token);
+      else if (redirect.includes("<")) inputs.push(token);
+      redirect = null;
+      token = "";
+      hasToken = false;
     };
-
-    for (let i = 0; i < text.length; ) {
+    const flushCmd = () => {
+      flushToken();
+      if (current.length) commands.push({ tokens: current, inputs });
+      current = [];
+      inputs = [];
+      redirect = null;
+    };
+    for (let i = start; i < text.length; ) {
       const ch = text[i];
       if (ch === "#" && !hasToken) { while (i < text.length && text[i] !== "\n") i += 1; continue; }
-      if (ch === "\n" || ch === ";" || ch === "|") {
+      if (ch === "(") depth += 1;
+      if (ch === ")" && start > 0 && --depth === 0) {
         flushCmd();
-        i += ch === "|" && text[i + 1] === "|" ? 2 : 1;
-      } else if (ch === "&" && text[i + 1] === "&") {
+        return i + 1;
+      }
+      if (ch === "$" && text[i + 1] === "{") {
+        hasToken = true;
+        const end = parseParameter(i + 2);
+        token += text.slice(i, end);
+        i = end;
+        continue;
+      }
+      // Bash process substitutions supply a filename as part of the current word.
+      if ("$<>".includes(ch) && text[i + 1] === "(") {
+        hasToken = true;
+        const end = parseChunk(i + 2);
+        token += text.slice(i, end);
+        i = end;
+        continue;
+      }
+      // Only unquoted digits at the start of a word can be a file descriptor.
+      const operator = (!hasToken || "<>&".includes(ch)) && /^(?:&>>?|\d*(?:>[>&|]?|<<<|<[<>&]?))/.exec(text.slice(i));
+      if (operator) {
+        // A redirection consumes one shell word, including any quoted portions.
+        flushToken();
+        redirect = operator[0];
+        i += redirect.length;
+      } else if (ch === "\n" || ch === ";" || ch === "|" || ch === "&") {
         flushCmd();
-        i += 2;
+        i += (ch === "|" || ch === "&") && text[i + 1] === ch ? 2 : 1;
       } else if (/\s/.test(ch)) {
         flushToken();
         i += 1;
@@ -530,15 +572,11 @@ function tokenizeShellCommands(script) {
         i += 1;
         while (i < text.length && text[i] !== '"') {
           if (text[i] === "\\" && i + 1 < text.length) { token += text[i + 1]; i += 2; }
-          else if (text[i] === "$" && text[i + 1] === "(") { const end = readSub(i + 2); token += text.slice(i, end); i = end; }
+          else if (text[i] === "$" && text[i + 1] === "(") { const end = parseChunk(i + 2); token += text.slice(i, end); i = end; }
+          else if (text[i] === "$" && text[i + 1] === "{") { const end = parseParameter(i + 2, true); token += text.slice(i, end); i = end; }
           else token += text[i++];
         }
         i += 1;
-      } else if (ch === "$" && text[i + 1] === "(") {
-        hasToken = true;
-        const end = readSub(i + 2);
-        token += text.slice(i, end);
-        i = end;
       } else if (ch === "\\" && i + 1 < text.length) {
         hasToken = true;
         token += text[i + 1];
@@ -549,8 +587,9 @@ function tokenizeShellCommands(script) {
       }
     }
     flushCmd();
-  };
-  parseChunk(script.replace(/\\\n/g, " "));
+    return text.length;
+  }
+  parseChunk(0);
   return commands;
 }
 
@@ -592,10 +631,116 @@ function inspectGhCommand(argv, source, result) {
   else result.calls.push({ call: `gh ${sub}`, source, need });
 }
 
-const CURL_GITHUB_API = /^(?:--url=)?(?:https?:\/\/)?api\.github\.com\//i;
+const CURL_DATA_FLAGS = new Set([
+  "-d", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json",
+]);
+const CURL_FORM_FLAGS = new Set(["-F", "--form", "--form-string"]);
+// Value-taking options from curl(1) 8.5.0. Their arguments can look like API URLs.
+const CURL_VALUE_FLAGS = new Set([
+  "--abstract-unix-socket", "--alt-svc", "--aws-sigv4", "--cacert", "--capath", "-E", "--cert", "--cert-type",
+  "--ciphers", "-K", "--config", "--connect-timeout", "--connect-to", "-C", "--continue-at", "-b", "--cookie",
+  "-c", "--cookie-jar", "--create-file-mode", "--crlfile", "--curves", ...CURL_DATA_FLAGS,
+  "--delegation", "--dns-interface", "--dns-ipv4-addr",
+  "--dns-ipv6-addr", "--dns-servers", "--doh-url", "-D", "--dump-header", "--egd-file", "--engine",
+  "--etag-compare", "--etag-save", "--expect100-timeout", ...CURL_FORM_FLAGS, "--ftp-account",
+  "--ftp-alternative-to-user", "--ftp-method", "-P", "--ftp-port", "--ftp-ssl-ccc-mode",
+  "--happy-eyeballs-timeout-ms", "--haproxy-clientip", "-H", "--header", "-h", "--help", "--hostpubmd5",
+  "--hostpubsha256", "--hsts", "--interface", "--ipfs-gateway", "--keepalive-time", "--key",
+  "--key-type", "--krb", "--libcurl", "--limit-rate", "--local-port", "--login-options", "--mail-auth",
+  "--mail-from", "--mail-rcpt", "--max-filesize", "--max-redirs", "-m", "--max-time", "--netrc-file",
+  "--noproxy", "--oauth2-bearer", "-o", "--output", "--output-dir", "--parallel-max", "--pass",
+  "--pinnedpubkey", "--preproxy", "--proto", "--proto-default", "--proto-redir", "-x", "--proxy",
+  "--proxy-cacert", "--proxy-capath", "--proxy-cert", "--proxy-cert-type", "--proxy-ciphers",
+  "--proxy-crlfile", "--proxy-header", "--proxy-key", "--proxy-key-type", "--proxy-pass",
+  "--proxy-pinnedpubkey", "--proxy-service-name", "--proxy-tls13-ciphers", "--proxy-tlsauthtype",
+  "--proxy-tlspassword", "--proxy-tlsuser", "-U", "--proxy-user", "--proxy1.0", "--pubkey", "-Q", "--quote",
+  "--random-file", "-r", "--range", "--rate", "-e", "--referer", "-X", "--request", "--request-target",
+  "--resolve", "--retry", "--retry-delay", "--retry-max-time", "--sasl-authzid", "--service-name", "--socks4",
+  "--socks4a", "--socks5", "--socks5-gssapi-service", "--socks5-hostname", "-Y", "--speed-limit", "-y",
+  "--speed-time", "--stderr", "-t", "--telnet-option", "--tftp-blksize", "-z", "--time-cond", "--tls-max",
+  "--tls13-ciphers", "--tlsauthtype", "--tlspassword", "--tlsuser", "--trace", "--trace-ascii",
+  "--trace-config", "--unix-socket", "-T", "--upload-file", "--url", "--url-query", "-u", "--user", "-A",
+  "--user-agent", "--variable", "-w", "--write-out",
+]);
+
+function inspectCurlCommand(argv, source, result) {
+  let i = 0;
+  while (i < argv.length) {
+    const urls = [];
+    let explicitMethod = null;
+    let hasData = false;
+    let hasForm = false;
+    let useGet = false;
+    const uploads = [];
+    while (i < argv.length) {
+      const arg = argv[i++];
+      if (arg === "--") {
+        while (i < argv.length) urls.push(argv[i++]);
+        break;
+      }
+      if (!arg.startsWith("-")) {
+        urls.push(arg);
+        continue;
+      }
+
+      let flag;
+      let value;
+      if (arg.startsWith("--")) {
+        const name = arg.split("=", 1)[0];
+        const option = name.toLowerCase();
+        if (name.length === arg.length && option === "--next") break;
+        if (name.length === arg.length && (option === "--get" ||
+            (name.startsWith("--no-") && option === "--no-get"))) {
+          useGet = option === "--get";
+          continue;
+        }
+        flag = option.replace(/^--expand-/, "--");
+        if (!CURL_VALUE_FLAGS.has(flag)) continue;
+        value = arg.length > name.length ? arg.slice(name.length + 1) : argv[i++];
+      } else {
+        // The first short option taking a value consumes the rest of the group.
+        let j = 1;
+        while (j < arg.length && arg[j] !== ":" && !CURL_VALUE_FLAGS.has(`-${arg[j]}`)) {
+          if (arg[j] === "G") useGet = true;
+          j += 1;
+        }
+        if (arg[j] === ":") break;
+        if (j === arg.length) continue;
+        flag = `-${arg[j]}`;
+        value = arg.slice(j + 1) || argv[i++];
+      }
+      if (flag === "--url" && value) urls.push(value);
+      else if (flag === "-X" || flag === "--request") explicitMethod = value;
+      else if (flag === "-T" || flag === "--upload-file") uploads.push(!!value);
+      else if (CURL_DATA_FLAGS.has(flag)) hasData = true;
+      else if (CURL_FORM_FLAGS.has(flag)) hasForm = true;
+    }
+
+    const method = hasForm || (hasData && !useGet) ? "POST" : "GET";
+    // curl pairs upload options and destinations in order, even when an empty filename skips a destination.
+    for (const [index, url] of urls.entries()) {
+      inspectCurlUrl(url, explicitMethod || (uploads[index] ? "PUT" : method), source, result);
+    }
+  }
+}
+
+function inspectCurlUrl(url, method, source, result) {
+  // Keep ${...} intact so a Bash prefix operator does not start a URL fragment.
+  const parts = /^(?:https?:\/\/)?([^/?#]+)(\/(?:\$\{[^}]*\}|[^?#])*)/i.exec(url);
+  if (!parts) return;
+  const [, authority, path] = parts;
+  let hostname;
+  try {
+    hostname = new URL(`https://${authority}`).hostname;
+  } catch {
+    return;
+  }
+  if (hostname.replace(/\.$/, "") !== "api.github.com") return;
+  lookupRestEndpoint(method, path, `curl ${method} api.github.com${path}`, source, result);
+}
 
 function inspectShellSource(script, source, readRepoFile, visited, result) {
-  for (const tokens of tokenizeShellCommands(script)) {
+  for (const { tokens, inputs } of tokenizeShellCommands(script)) {
     let start = 0;
     while (start < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[start])) start += 1;
     while (start < tokens.length && ["then", "do", "else", "if", "elif", "!"].includes(tokens[start])) start += 1;
@@ -609,16 +754,10 @@ function inspectShellSource(script, source, readRepoFile, visited, result) {
       if (sub === "push") result.calls.push({ call: "git push", source, need: NEED("contents", "write") });
       else if (sub === "fetch" || sub === "ls-remote") result.calls.push({ call: `git ${sub}`, source, need: NEED("contents", "read") });
     } else if (cmd[0] === "curl") {
-      const url = cmd.find((arg) => CURL_GITHUB_API.test(arg));
-      if (url) {
-        const mIdx = cmd.findIndex((arg) => arg === "-X" || arg === "--request");
-        const hasData = cmd.some((arg) => ["-d", "--data", "--data-raw", "--data-binary"].includes(arg));
-        const method = mIdx !== -1 ? cmd[mIdx + 1] : hasData ? "POST" : "GET";
-        lookupRestEndpoint(method, url.replace(CURL_GITHUB_API, ""), `curl ${method} ${url}`, source, result);
-      }
+      inspectCurlCommand(cmd.slice(1), source, result);
     }
 
-    for (const tok of cmd) {
+    for (const tok of cmd.concat(inputs)) {
       const m = /(?:^|\/)((?:\.github\/scripts|scripts)\/[\w.-]+\.(?:cjs|mjs|js|sh|py))$/.exec(tok.replace(/^\.\//, ""));
       if (m) inspectRepoScript(m[1], readRepoFile, visited, result);
     }
@@ -891,21 +1030,298 @@ test("permission check rejects unknown GitHub calls instead of passing them", ()
   }
 });
 
-test("permission check reads curl calls to api.github.com and leaves other hosts alone", () => {
-  const curl = (args) => `permissions:\n  contents: read\njobs:\n  run:\n    steps:\n      - run: curl -sS ${args}\n`;
-  const target = "https://api.github.com/repos/$TARGET_REPO";
-  assert.deepEqual(checkWorkflowPermissions("probe.yml", curl(target)).findings, []);
-  for (const args of [target + "/deployments", "-X POST " + target]) {
-    assert.match(checkWorkflowPermissions("probe.yml", curl(args)).findings[0] ?? "", /unknown GitHub call/, args);
+function curlFindings(args, permissions = "contents: read") {
+  const yaml = `permissions:\n  ${permissions}\njobs:\n  run:\n    steps:\n      - run: curl -sS ${args}\n`;
+  return checkWorkflowPermissions("probe.yml", yaml).findings;
+}
+
+for (const [label, option, endpoint, permission] of [
+  ["URL query", "--url-query ${query:-state=open&per_page=100}", "issues", "issues: read"],
+  ["GET data", "-G -d ${query:-state=open&per_page=100}", "pulls/1", "pull-requests: read"],
+  ["quoted nested default", '-G -d "${query:-${default_query:-state=open&per_page=100}}"', "pulls/1", "pull-requests: read"],
+]) {
+  test(`permission check keeps the curl destination after a query expansion in ${label}`, () => {
+    for (const referenced of [false, true]) {
+      const check = (host, grant) => {
+        const command = `curl ${option} https://${host}/repos/o/r/${endpoint}`;
+        const run = referenced ? "bash scripts/probe.sh" : command;
+        const yaml = `permissions:\n  ${grant}\njobs:\n  run:\n    steps:\n      - run: ${run}\n`;
+        return checkWorkflowPermissions("probe.yml", yaml, (path) => path === "scripts/probe.sh" ? command : null);
+      };
+
+      const denied = check("api.github.com", "contents: read");
+      assert.equal(denied.findings.length, 1);
+      assert.ok(denied.findings[0].includes(`requires ${permission}`), denied.findings[0]);
+
+      const allowed = check("api.github.com", permission);
+      assert.equal(allowed.jobReports.run.calls.length, 1);
+      assert.deepEqual(allowed.findings, []);
+
+      const unrelated = check("example.com", "contents: read");
+      assert.equal(unrelated.jobReports.run.calls.length, 0);
+      assert.deepEqual(unrelated.findings, []);
+    }
+  });
+}
+
+test("permission check scans the command inside a parameter default", () => {
+  const command = 'echo "${revision:-$(git ls-remote origin)}"';
+  const yaml = `permissions: {}\njobs:\n  run:\n    steps:\n      - run: ${command}\n`;
+  const { findings } = checkWorkflowPermissions("probe.yml", yaml);
+  assert.equal(findings.length, 1);
+  assert.match(findings[0], /git ls-remote.*requires contents: read/);
+});
+
+test("permission check follows Bash quote rules inside parameter defaults", () => {
+  const findings = (run) => checkWorkflowPermissions("probe.yml",
+    `permissions: {}\njobs:\n  run:\n    steps:\n      - run: ${run}\n`).findings;
+  for (const run of [
+    'echo "${ref:-\'$(git ls-remote origin)\'}"',
+    'echo "${ref:-${backup:-\'$(git ls-remote origin)\'}}"',
+    'echo "${!ref:-\'$(git ls-remote origin)\'}"',
+  ]) {
+    assert.equal(findings(run).length, 1, run);
+    assert.match(findings(run)[0], /git ls-remote.*requires contents: read/);
   }
-  const pull = "api.github.com/repos/o/r/pulls/1";
-  for (const args of [`https://${pull}`, `"https://${pull}"`, pull, `--url=https://${pull}`, `--url https://${pull}`]) {
-    const { findings } = checkWorkflowPermissions("probe.yml", curl(args));
+  for (const run of [
+    "echo ${ref:-'$(git ls-remote origin)'}",
+    "echo ${!ref:-'$(git ls-remote origin)'}",
+    'echo "${ref#\'$(git ls-remote origin)\'}"',
+    'echo "${ref%\'$(git ls-remote origin)\'}"',
+  ]) assert.deepEqual(findings(run), [], run);
+});
+
+test("permission check accepts the Codex workflow's repository metadata GET", () => {
+  const target = "https://api.github.com/repos/$TARGET_REPO";
+  assert.deepEqual(curlFindings(target), []);
+  for (const args of [target + "/deployments", "-X POST " + target]) {
+    assert.match(curlFindings(args)[0] ?? "", /unknown GitHub call/, args);
+  }
+});
+
+test("permission check reads curl calls to api.github.com and leaves other hosts alone", () => {
+  const path = "/repos/o/r/pulls/1";
+  const pull = `api.github.com${path}`;
+  for (const args of [
+    `https://${pull}`, `"https://${pull}"`, pull, `--url=https://${pull}`, `--url https://${pull}`,
+    `https://api.github.com:443${path}`,
+    `https://api.github.com.${path}`,
+    `https://synthetic@${pull}`,
+    `https://NAME:TOKEN@${pull}`,
+    `--url=https://synthetic@API.GITHUB.COM.:443${path}?page=1`,
+    "http://api.github.com/repos/${GITHUB_REPOSITORY}/pulls/1",
+  ]) {
+    const findings = curlFindings(args);
     assert.equal(findings.length, 1, args);
     assert.match(findings[0], /requires pull-requests: read/, args);
+    assert.deepEqual(curlFindings(args, "pull-requests: read"), [], args);
   }
-  for (const args of [`https://example.com/${pull}`, `https://evil-${pull}`, `https://example.com/?next=https://${pull}`]) {
-    assert.deepEqual(checkWorkflowPermissions("probe.yml", curl(args)).findings, [], args);
+  for (const args of [
+    `https://example.com/${pull}`, `https://evil-${pull}`, `https://example.com/?next=https://${pull}`,
+    `https://example.com${path}`,
+    `https://api.github.com.example.com${path}`,
+    `--url=https://api.github.com@example.com${path}`,
+    `https://NAME:TOKEN@example.com${path}`,
+    `https://example.com:invalid${path}`,
+  ]) {
+    assert.deepEqual(curlFindings(args), [], args);
+  }
+});
+
+for (const option of [
+  "-d a@api.github.com/x",
+  "--data-raw a@api.github.com/x",
+  "-F name=a@api.github.com/x",
+  "--form-string name=a@api.github.com/x",
+  "--data=a@api.github.com/x",
+  "-sd a@api.github.com/x",
+  "-da@api.github.com/end",
+  "-H 'X-Example: a@api.github.com/x'",
+  "--expand-header 'X-Example: a@api.github.com/x'",
+  "--expand-data-raw a@api.github.com/x",
+  "--proxy-header 'X-Example: a@api.github.com/x'",
+  "--trace-ascii a@api.github.com/x",
+  "-w a@api.github.com/x",
+  "--proxy https://synthetic@api.github.com/x",
+  "-Dhd",
+]) {
+  test(`permission check ignores the curl option value in ${option}`, () => {
+    assert.deepEqual(curlFindings(`${option} https://example.com`), []);
+    const findings = curlFindings(`${option} https://api.github.com/repos/o/r/pulls/1 -X GET`);
+    assert.equal(findings.length, 1);
+    assert.match(findings[0], /requires pull-requests: read/);
+  });
+}
+
+test("permission check infers POST from curl body options after a GET transfer", () => {
+  const issues = "https://api.github.com/repos/o/r/issues";
+  for (const body of [
+    "-dname=test", "-sSd name=test", "--data=name=test", "--data-raw=name=test",
+    "--data-binary=name=test", "--data-ascii name=test", "--data-urlencode name=test",
+    "--expand-data-raw name=test", "--json '{}'", "-Fname=test", "--form name=test", "--form-string name=test",
+  ]) {
+    const args = `-G -d page=1 ${issues} --next ${body} https://api.github.com.:443/repos/o/r/issues`;
+    const findings = curlFindings(args, "issues: read");
+    assert.equal(findings.length, 1, body);
+    assert.match(findings[0], /unknown GitHub call curl POST/, body);
+    assert.deepEqual(curlFindings(`${args} -X GET`, "issues: read"), [], body);
+  }
+});
+
+test("permission check treats curl long transfer options case-insensitively", () => {
+  const issues = "https://api.github.com/repos/o/r/issues";
+  for (const get of ["-G -d page=1", "-X GET"]) {
+    const args = `${get} https://example.com --NEXT -d title=fixture ${issues}`;
+    assert.match(curlFindings(args, "issues: read")[0] ?? "", /unknown GitHub call curl POST/);
+  }
+  assert.deepEqual(curlFindings(`-d page=1 --GET ${issues}`, "issues: read"), []);
+  for (const reset of ["--no-get", "--no-GeT"]) {
+    assert.match(curlFindings(`--get ${reset} -d title=fixture ${issues}`, "issues: read")[0] ?? "",
+      /unknown GitHub call curl POST/);
+  }
+});
+
+test("permission check infers PUT from a curl upload unless -X overrides it", () => {
+  const issues = "https://api.github.com/repos/o/r/issues";
+  for (const upload of ["-T body.json", "-Tbody.json", "-sST body.json", "--upload-file body.json", "--upload-file=body.json", "-G -T body.json"]) {
+    const findings = curlFindings(`${upload} ${issues}`, "issues: read");
+    assert.equal(findings.length, 1, upload);
+    assert.match(findings[0], /unknown GitHub call curl PUT/, upload);
+    assert.deepEqual(curlFindings(`${upload} ${issues} -X GET`, "issues: read"), [], upload);
+    assert.deepEqual(curlFindings(`-X GET ${upload} ${issues}`, "issues: read"), [], upload);
+  }
+  // The upload belongs to its own transfer only.
+  assert.deepEqual(curlFindings(`-T body.json https://example.com --next ${issues}`, "issues: read"), []);
+  assert.deepEqual(curlFindings(`-T body.json https://example.com ${issues}`, "issues: read"), []);
+  assert.deepEqual(curlFindings(`https://example.com ${issues} -T body.json`, "issues: read"), []);
+  assert.deepEqual(curlFindings(`-T body.json -T '' https://example.com ${issues}`, "issues: read"), []);
+  for (const skip of ["-T ''", "--upload-file="]) {
+    const findings = curlFindings(`${skip} -T body.json https://example.com ${issues}`, "issues: read");
+    assert.equal(findings.length, 1, skip);
+    assert.match(findings[0], /unknown GitHub call curl PUT/, skip);
+  }
+});
+
+for (const query of ["-G -dpage=1", "-dpage=1 --get", "-Gdpage=1", "-G --expand-data-raw a@api.github.com/x"]) {
+  test(`permission check treats curl ${query} as a GET`, () => {
+    const args = `${query} https://api.github.com/repos/o/r/issues`;
+    assert.deepEqual(curlFindings(args, "issues: read"), []);
+    assert.match(curlFindings(args)[0], /requires issues: read/);
+  });
+}
+
+for (const redirect of [
+  ">a@api.github.com/x",
+  "> a@api.github.com/x",
+  '&>"a@api.github.com/x"',
+  "< a@api.github.com/x",
+  '-o "123"> a@api.github.com/x',
+]) {
+  test(`permission check ignores the curl redirection target in ${redirect}`, () => {
+    assert.deepEqual(curlFindings(`https://example.com ${redirect}`), []);
+    const findings = curlFindings(`${redirect} https://api.github.com:443/repos/o/r/pulls/1`);
+    assert.equal(findings.length, 1);
+    assert.match(findings[0], /requires pull-requests: read/);
+  });
+}
+
+for (const option of ["-o >(cat)", "--output >(cat)", "-D >(cat)", "-K <(cat)", '-o >(echo "$(cat)")']) {
+  test(`permission check keeps the curl URL after process substitution in ${option}`, () => {
+    const url = "https://api.github.com/repos/o/r/pulls/1";
+    for (const target of [url, `--url=${url}`]) {
+      const args = `${option} ${target}`;
+      const findings = curlFindings(args);
+      assert.equal(findings.length, 1, args);
+      assert.match(findings[0], /requires pull-requests: read/, args);
+      assert.deepEqual(curlFindings(args, "pull-requests: read"), [], args);
+    }
+  });
+}
+
+for (const [command, permission] of [
+  ["curl https://api.github.com/repos/o/r/pulls/1", "pull-requests: read"],
+  ["git fetch", "contents: read"],
+]) {
+  test(`permission check preserves the command after a nested substitution: ${command}`, () => {
+    const yaml = (grant) => `permissions:
+  ${grant}
+jobs:
+  run:
+    steps:
+      - run: |-
+          cat <(echo "$(date)")
+          ${command}`;
+    assert.deepEqual(checkWorkflowPermissions("probe.yml", yaml(permission)).findings, []);
+    const { findings } = checkWorkflowPermissions("probe.yml", yaml("issues: read"));
+    assert.equal(findings.length, 1);
+    assert.ok(findings[0].includes(`requires ${permission}`), findings[0]);
+  });
+}
+
+for (const repo of ["${url#https://github.com/}", "${url##https://github.com/}"]) {
+  test(`permission check preserves Bash prefix removal in curl repository ${repo}`, () => {
+    const path = `/repos/${repo}/issues`;
+    for (const args of [`"https://api.github.com${path}"`, `--url="https://synthetic@api.github.com.:443${path}#details"`]) {
+      assert.deepEqual(curlFindings(args, "issues: read"), [], args);
+      assert.match(curlFindings(args)[0], /requires issues: read/, args);
+    }
+  });
+}
+
+for (const separator of ["--next", "-:", "-s:", "-sS:", "-v:", "& curl"]) {
+  const issues = "https://api.github.com/repos/o/r/issues";
+  test(`permission check reports an unknown curl POST before ${separator} GET`, () => {
+    const args = `-X POST ${issues} ${separator} -X GET https://example.com`;
+    const findings = curlFindings(args, "issues: read");
+    assert.equal(findings.length, 1);
+    assert.match(findings[0], /unknown GitHub call curl POST/);
+  });
+
+  test(`permission check accepts an authorized curl GET before ${separator} POST`, () => {
+    const args = `-X GET ${issues} ${separator} -X POST https://example.com`;
+    assert.deepEqual(curlFindings(args, "issues: read"), []);
+  });
+}
+
+test("permission check treats data as a query when the next curl transfer uses GET", () => {
+  const issues = "https://api.github.com/repos/o/r/issues";
+  for (const query of ["-G -d page=2", "-d page=2 --get", "-sSG -d page=2"]) {
+    const args = `-X GET ${issues} --next ${query} ${issues}`;
+    assert.deepEqual(curlFindings(args, "issues: read"), [], args);
+    const findings = curlFindings(args);
+    assert.equal(findings.length, 2, args);
+    for (const finding of findings) assert.match(finding, /requires issues: read/, args);
+  }
+});
+
+test("permission check reports both a curl POST with data and the next GET's missing grant", () => {
+  const post = "-X POST -d title=example https://api.github.com/repos/o/r/issues";
+  const get = "-X GET https://api.github.com:443/repos/o/r/pulls/1";
+  const findings = curlFindings(`${post} --next ${get}`, "issues: read");
+  assert.equal(findings.length, 2);
+  assert.match(findings[0], /unknown GitHub call curl POST/);
+  assert.match(findings[1], /requires pull-requests: read/);
+});
+
+test("permission check reaches the last curl URL after a long argument list in a script", () => {
+  const script = `curl -- ${"x ".repeat(130000)}https://api.github.com/repos/o/r/pulls/1`;
+  const findings = (permissions) => {
+    const yaml = `permissions:\n  ${permissions}\njobs:\n  run:\n    steps:\n      - run: bash scripts/probe.sh\n`;
+    return checkWorkflowPermissions("probe.yml", yaml, (path) => path === "scripts/probe.sh" ? script : null).findings;
+  };
+  assert.deepEqual(findings("pull-requests: read"), []);
+  assert.match(findings("contents: read")[0], /requires pull-requests: read/);
+});
+
+test("permission check covers both curl destinations regardless of their order", () => {
+  const issues = "https://api.github.com:443/repos/o/r/issues";
+  const pull = "https://api.github.com/repos/o/r/pulls/1";
+  for (const args of [`${issues} ${pull}`, `${pull} ${issues}`, `--url=${issues} --url ${pull}`]) {
+    const findings = curlFindings(args, "issues: read");
+    assert.equal(findings.length, 1, args);
+    assert.match(findings[0], /requires pull-requests: read/, args);
+    assert.match(curlFindings(args, "pull-requests: read")[0], /requires issues: read/, args);
+    assert.deepEqual(curlFindings(args, "issues: read\n  pull-requests: read"), [], args);
   }
 });
 
