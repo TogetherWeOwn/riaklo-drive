@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
 import { proveLifecycle } from './lifecycle_local.mjs';
@@ -283,7 +284,7 @@ try {
     assert.equal(await undelivered.first('count'), 6);
     assert.equal((await runtime.dispatchFetch(url.origin + '/__scheduled')).status, 204);
     assert.equal(await undelivered.first('count'), 0, 'Folder share reports must reach the operator notification path');
-    const [sharePath, , key] = (await readFile('.svelte-kit/share-expiry-fixture.cookie', 'utf8')).trim().split('\n');
+    const [sharePath, item, key] = (await readFile('.svelte-kit/share-expiry-fixture.cookie', 'utf8')).trim().split('\n');
     const shareId = sharePath.split('/').at(-1);
     await db.prepare(`
       WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 30)
@@ -308,6 +309,34 @@ try {
     const storedReport = await db.prepare('SELECT share_id, reason FROM drive_abuse_reports WHERE request_id = ?')
       .bind(reportId).first();
     assert.deepEqual(storedReport, { share_id: shareId, reason: 'child-safety' });
+
+    // Give each format a fresh three-second link to the same synthetic file.
+    const now = Date.now();
+    const links = [];
+    for (const legacy of [false, true]) {
+      const id = crypto.randomUUID();
+      const secret = randomBytes(32).toString('hex');
+      const hash = createHash('sha256').update(secret).digest('hex');
+      const inserted = await db.prepare(`
+        INSERT INTO drive_shares (id, key_hash, account_id, file_id, created_at, expires_at)
+        SELECT ?, ?, account_id, file_id, ?, ? FROM drive_shares WHERE id = ?
+      `).bind(id, hash, legacy ? null : now, now + 3000, shareId).run();
+      assert.equal(inserted.meta.changes, 1);
+      links.push({ id, url: `/share/${id}?key=${secret}`, download: legacy ? '/download' : '/download/' + item });
+    }
+    const check = promisify(execFile)('python3', ['tests/share_smoke.py', 'natural-expiry'], {
+      env: { ...process.env, TRANSFER_TEST_URL: url.origin }
+    });
+    check.child.stdin.end(JSON.stringify(links));
+    const receipts = JSON.parse((await check).stdout);
+    for (const { id } of links) {
+      const row = await db.prepare(`
+        SELECT r.share_id, r.reason FROM drive_abuse_reports r JOIN drive_shares s ON s.id = r.share_id
+        WHERE r.request_id = ? AND r.created_at >= s.expires_at
+      `).bind(receipts[id]).first();
+      assert.deepEqual(row, { share_id: id, reason: 'child-safety' });
+    }
+    console.log('Both expired link formats denied access and stored reports from already-open pages.');
   } else {
     await smoke('tests/transfers_smoke.py');
     const client = (worker) => runtime.getWorker(worker).then((mail) => async (method, ...args) => (await mail.fetch('https://mail.internal/', {

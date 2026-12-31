@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 import urllib.parse
 import uuid
 
@@ -12,8 +13,8 @@ from smoke import browser
 
 
 base = os.environ["TRANSFER_TEST_URL"].rstrip("/")
-admin_key = "Bearer " + os.environ["DRIVE_ABUSE_OPERATOR_KEY"]
 expiry_fixture = Path(".svelte-kit/share-expiry-fixture")
+withdrawn_receipt = b"Report received. This shared item is no longer available."
 
 
 def member(key):
@@ -81,6 +82,34 @@ def view(client, path, status=200):
     return body
 
 
+if sys.argv[1:] == ["natural-expiry"]:
+    assert urllib.parse.urlsplit(base).hostname == "127.0.0.1"
+    _, guest, report = browser(base)
+    downloads = {}
+    for link in json.load(sys.stdin):
+        path = open_link(guest, link["url"])
+        download = path + link["download"]
+        assert b'action="?/report#report"' in view(guest, path)
+        guest(download)
+        downloads[path] = download
+
+    # Keep both forms open and let the cookie jar apply Max-Age on its own.
+    assert len(downloads) == 2
+    time.sleep(5)
+    receipts = {}
+    for path, download in downloads.items():
+        view(guest, path, 404)
+        guest(download, 404)
+        page, headers = report(path + "?/report", 404, reason="child-safety")
+        assert withdrawn_receipt in page, path
+        receipts[path.rsplit("/", 1)[1]] = headers["x-request-id"]
+    print(json.dumps(receipts))
+    sys.exit(0)
+
+
+admin_key = "Bearer " + os.environ["DRIVE_ABUSE_OPERATOR_KEY"]
+
+
 def admin(send, body=None, status=200, auth=admin_key):
     payload, headers = send("/api/operator/abuse", status, authorization=auth,
                             method="POST" if body else "GET",
@@ -100,7 +129,7 @@ if sys.argv[1:] == ["expired"]:
     page, headers = guest(path + "?/report", 404, method="POST", body=b"reason=child-safety",
                           content="application/x-www-form-urlencoded", html=True, origin="null",
                           extra_headers={"Sec-Fetch-Site": "same-origin"}, cookie="drive_share=" + key)
-    assert b"Report received." in page
+    assert withdrawn_receipt in page
     expiry_fixture.with_suffix(".report").write_text(headers["x-request-id"] + "\n")
     print("Server expiry denied an already-issued share cookie for both page and download.")
     sys.exit(0)
