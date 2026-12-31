@@ -217,7 +217,14 @@ export class TransferUpload extends DurableObject<Binding> {
       const state = await this.ctx.storage.get<UploadState>('upload');
       // Save the member's discard before any call that can fail. It replaces an earlier expiry
       // and marks a failed start, so neither lets a late retry store the file.
-      if (cancelled && state) await this.save({ ...state, discarding: true, discardOutcome: outcome });
+      if (cancelled) {
+        if (state) await this.save({ ...state, discarding: true, discardOutcome: outcome });
+        // Expiry may have deleted the row before losing its reply. Keep the member's
+        // discard even if the next library read fails and the alarm finds no row.
+        if (await this.ctx.storage.get('discarded') === true) {
+          await this.ctx.storage.put('discarded', Date.now());
+        }
+      }
       const result = await this.discardWithRetry(owner, outcome);
       if (cancelled && result.ok) await this.ctx.storage.put('discarded', Date.now());
       return result;

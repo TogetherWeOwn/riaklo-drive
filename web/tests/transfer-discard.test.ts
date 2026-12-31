@@ -119,6 +119,11 @@ test('a discarded upload stays discarded for a day, whatever failed before or du
       await file.alarm(24 * HOUR, 'lost D1 DELETE');
       assert.deepEqual(await file.discard(), done);
     },
+    async 'expiry lost its last reply and discard could not read the file'(file) {
+      assert.equal((await file.start()).ok, true);
+      await file.alarm(24 * HOUR, 'lost D1 DELETE');
+      assert.deepEqual(await file.discard('D1 SELECT'), unavailable);
+    },
     async 'the start and its release failed first'(file) {
       assert.deepEqual(await file.start('S3 POST', 'D1 DELETE'), unavailable);
       assert.deepEqual(await file.discard(), done);
