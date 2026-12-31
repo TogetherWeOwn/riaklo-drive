@@ -244,10 +244,10 @@ try {
       const response = await route.fetch();
       assert.equal(response.status(), 200);
       waiting.resolve();
-      await release.promise;
+      if (await release.promise === 'drop') return route.abort();
       await route.fulfill({ response });
     }, { times: 1 });
-    return { waiting: waiting.promise, release: release.resolve };
+    return { waiting: waiting.promise, release: release.resolve, drop: () => release.resolve('drop') };
   }
 
   // A discard can succeed before a different file is selected, but reply after the connection drops.
@@ -305,6 +305,25 @@ try {
     await context.close();
   }
 
+  async function pauseSecondPart(page, name) {
+    const part = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const parts = [];
+    await page.route('**/api/upload/*/*', async (route) => {
+      parts.push(route.request().url().split('/').at(-1));
+      if (parts.length !== 2) return route.continue();
+      part.resolve();
+      await release.promise;
+      await route.abort();
+    });
+    const size = 6 * 1024 * 1024;
+    await upload(page, name, size);
+    await part.promise;
+    const progress = page.getByRole('progressbar', { name: `Uploading ${name}` });
+    assert.equal(await progress.evaluate((bar) => bar.value), 5 * 1024 * 1024);
+    return { release, progress, parts, size };
+  }
+
   // Back and Forward also skip beforeNavigate while a folder response is outstanding.
   for (const direction of ['Back', 'Forward']) {
     const { context, page } = await open();
@@ -334,22 +353,8 @@ try {
     const root = page.url();
     const entry = () => page.evaluate(() => navigation.currentEntry.key);
     const original = await entry();
-    const part = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    const parts = [];
-    await page.route('**/api/upload/*/*', async (route) => {
-      parts.push(route.request().url().split('/').at(-1));
-      if (parts.length !== 2) return route.continue();
-      part.resolve();
-      await release.promise;
-      await route.abort();
-    });
     const name = `Offline ${direction}.txt`;
-    const size = 6 * 1024 * 1024;
-    await upload(page, name, size);
-    await part.promise;
-    const progress = page.getByRole('progressbar', { name: `Uploading ${name}` });
-    assert.equal(await progress.evaluate((bar) => bar.value), 5 * 1024 * 1024);
+    const { release, progress, parts, size } = await pauseSecondPart(page, name);
     const alpha = await holdReply(page, '**/__data.json*');
     await link('Alpha').click();
     await alpha.waiting;
@@ -396,6 +401,58 @@ try {
     await link(`Download ${name}`).waitFor();
     await page.goForward();
     await opened(direction === 'Back' ? 'Alpha' : 'Beta');
+    assert.deepEqual(asked, []);
+    await context.close();
+  }
+
+  // Unlike a delayed success, a dropped Alpha reply must leave the original page intact.
+  for (const action of ['Beta', 'Back']) {
+    const { context, page } = await open();
+    const asked = [];
+    page.on('dialog', async (dialog) => {
+      asked.push(dialog.type());
+      await dialog.dismiss();
+    });
+    const link = (name) => page.getByRole('link', { name, exact: true });
+    const opened = (name) => page.getByRole('heading', { name, exact: true }).waitFor();
+    await link('Beta').click();
+    await opened('Beta');
+    await page.getByRole('navigation', { name: 'Folder path' }).getByRole('link', { name: 'My files' }).click();
+    await opened('My files');
+    const root = page.url();
+    const original = await page.evaluate(() => navigation.currentEntry.key);
+    const name = `Dropped Alpha after ${action}.txt`;
+    const { release, parts, size } = await pauseSecondPart(page, name);
+    const alpha = await holdReply(page, '**/__data.json*');
+    await link('Alpha').click();
+    await alpha.waiting;
+    await context.setOffline(true);
+    if (action === 'Back') await page.goBack();
+    else await link('Beta').click();
+    await page.getByText('Reconnect to open this folder.').waitFor();
+    await page.waitForURL(root);
+    release.resolve();
+    const retry = page.getByRole('button', { name: 'Retry upload' });
+    await retry.waitFor();
+    assert.equal(await retry.isEnabled(), true);
+    const dropped = page.waitForEvent('requestfailed', (request) => new URL(request.url()).pathname === '/__data.json');
+    alpha.drop();
+    await dropped;
+    await page.getByRole('alert').filter({ hasText: 'Could not open this folder.' }).waitFor();
+    assert.equal(page.url(), root);
+    assert.equal(await page.evaluate(() => navigation.currentEntry.key), original);
+    assert.equal(await retry.isEnabled(), true);
+    await context.setOffline(false);
+    await retry.click();
+    await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
+    await link(`Download ${name}`).waitFor();
+    assert.deepEqual(parts, ['1', '2', '2']);
+    const { results } = await db.prepare('SELECT size, pending_size FROM drive_entries WHERE name = ?').bind(name).all();
+    assert.deepEqual(results, [{ size, pending_size: null }]);
+    await link('Alpha').click();
+    await opened('Alpha');
+    await page.goBack();
+    await opened('My files');
     assert.deepEqual(asked, []);
     await context.close();
   }

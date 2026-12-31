@@ -3,7 +3,7 @@
   import { navigating, page } from '$app/state';
   import { tick } from 'svelte';
   import { getFolderHistory } from '#lib/folder-history.ts';
-  import { afterNavigate, beforeNavigate, invalidateAll } from '$app/navigation';
+  import { afterNavigate, beforeNavigate, goto, invalidateAll, preloadData } from '$app/navigation';
   import type { Entry, Quota, UploadInput } from '#lib/drive.ts';
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '#lib/upload.ts';
   import { lostReply, refreshIfReachable } from '#lib/lost-reply.ts';
@@ -80,8 +80,9 @@
     dialog?.showModal();
   }
 
+  const keepUpload = $derived(!!attempt && (sending || canRetry));
   function offlineUpload() {
-    return attempt && (sending || canRetry) && !navigator.onLine;
+    return keepUpload && !navigator.onLine;
   }
 
   // A reply can arrive after another file was selected. Apply it in place until the listing can refresh.
@@ -164,20 +165,49 @@
     return () => { delete folderHistory.guard; };
   });
 
+  // A failed navigation can reload the document, losing the File. Preload first so
+  // a dropped reply stays on this page and a successful one is reused by goto.
+  let pendingFolder: URL | undefined;
+  async function openFolder(url: URL) {
+    pendingFolder = url;
+    const result = await preloadData(url.href);
+    if (pendingFolder !== url) return;
+    if (result.type === 'error') {
+      pendingFolder = undefined;
+      changeError = {
+        message: 'Could not open this folder. Try again.',
+        requestId: result.error.requestId ?? crypto.randomUUID(),
+        local: !result.error.requestId
+      };
+      return;
+    }
+    await goto(url);
+  }
+
   // An upload shows its progress and errors only on this page. Opening another folder keeps the page.
   beforeNavigate(({ type, to, willUnload, cancel }) => {
     if (!willUnload && to?.route.id === '/') {
-      if (offlineUpload()) {
+      // A folder that finished loading after going offline is safe to open.
+      const preloaded = type === 'goto' && pendingFolder?.href === to.url.href;
+      if (!preloaded && offlineUpload()) {
         folderOffline = true;
         cancel();
+        return;
       }
-      return;
+      if (type === 'link' && keepUpload && to.url.href !== page.url.href) {
+        cancel();
+        void openFolder(to.url);
+        return;
+      }
+    } else if (sending) {
+      // On 'leave' the browser asks with its own words.
+      if (type === 'leave' || !confirm(`${attempt?.file.name} is still uploading. If you leave this page, Drive cannot tell you if the upload fails. Leave this page?`)) {
+        cancel();
+        return;
+      }
     }
-    if (!sending) return;
-    // On 'leave' the browser asks with its own words.
-    if (type === 'leave' || !confirm(`${attempt?.file.name} is still uploading. If you leave this page, Drive cannot tell you if the upload fails. Leave this page?`)) {
-      cancel();
-    }
+    // A newer accepted navigation supersedes any outstanding folder reply.
+    pendingFolder = undefined;
   });
 
   const submitSignIn: SubmitFunction = ({ cancel, controller }) => {
