@@ -1,7 +1,7 @@
 <script lang="ts">
   import { enhance, type SubmitFunction } from '$app/forms';
   import { navigating, page } from '$app/state';
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { getFolderHistory } from '#lib/folder-history.ts';
   import { afterNavigate, beforeNavigate, goto, invalidateAll, preloadData } from '$app/navigation';
   import type { Entry, Quota, UploadInput } from '#lib/drive.ts';
@@ -86,8 +86,26 @@
   }
 
   // A reply can arrive after another file was selected. Apply it in place until the listing can refresh.
-  function offlineOptions() {
-    return offlineUpload() ? { refreshAll: false, navigate: false } : undefined;
+  let refreshPending = false;
+  function offlineOptions(type: 'success' | 'failure' | 'redirect') {
+    if (!offlineUpload()) return;
+    if (type !== 'failure') refreshPending = true;
+    return { refreshAll: false, navigate: false };
+  }
+
+  async function reconnect() {
+    folderOffline = false;
+    if (!refreshPending) return;
+    // Going online doesn't guarantee a working connection. A failed invalidation
+    // would replace this page, so apply only a successful read of the same listing.
+    const current = data;
+    const url = new URL(page.url.href);
+    url.searchParams.set('refresh', crypto.randomUUID());
+    const result = await preloadData(url.href);
+    if (result.type === 'loaded' && result.data.workspace && data === current) {
+      data = result.data as PageProps['data'];
+      refreshPending = false;
+    }
   }
 
   const submitEdit: SubmitFunction = () => {
@@ -103,7 +121,9 @@
           handledDialogErrorId = result.data.requestId;
           dialogError = { message: result.data.message, requestId: result.data.requestId };
         }
-        await update({ reset: false, ...offlineOptions() });
+        const options = offlineOptions(result.type);
+        // SvelteKit follows redirects even with navigate: false.
+        if (!options || result.type !== 'redirect') await update({ reset: false, ...options });
         if (result.type === 'success' || result.type === 'redirect') {
           changeError = undefined;
           dialog?.close();
@@ -122,11 +142,11 @@
         changeError = lostReply(result.error);
         await refreshIfReachable();
       } else {
-        const options = offlineOptions();
+        const options = offlineOptions(result.type);
         if (options && result.type === 'success' && result.data?.action === 'discard') {
           pendingUploads = pendingUploads.filter((pending) => pending.id !== formData.get('id'));
         }
-        await update(options);
+        if (!options || result.type !== 'redirect') await update(options);
       }
       if ((result.type === 'success' || result.type === 'error') && hadFocus && !submitter?.isConnected && document.activeElement === document.body) {
         heading?.focus();
@@ -134,7 +154,10 @@
     };
   };
 
+  let pendingFolder: URL | undefined;
+  onDestroy(() => { pendingFolder = undefined; });
   afterNavigate(() => {
+    pendingFolder = undefined;
     changeError = undefined;
     folderOffline = false;
   });
@@ -149,35 +172,49 @@
     }
   }
 
+  function leaveUpload() {
+    return confirm(sending
+      ? `${attempt?.file.name} is still uploading. If you leave this page, Drive cannot tell you if the upload fails. Leave this page?`
+      : `If you leave this page, you will need to select ${attempt?.file.name} again to retry the upload. Leave this page?`);
+  }
+
   // Back and Forward have already moved by popstate. Restore the exact entry before
   // the router can start an offline load, and let the return trip pass through.
   const folderHistory = getFolderHistory();
   $effect(() => {
-    if (!navigating.to || !attempt) return;
+    if (!navigating.to) return;
+    pendingFolder = undefined;
+    if (!keepUpload) return;
     const entry = window.navigation?.currentEntry;
-    if (!entry) return;
+    // Without the Navigation API, use the same signed delta as SvelteKit's popstate handler.
+    const index = history.state?.['sveltekit:metadata']?.historyIndex;
     folderHistory.guard = (event) => {
-      if (!offlineUpload() || location.pathname !== '/' || navigation.currentEntry?.key === entry.key) return;
+      const delta = index - event.state?.['sveltekit:metadata']?.historyIndex;
+      if (entry ? navigation.currentEntry?.key === entry.key : !delta) return;
+      if (offlineUpload()) folderOffline = true;
+      else if (location.pathname === '/' || leaveUpload()) return;
       event.stopImmediatePropagation();
-      folderOffline = true;
-      navigation.traverseTo(entry.key);
+      if (entry) navigation.traverseTo(entry.key);
+      else history.go(delta);
     };
     return () => { delete folderHistory.guard; };
   });
 
   // A failed navigation can reload the document, losing the File. Preload first so
   // a dropped reply stays on this page and a successful one is reused by goto.
-  let pendingFolder: URL | undefined;
   async function openFolder(url: URL) {
+    const source = page.url.href;
     pendingFolder = url;
     const result = await preloadData(url.href);
-    if (pendingFolder !== url) return;
-    if (result.type === 'error') {
+    if (pendingFolder !== url || page.url.href !== source) return;
+    // A redirect may leave My files without another beforeNavigate callback.
+    if (result.type !== 'loaded' || !result.data.workspace) {
+      const requestId = result.type === 'error' ? result.error.requestId : undefined;
       pendingFolder = undefined;
       changeError = {
         message: 'Could not open this folder. Try again.',
-        requestId: result.error.requestId ?? crypto.randomUUID(),
-        local: !result.error.requestId
+        requestId: requestId ?? crypto.randomUUID(),
+        local: !requestId
       };
       return;
     }
@@ -186,22 +223,23 @@
 
   // An upload shows its progress and errors only on this page. Opening another folder keeps the page.
   beforeNavigate(({ type, to, willUnload, cancel }) => {
-    if (!willUnload && to?.route.id === '/') {
-      // A folder that finished loading after going offline is safe to open.
-      const preloaded = type === 'goto' && pendingFolder?.href === to.url.href;
-      if (!preloaded && offlineUpload()) {
-        folderOffline = true;
-        cancel();
-        return;
-      }
+    const folderNavigation = !willUnload && to?.route.id === '/';
+    // A folder that finished loading after going offline is safe to open.
+    const preloaded = type === 'goto' && pendingFolder?.href === to?.url.href;
+    if ((folderNavigation || type === 'popstate') && !preloaded && offlineUpload()) {
+      folderOffline = true;
+      cancel();
+      return;
+    }
+    if (folderNavigation) {
       if (type === 'link' && keepUpload && to.url.href !== page.url.href) {
         cancel();
         void openFolder(to.url);
         return;
       }
-    } else if (sending) {
+    } else if (sending || (keepUpload && type === 'popstate')) {
       // On 'leave' the browser asks with its own words.
-      if (type === 'leave' || !confirm(`${attempt?.file.name} is still uploading. If you leave this page, Drive cannot tell you if the upload fails. Leave this page?`)) {
+      if (type === 'leave' || !leaveUpload()) {
         cancel();
         return;
       }
@@ -388,7 +426,7 @@
   }
 </script>
 
-<svelte:window onclickcapture={guardFolder} ononline={() => { folderOffline = false; }} />
+<svelte:window onclickcapture={guardFolder} ononline={reconnect} />
 
 <svelte:head>
   <title>{data.appName ? `${listing ? title + ' · ' : ''}${data.appName}` : title}</title>

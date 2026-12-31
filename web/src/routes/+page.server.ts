@@ -24,6 +24,8 @@ export const load: PageServerLoad = async (event) => {
   });
   const billing = session?.paid ? { plan: session.paid.plan } : null;
   const readOnly = driveReadOnly(event, session?.paid);
+  // Track reconnect preloads so SvelteKit reads a fresh listing even in the same folder.
+  event.url.searchParams.get('refresh');
   const folder = event.url.searchParams.get('folder') || null;
   if (!session || session.mode === 'billing') return { preview, acceptsInvites: !preview && coreSignInEnabled(event), readOnly, billing, workspace: null };
   if (folder && !validId(folder)) unwrap(problem('missing'), event);

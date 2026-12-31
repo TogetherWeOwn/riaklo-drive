@@ -1,6 +1,6 @@
 // What a member sees when Drive cannot be reached halfway, in a real browser on a local Worker.
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
+import { chromium, firefox } from 'playwright';
 import { localSite } from './fixtures/local-site.mjs';
 
 const previewKey = crypto.randomUUID();
@@ -9,13 +9,14 @@ let browser;
 try {
   const { origin } = await site.ready;
   const db = await site.getD1Database('DRIVE_LIBRARY', 'web');
-  browser = await chromium.launch();
+  browser = await (process.argv.includes('--firefox') ? firefox : chromium).launch();
 
-  async function open() {
+  async function open(withoutNavigation = false) {
     const context = await browser.newContext();
     await context.route('https://static.cloudflareinsights.com/**', (route) => route.abort());
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
+    if (withoutNavigation) await page.addInitScript(() => Object.defineProperty(window, 'navigation', { value: undefined }));
     await page.goto(origin);
     await page.getByLabel('Preview key').fill(previewKey);
     await page.keyboard.press('Enter');
@@ -502,11 +503,165 @@ try {
 
     // The failed attempt belonged to the old page. With a listing supplied by the
     // local fixture, offline history must work again after that page unmounts.
-    await page.route('**/__data.json*', async (route) => route.fulfill({ response: await route.fetch() }));
+    if (browser.browserType() === firefox) {
+      // Firefox rejects offline requests before Playwright can route them. Cache
+      // the same local Worker response before disconnecting, for this URL only.
+      const listing = await page.request.get(origin + '/__data.json?x-sveltekit-trailing-slash=1&x-sveltekit-invalidated=01');
+      assert.equal(listing.status(), 200);
+      await page.evaluate(({ url, body }) => {
+        const fetch = window.fetch;
+        window.fetch = (input, init) => String(input) === url && !navigator.onLine
+          ? Promise.resolve(new Response(body, { headers: { 'content-type': 'application/json' } }))
+          : fetch(input, init);
+      }, { url: listing.url(), body: await listing.text() });
+    } else {
+      await page.route('**/__data.json*', async (route) => route.fulfill({ response: await route.fetch() }));
+    }
     await context.setOffline(true);
+    assert.equal(await page.evaluate(() => navigator.onLine), false);
     await page.evaluate(() => history.go(-2));
     await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Retry upload' }).count(), 0);
+    await context.close();
+  }
+
+  async function retryPage(name, withoutNavigation = false) {
+    const { context, page } = await open(withoutNavigation);
+    const link = (name) => page.getByRole('link', { name, exact: true });
+    const opened = (name) => page.getByRole('heading', { name, exact: true }).waitFor();
+    const retry = page.getByRole('button', { name: 'Retry upload' });
+    // Removing the last route can release a held folder response in Playwright.
+    const part = '**/api/upload/*/1';
+    await page.route(part, (route) => route.abort());
+    async function interrupt() {
+      await upload(page, name, 12);
+      await retry.waitFor();
+    }
+    async function finish() {
+      await page.unroute(part);
+      assert.equal(await retry.isEnabled(), true);
+      await retry.click();
+      await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
+      await link(`Download ${name}`).waitFor();
+    }
+    return { context, page, link, opened, interrupt, finish, retry };
+  }
+
+  // Back can leave My files, or skip beforeNavigate during a router load begun before selection.
+  for (const outside of [true, false]) {
+    const { context, page, link, opened, interrupt, finish, retry } =
+      await retryPage(outside ? 'Back to Trash.txt' : 'Without Navigation API.txt', !outside);
+    const root = page.url();
+    if (outside) {
+      await link('Trash and export').click();
+      await opened('Trash');
+      await link('My files').click();
+      await opened('My files');
+      await interrupt();
+    } else {
+      assert.equal(await page.evaluate(() => typeof window.navigation), 'undefined');
+      await link('Beta').click();
+      await opened('Beta');
+      await page.getByRole('navigation', { name: 'Folder path' }).getByRole('link', { name: 'My files' }).click();
+      await opened('My files');
+    }
+    const alpha = await holdReply(page, '**/__data.json*');
+    await link('Alpha').click();
+    await alpha.waiting;
+    if (!outside) await interrupt();
+    assert.equal(page.url(), root);
+    await context.setOffline(true);
+    await page.goBack();
+    await page.getByText('Reconnect to open this folder.').waitFor();
+    await page.waitForURL(root);
+    assert.equal(await retry.isEnabled(), true);
+    await context.setOffline(false);
+    if (outside) {
+      page.once('dialog', (dialog) => dialog.dismiss());
+      await Promise.all([page.waitForEvent('dialog'), page.goBack()]);
+      await page.waitForURL(root);
+      assert.equal(await retry.isEnabled(), true);
+    }
+    alpha.release();
+    await opened('Alpha');
+    await page.goBack();
+    await opened('My files');
+    await finish();
+    if (outside) {
+      // A member who accepts leaving can still return and resume the reserved upload.
+      await page.route('**/api/upload/*/1', (route) => route.abort(), { times: 1 });
+      await upload(page, 'Leave by choice.txt', 12);
+      await retry.waitFor();
+      page.once('dialog', (dialog) => dialog.accept());
+      await Promise.all([page.waitForEvent('dialog'), page.goBack()]);
+    } else {
+      await page.goBack();
+    }
+    await opened(outside ? 'Trash' : 'Beta');
+    await page.goForward();
+    await opened('My files');
+    if (outside) await page.getByRole('button', { name: 'Resume upload Leave by choice.txt' }).waitFor();
+    await context.close();
+  }
+
+  // A same-page history change does not run beforeNavigate. The late reply must not erase Forward.
+  {
+    const { context, page, link, interrupt, finish } = await retryPage('Shallow history.txt');
+    const root = page.url();
+    await link('Skip to files').press('Enter');
+    await page.waitForURL(root + '#workspace-files');
+    await interrupt();
+    const alpha = await holdReply(page, '**/__data.json*');
+    await link('Alpha').click();
+    await alpha.waiting;
+    await page.goBack();
+    await page.waitForURL(root);
+    const finished = page.waitForEvent('requestfinished', (request) => new URL(request.url()).pathname === '/__data.json');
+    alpha.release();
+    await finished;
+    await page.waitForLoadState('networkidle');
+    assert.equal(page.url(), root);
+    await page.goForward();
+    await page.waitForURL(root + '#workspace-files');
+    await finish();
+    await context.close();
+  }
+
+  // The folder was saved before disconnection. Its listing must refresh before the upload retries.
+  {
+    const { context, page, link, opened, interrupt, finish, retry } = await retryPage('Reconnected.txt');
+    await interrupt();
+    const saved = await holdReply(page, '**/?/folder*');
+    await page.getByRole('button', { name: 'New folder' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Created before disconnect');
+    await page.getByRole('button', { name: 'Create folder' }).click();
+    await saved.waiting;
+    await context.setOffline(true);
+    saved.release();
+    await page.getByText('Folder created.', { exact: true }).waitFor();
+    // The first online event need not mean the listing is reachable yet.
+    const dropped = page.waitForEvent('requestfailed', (request) => new URL(request.url()).pathname === '/__data.json');
+    await page.route('**/__data.json*', (route) => route.abort(), { times: 1 });
+    await context.setOffline(false);
+    await dropped;
+    assert.equal(await retry.isEnabled(), true);
+    await context.setOffline(true);
+    await context.setOffline(false);
+    await link('Created before disconnect').waitFor();
+
+    // A redirect is not a listing. A different, successful folder load must still work.
+    const root = page.url();
+    await page.route('**/__data.json*', (route) => route.fulfill({
+      json: { type: 'redirect', status: 303, location: '/data' }
+    }), { times: 1 });
+    await link('Alpha').click();
+    await page.getByRole('alert').filter({ hasText: 'Could not open this folder.' }).waitFor();
+    assert.equal(page.url(), root);
+    await link('Beta').click();
+    await opened('Beta');
+    await page.goBack();
+    await opened('My files');
+    await finish();
     await context.close();
   }
 } finally {
