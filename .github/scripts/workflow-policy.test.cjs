@@ -479,7 +479,11 @@ function parseGraphqlDocument(doc, source, result) {
 function tokenizeShellCommands(script) {
   const commands = [];
   const text = script.replace(/\\\n/g, " ");
-  function parseParameter(start) {
+  function parseParameter(start, doubleQuoted = false) {
+    // Double-quoted default and assignment words treat single quotes literally.
+    // Pattern operators still give single quotes their quoting behavior.
+    const literalSingleQuotes = doubleQuoted &&
+      /^(?:[a-zA-Z_]\w*(?:\[[^\]\n]*\])?|\d+|[@*#?$!_-]):?[-=+?]/.test(text.slice(start));
     let quote = null;
     let i = start;
     while (i < text.length) {
@@ -489,10 +493,10 @@ function tokenizeShellCommands(script) {
         quote = null;
       } else if (quote !== "'") {
         if (ch === "\\" && next !== undefined) { i += 2; continue; }
-        if (ch === "$" && next === "{") { i = parseParameter(i + 2); continue; }
+        if (ch === "$" && next === "{") { i = parseParameter(i + 2, doubleQuoted || quote === '"'); continue; }
         if (ch === "$" && next === "(") { i = parseChunk(i + 2); continue; }
         if (quote === null && ch === "}") return i + 1;
-        if (quote === null && (ch === "'" || ch === '"')) quote = ch;
+        if (quote === null && (ch === '"' || (ch === "'" && !literalSingleQuotes))) quote = ch;
       }
       i += 1;
     }
@@ -568,7 +572,7 @@ function tokenizeShellCommands(script) {
         while (i < text.length && text[i] !== '"') {
           if (text[i] === "\\" && i + 1 < text.length) { token += text[i + 1]; i += 2; }
           else if (text[i] === "$" && text[i + 1] === "(") { const end = parseChunk(i + 2); token += text.slice(i, end); i = end; }
-          else if (text[i] === "$" && text[i + 1] === "{") { const end = parseParameter(i + 2); token += text.slice(i, end); i = end; }
+          else if (text[i] === "$" && text[i + 1] === "{") { const end = parseParameter(i + 2, true); token += text.slice(i, end); i = end; }
           else token += text[i++];
         }
         i += 1;
@@ -666,7 +670,7 @@ function inspectCurlCommand(argv, source, result) {
     let hasData = false;
     let hasForm = false;
     let useGet = false;
-    let hasUpload = false;
+    let uploads = 0;
     while (i < argv.length) {
       const arg = argv[i++];
       if (arg === "--next") break;
@@ -704,14 +708,15 @@ function inspectCurlCommand(argv, source, result) {
       }
       if (flag === "--url" && value) urls.push(value);
       else if (flag === "-X" || flag === "--request") explicitMethod = value;
-      else if (flag === "-T" || flag === "--upload-file") hasUpload = true;
+      else if ((flag === "-T" || flag === "--upload-file") && value) uploads += 1;
       else if (CURL_DATA_FLAGS.has(flag)) hasData = true;
       else if (CURL_FORM_FLAGS.has(flag)) hasForm = true;
     }
 
-    // curl sends -T/--upload-file with PUT unless -X names another method.
-    const method = explicitMethod || (hasUpload ? "PUT" : hasForm || (hasData && !useGet) ? "POST" : "GET");
-    inspectCurlUrls(urls, method, source, result);
+    const method = explicitMethod || (hasForm || (hasData && !useGet) ? "POST" : "GET");
+    // curl pairs upload files and destinations in order within this transfer.
+    inspectCurlUrls(urls.slice(0, uploads), explicitMethod || "PUT", source, result);
+    inspectCurlUrls(urls.slice(uploads), method, source, result);
   }
 }
 
@@ -1065,6 +1070,23 @@ test("permission check scans the command inside a parameter default", () => {
   assert.match(findings[0], /git ls-remote.*requires contents: read/);
 });
 
+test("permission check follows Bash quote rules inside parameter defaults", () => {
+  const findings = (run) => checkWorkflowPermissions("probe.yml",
+    `permissions: {}\njobs:\n  run:\n    steps:\n      - run: ${run}\n`).findings;
+  for (const run of [
+    'echo "${ref:-\'$(git ls-remote origin)\'}"',
+    'echo "${ref:-${backup:-\'$(git ls-remote origin)\'}}"',
+  ]) {
+    assert.equal(findings(run).length, 1, run);
+    assert.match(findings(run)[0], /git ls-remote.*requires contents: read/);
+  }
+  for (const run of [
+    "echo ${ref:-'$(git ls-remote origin)'}",
+    'echo "${ref#\'$(git ls-remote origin)\'}"',
+    'echo "${ref%\'$(git ls-remote origin)\'}"',
+  ]) assert.deepEqual(findings(run), [], run);
+});
+
 test("permission check reads curl calls to api.github.com and leaves other hosts alone", () => {
   const path = "/repos/o/r/pulls/1";
   const pull = `api.github.com${path}`;
@@ -1145,6 +1167,8 @@ test("permission check infers PUT from a curl upload unless -X overrides it", ()
   }
   // The upload belongs to its own transfer only.
   assert.deepEqual(curlFindings(`-T body.json https://example.com --next ${issues}`, "issues: read"), []);
+  assert.deepEqual(curlFindings(`-T body.json https://example.com ${issues}`, "issues: read"), []);
+  assert.deepEqual(curlFindings(`https://example.com ${issues} -T body.json`, "issues: read"), []);
 });
 
 for (const query of ["-G -dpage=1", "-dpage=1 --get", "-Gdpage=1", "-G --expand-data-raw a@api.github.com/x"]) {
