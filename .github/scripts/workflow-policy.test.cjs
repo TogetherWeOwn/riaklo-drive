@@ -484,7 +484,7 @@ function tokenizeShellCommands(script) {
     // Double-quoted default and assignment words treat single quotes literally.
     // Pattern operators still give single quotes their quoting behavior.
     const literalSingleQuotes = doubleQuoted &&
-      /^(?:[a-zA-Z_]\w*(?:\[[^\]\n]*\])?|\d+|[@*#?$!_-]):?[-=+?]/.test(text.slice(start));
+      /^!?(?:[a-zA-Z_]\w*(?:\[[^\]\n]*\])?|\d+|[@*#?$!_-]):?[-=+?]/.test(text.slice(start));
     let quote = null;
     let i = start;
     while (i < text.length) {
@@ -674,7 +674,6 @@ function inspectCurlCommand(argv, source, result) {
     const uploads = [];
     while (i < argv.length) {
       const arg = argv[i++];
-      if (arg === "--next") break;
       if (arg === "--") {
         while (i < argv.length) urls.push(argv[i++]);
         break;
@@ -687,12 +686,14 @@ function inspectCurlCommand(argv, source, result) {
       let flag;
       let value;
       if (arg.startsWith("--")) {
-        if (arg === "--get" || arg === "--no-get") {
-          useGet = arg === "--get";
+        const name = arg.split("=", 1)[0];
+        const option = name.toLowerCase();
+        if (name.length === arg.length && option === "--next") break;
+        if ((name.length === arg.length && option === "--get") || arg === "--no-get") {
+          useGet = option === "--get";
           continue;
         }
-        const name = arg.split("=", 1)[0];
-        flag = name.toLowerCase().replace(/^--expand-/, "--");
+        flag = option.replace(/^--expand-/, "--");
         if (!CURL_VALUE_FLAGS.has(flag)) continue;
         value = arg.length > name.length ? arg.slice(name.length + 1) : argv[i++];
       } else {
@@ -1076,12 +1077,14 @@ test("permission check follows Bash quote rules inside parameter defaults", () =
   for (const run of [
     'echo "${ref:-\'$(git ls-remote origin)\'}"',
     'echo "${ref:-${backup:-\'$(git ls-remote origin)\'}}"',
+    'echo "${!ref:-\'$(git ls-remote origin)\'}"',
   ]) {
     assert.equal(findings(run).length, 1, run);
     assert.match(findings(run)[0], /git ls-remote.*requires contents: read/);
   }
   for (const run of [
     "echo ${ref:-'$(git ls-remote origin)'}",
+    "echo ${!ref:-'$(git ls-remote origin)'}",
     'echo "${ref#\'$(git ls-remote origin)\'}"',
     'echo "${ref%\'$(git ls-remote origin)\'}"',
   ]) assert.deepEqual(findings(run), [], run);
@@ -1162,6 +1165,15 @@ test("permission check infers POST from curl body options after a GET transfer",
     assert.match(findings[0], /unknown GitHub call curl POST/, body);
     assert.deepEqual(curlFindings(`${args} -X GET`, "issues: read"), [], body);
   }
+});
+
+test("permission check treats curl long transfer options case-insensitively", () => {
+  const issues = "https://api.github.com/repos/o/r/issues";
+  for (const get of ["-G -d page=1", "-X GET"]) {
+    const args = `${get} https://example.com --NEXT -d title=fixture ${issues}`;
+    assert.match(curlFindings(args, "issues: read")[0] ?? "", /unknown GitHub call curl POST/);
+  }
+  assert.deepEqual(curlFindings(`-d page=1 --GET ${issues}`, "issues: read"), []);
 });
 
 test("permission check infers PUT from a curl upload unless -X overrides it", () => {
