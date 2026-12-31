@@ -479,8 +479,27 @@ function parseGraphqlDocument(doc, source, result) {
 function tokenizeShellCommands(script) {
   const commands = [];
   const text = script.replace(/\\\n/g, " ");
+  function parseParameter(start) {
+    let quote = null;
+    let i = start;
+    while (i < text.length) {
+      const ch = text[i];
+      const next = text[i + 1];
+      if (ch === quote) {
+        quote = null;
+      } else if (quote !== "'") {
+        if (ch === "\\" && next !== undefined) { i += 2; continue; }
+        if (ch === "$" && next === "{") { i = parseParameter(i + 2); continue; }
+        if (ch === "$" && next === "(") { i = parseChunk(i + 2); continue; }
+        if (quote === null && ch === "}") return i + 1;
+        if (quote === null && (ch === "'" || ch === '"')) quote = ch;
+      }
+      i += 1;
+    }
+    return i;
+  }
   // Each substitution parses its own quotes and returns just past its closing parenthesis.
-  const parseChunk = (start) => {
+  function parseChunk(start) {
     let depth = 1;
     let current = [];
     let inputs = [];
@@ -509,6 +528,13 @@ function tokenizeShellCommands(script) {
       if (ch === ")" && start > 0 && --depth === 0) {
         flushCmd();
         return i + 1;
+      }
+      if (ch === "$" && text[i + 1] === "{") {
+        hasToken = true;
+        const end = parseParameter(i + 2);
+        token += text.slice(i, end);
+        i = end;
+        continue;
       }
       // Bash process substitutions supply a filename as part of the current word.
       if ("$<>".includes(ch) && text[i + 1] === "(") {
@@ -542,6 +568,7 @@ function tokenizeShellCommands(script) {
         while (i < text.length && text[i] !== '"') {
           if (text[i] === "\\" && i + 1 < text.length) { token += text[i + 1]; i += 2; }
           else if (text[i] === "$" && text[i + 1] === "(") { const end = parseChunk(i + 2); token += text.slice(i, end); i = end; }
+          else if (text[i] === "$" && text[i + 1] === "{") { const end = parseParameter(i + 2); token += text.slice(i, end); i = end; }
           else token += text[i++];
         }
         i += 1;
@@ -556,7 +583,7 @@ function tokenizeShellCommands(script) {
     }
     flushCmd();
     return text.length;
-  };
+  }
   parseChunk(0);
   return commands;
 }
@@ -997,6 +1024,43 @@ function curlFindings(args, permissions = "contents: read") {
   const yaml = `permissions:\n  ${permissions}\njobs:\n  run:\n    steps:\n      - run: curl -sS ${args}\n`;
   return checkWorkflowPermissions("probe.yml", yaml).findings;
 }
+
+for (const [label, option, endpoint, permission] of [
+  ["URL query", "--url-query ${query:-state=open&per_page=100}", "issues", "issues: read"],
+  ["GET data", "-G -d ${query:-state=open&per_page=100}", "pulls/1", "pull-requests: read"],
+  ["quoted nested default", '-G -d "${query:-${default_query:-state=open&per_page=100}}"', "pulls/1", "pull-requests: read"],
+]) {
+  test(`permission check keeps the curl destination after a query expansion in ${label}`, () => {
+    for (const referenced of [false, true]) {
+      const check = (host, grant) => {
+        const command = `curl ${option} https://${host}/repos/o/r/${endpoint}`;
+        const run = referenced ? "bash scripts/probe.sh" : command;
+        const yaml = `permissions:\n  ${grant}\njobs:\n  run:\n    steps:\n      - run: ${run}\n`;
+        return checkWorkflowPermissions("probe.yml", yaml, (path) => path === "scripts/probe.sh" ? command : null);
+      };
+
+      const denied = check("api.github.com", "contents: read");
+      assert.equal(denied.findings.length, 1);
+      assert.ok(denied.findings[0].includes(`requires ${permission}`), denied.findings[0]);
+
+      const allowed = check("api.github.com", permission);
+      assert.equal(allowed.jobReports.run.calls.length, 1);
+      assert.deepEqual(allowed.findings, []);
+
+      const unrelated = check("example.com", "contents: read");
+      assert.equal(unrelated.jobReports.run.calls.length, 0);
+      assert.deepEqual(unrelated.findings, []);
+    }
+  });
+}
+
+test("permission check scans the command inside a parameter default", () => {
+  const command = 'echo "${revision:-$(git ls-remote origin)}"';
+  const yaml = `permissions: {}\njobs:\n  run:\n    steps:\n      - run: ${command}\n`;
+  const { findings } = checkWorkflowPermissions("probe.yml", yaml);
+  assert.equal(findings.length, 1);
+  assert.match(findings[0], /git ls-remote.*requires contents: read/);
+});
 
 test("permission check reads curl calls to api.github.com and leaves other hosts alone", () => {
   const path = "/repos/o/r/pulls/1";
