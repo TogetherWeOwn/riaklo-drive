@@ -20,6 +20,7 @@ const fixture = `
   let skipped = 0;
   Date.now = () => clock() + skipped;
   const faults = [];
+  let retryScheduled = false;
   const fails = (name) => {
     const at = faults.indexOf(name);
     return at >= 0 && !!faults.splice(at, 1);
@@ -43,7 +44,22 @@ const fixture = `
   const storage = { fetch: async (url, { method }) => fails('S3 ' + method)
     ? new Response(null, { status: 503 }) : Response.json('synthetic') };
   export class Upload extends TransferUpload {
-    constructor(ctx, env) { super(ctx, { DRIVE_LIBRARY: database(env.DRIVE_LIBRARY), DRIVE_STORAGE: storage }); }
+    constructor(ctx, env) {
+      super(ctx, { DRIVE_LIBRARY: database(env.DRIVE_LIBRARY), DRIVE_STORAGE: storage });
+      const state = ctx.storage;
+      const faultable = new Proxy(state, {
+        get(target, name) {
+          if (name === 'get') return key => key === 'discarded'
+            ? call('DO discarded GET', () => state.get(key)) : state.get(key);
+          if (name === 'setAlarm') return when => {
+            retryScheduled = true;
+            return state.setAlarm(when);
+          };
+          return target[name].bind(target);
+        }
+      });
+      this.ctx = { storage: faultable };
+    }
     runAlarm() { return this.alarm(); }
   }
   export default { async fetch(request, env) {
@@ -51,8 +67,9 @@ const fixture = `
     if (method === 'put') args[2] = new Uint8Array(args[2]).buffer;
     skipped += skip;
     faults.splice(0, faults.length, ...fail);
+    retryScheduled = false;
     const result = await env.UPLOADS.getByName(id)[method](...args);
-    return Response.json({ result: result ?? null, unused: faults });
+    return Response.json({ result: result ?? null, unused: faults, retryScheduled });
   } };
 `;
 
@@ -90,8 +107,12 @@ test('a discarded upload stays discarded for a day, whatever failed before or du
       const response = await local.dispatchFetch('http://fixture.invalid/', {
         method: 'POST', body: JSON.stringify({ id, method, args, fail, skip })
       });
-      const { result, unused } = await response.json() as { result: { ok: boolean; problem?: string }; unused: string[] };
+      if (response.status !== 200) assert.fail(await response.text());
+      const { result, unused, retryScheduled } = await response.json() as {
+        result: { ok: boolean; problem?: string }; unused: string[]; retryScheduled: boolean
+      };
       assert.deepEqual(unused, [], 'Every planned failure must happen');
+      if (fail.includes('DO discarded GET')) assert.equal(retryScheduled, true, 'Marker failure schedules a retry');
       return result;
     }
     return {
@@ -131,6 +152,10 @@ test('a discarded upload stays discarded for a day, whatever failed before or du
     async 'the first database read of the discard failed'(file) {
       assert.equal((await file.start()).ok, true);
       assert.deepEqual(await file.discard('D1 SELECT'), unavailable);
+    },
+    async 'reading the discard marker failed'(file) {
+      assert.equal((await file.start()).ok, true);
+      assert.deepEqual(await file.discard('DO discarded GET'), unavailable);
     }
   };
   for (const [name, discard] of Object.entries(cases)) {

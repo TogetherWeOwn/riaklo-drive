@@ -217,14 +217,7 @@ export class TransferUpload extends DurableObject<Binding> {
       const state = await this.ctx.storage.get<UploadState>('upload');
       // Save the member's discard before any call that can fail. It replaces an earlier expiry
       // and marks a failed start, so neither lets a late retry store the file.
-      if (cancelled) {
-        if (state) await this.save({ ...state, discarding: true, discardOutcome: outcome });
-        // Expiry may have deleted the row before losing its reply. Keep the member's
-        // discard even if the next library read fails and the alarm finds no row.
-        if (await this.ctx.storage.get('discarded') === true) {
-          await this.ctx.storage.put('discarded', Date.now());
-        }
-      }
+      if (cancelled && state) await this.save({ ...state, discarding: true, discardOutcome: outcome });
       const result = await this.discardWithRetry(owner, outcome);
       if (cancelled && result.ok) await this.ctx.storage.put('discarded', Date.now());
       return result;
@@ -233,6 +226,11 @@ export class TransferUpload extends DurableObject<Binding> {
 
   private async discardWithRetry(owner: Owner, outcome: DiscardOutcome = 'cancelled') {
     try {
+      // Expiry may have deleted the row before losing its reply. Keep the member's
+      // discard even if the next library read fails and the alarm finds no row.
+      if (outcome === 'cancelled' && await this.ctx.storage.get('discarded') === true) {
+        await this.ctx.storage.put('discarded', Date.now());
+      }
       return await this.discard(owner, outcome);
     } catch {
       await this.ctx.storage.setAlarm(Date.now() + CLEANUP_RETRY);
