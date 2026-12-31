@@ -10,21 +10,35 @@ test('fixture storage verifies the signature and the signed no-store header', as
     compatibilityDate: '2026-12-04',
     modules: await mockS3Modules(),
     durableObjects: { FIXTURES: { className: 'Fixture', useSQLite: true } },
-    bindings: { MOCK_ACCESS_ID: credentials.accessKeyId, MOCK_SECRET_KEY: credentials.secretAccessKey }
+    bindings: { MOCK_ACCESS_ID: credentials.accessKeyId, MOCK_SECRET_KEY: credentials.secretAccessKey, FIXTURE_PROFILE: 'stored' }
   }));
   t.after(() => local.dispose());
   const origin = 'http://fixture.invalid';
   const path = '/drive-fixtures/lanes/drivetransfers/' + crypto.randomUUID();
-  for (const [method, suffix, range] of [
-    ['PUT', '', ''], ['POST', '?uploads', ''], ['PUT', '?uploadId=fixture&partNumber=1', ''],
-    ['POST', '?uploadId=fixture', ''], ['DELETE', '?uploadId=fixture', ''],
-    ['DELETE', '', ''], ['HEAD', '', ''], ['GET', '?X-Amz-Expires=60', ''],
-    ['GET', '?X-Amz-Expires=60', 'bytes=0-9']
-  ]) {
+  let uploadId = '';
+  const multipart = () => `?uploadId=${encodeURIComponent(uploadId)}`;
+  const cases = [
+    { method: 'PUT', status: 200, empty: true },
+    { method: 'POST', status: 200, start: true },
+    { method: 'PUT', status: 200, query: () => multipart() + '&partNumber=1', body: 'a' },
+    {
+      method: 'POST', status: 503, query: multipart,
+      body: '<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>part-1</ETag></Part></CompleteMultipartUpload>'
+    },
+    { method: 'HEAD', status: 200 },
+    { method: 'GET', status: 200 },
+    { method: 'GET', status: 206, range: 'bytes=0-0' },
+    { method: 'POST', status: 200, start: true },
+    { method: 'DELETE', status: 204, query: multipart },
+    { method: 'DELETE', status: 204 }
+  ];
+  for (const { method, status, empty, start, query, body, range } of cases) {
+    const suffix = query?.() ?? (start ? '?uploads' : method === 'GET' ? '?X-Amz-Expires=60' : '');
     const url = origin + path + suffix;
     const sign = async (cacheControl?: string, datetime?: string) => {
       const headers = new Headers();
       if (cacheControl) headers.set('cache-control', cacheControl);
+      if (empty) headers.set('x-amz-content-sha256', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
       return new AwsV4Signer({
         ...credentials, method, url, headers, datetime, service: 's3', region: 'test',
         signQuery: method === 'GET', allHeaders: true
@@ -33,7 +47,7 @@ test('fixture storage verifies the signature and the signed no-store header', as
     const send = async (signed: Awaited<ReturnType<typeof sign>>) => {
       const headers = new Headers(signed.headers);
       if (range) headers.set('range', range);
-      return local.dispatchFetch(signed.url.toString(), { method, headers });
+      return local.dispatchFetch(signed.url.toString(), { method, headers, body });
     };
     const unsigned = await sign();
     assert.equal((await send(unsigned)).status, 403, `${method} ${suffix}: missing header`);
@@ -44,7 +58,14 @@ test('fixture storage verifies the signature and the signed no-store header', as
     assert.equal((await send(wrong)).status, 403, `${method} ${suffix}: wrong signature`);
     const valid = await sign('no-store');
     if (method === 'GET') assert.equal(valid.url.searchParams.get('X-Amz-Expires'), '60');
-    assert.notEqual((await send(valid)).status, 403, `${method} ${suffix}: valid signature`);
+    const response = await send(valid);
+    assert.equal(response.status, status, `${method} ${suffix}: valid signature`);
+    const payload = await response.text();
+    if (start) {
+      uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(payload)?.[1] ?? '';
+      assert.ok(uploadId);
+    }
+    if (method === 'GET') assert.equal(payload, 'a', 'the completed fixture object was served');
     const old = new Date(Date.now() - 3_600_000).toISOString().replace(/[:-]|\.\d{3}/g, '');
     assert.equal((await send(await sign('no-store', old))).status, 403, `${method} ${suffix}: stale signature`);
     if (method !== 'GET') {
