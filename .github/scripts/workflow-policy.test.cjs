@@ -666,6 +666,7 @@ function inspectCurlCommand(argv, source, result) {
     let hasData = false;
     let hasForm = false;
     let useGet = false;
+    let uploads = 0;
     while (i < argv.length) {
       const arg = argv[i++];
       if (arg === "--next") break;
@@ -705,10 +706,13 @@ function inspectCurlCommand(argv, source, result) {
       else if (flag === "-X" || flag === "--request") explicitMethod = value;
       else if (CURL_DATA_FLAGS.has(flag)) hasData = true;
       else if (CURL_FORM_FLAGS.has(flag)) hasForm = true;
+      else if ((flag === "-T" || flag === "--upload-file") && value) uploads += 1;
     }
 
     const method = explicitMethod || (hasForm || (hasData && !useGet) ? "POST" : "GET");
-    inspectCurlUrls(urls, method, source, result);
+    // curl pairs upload files and destinations in order within this transfer.
+    inspectCurlUrls(urls.slice(0, uploads), explicitMethod || "PUT", source, result);
+    inspectCurlUrls(urls.slice(uploads), method, source, result);
   }
 }
 
@@ -1128,6 +1132,20 @@ test("permission check infers POST from curl body options after a GET transfer",
     assert.equal(findings.length, 1, body);
     assert.match(findings[0], /unknown GitHub call curl POST/, body);
     assert.deepEqual(curlFindings(`${args} -X GET`, "issues: read"), [], body);
+  }
+});
+
+test("permission check infers PUT for curl uploads without leaking it to the next transfer", () => {
+  const issues = "https://api.github.com/repos/o/r/issues";
+  for (const upload of ["-T fixture.txt", "-sTfixture.txt", "--upload-file fixture.txt", "--upload-file=fixture.txt"]) {
+    for (const separator of [" ", " --next "]) {
+      const args = `${upload} ${issues}${separator}${issues}`;
+      const findings = curlFindings(args, "issues: read");
+      assert.equal(findings.length, 1, upload);
+      assert.match(findings[0], /unknown GitHub call curl PUT/, upload);
+      assert.deepEqual(curlFindings(`-X GET ${args}`, "issues: read"), [], upload);
+    }
+    assert.deepEqual(curlFindings(`${upload} https://example.com`), [], upload);
   }
 });
 
