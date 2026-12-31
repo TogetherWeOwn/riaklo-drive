@@ -305,6 +305,101 @@ try {
     await context.close();
   }
 
+  // Back and Forward also skip beforeNavigate while a folder response is outstanding.
+  for (const direction of ['Back', 'Forward']) {
+    const { context, page } = await open();
+    const asked = [];
+    page.on('dialog', async (dialog) => {
+      asked.push(dialog.type());
+      await dialog.dismiss();
+    });
+    const link = (name) => page.getByRole('link', { name, exact: true });
+    const opened = (name) => page.getByRole('heading', { name, exact: true }).waitFor();
+    if (direction === 'Back') {
+      for (const name of ['Alpha', 'Beta']) {
+        await page.getByRole('button', { name: 'New folder' }).click();
+        await page.getByLabel('Name', { exact: true }).fill(name);
+        await page.getByRole('button', { name: 'Create folder' }).click();
+        await link(name).waitFor();
+      }
+    }
+    await link('Beta').click();
+    await opened('Beta');
+    if (direction === 'Back') {
+      await page.getByRole('navigation', { name: 'Folder path' }).getByRole('link', { name: 'My files' }).click();
+    } else {
+      await page.goBack();
+    }
+    await opened('My files');
+    const root = page.url();
+    const entry = () => page.evaluate(() => navigation.currentEntry.key);
+    const original = await entry();
+    const part = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const parts = [];
+    await page.route('**/api/upload/*/*', async (route) => {
+      parts.push(route.request().url().split('/').at(-1));
+      if (parts.length !== 2) return route.continue();
+      part.resolve();
+      await release.promise;
+      await route.abort();
+    });
+    const name = `Offline ${direction}.txt`;
+    const size = 6 * 1024 * 1024;
+    await upload(page, name, size);
+    await part.promise;
+    const progress = page.getByRole('progressbar', { name: `Uploading ${name}` });
+    assert.equal(await progress.evaluate((bar) => bar.value), 5 * 1024 * 1024);
+    const alpha = await holdReply(page, '**/__data.json*');
+    await link('Alpha').click();
+    await alpha.waiting;
+    await context.setOffline(true);
+    const notice = page.getByText('Reconnect to open this folder.');
+    if (direction === 'Forward') {
+      await page.goForward();
+      await notice.waitFor();
+      await page.waitForURL(root);
+      assert.equal(await progress.isVisible(), true);
+    }
+    release.resolve();
+    const retry = page.getByRole('button', { name: 'Retry upload' });
+    await retry.waitFor();
+    await link('Beta').press('Enter');
+    await notice.waitFor();
+    for (let i = 0; i < 2; i++) {
+      if (direction === 'Back') await page.goBack();
+      else await page.goForward();
+      await page.waitForURL(root);
+      assert.equal(await entry(), original);
+      assert.equal(await retry.isEnabled(), true);
+    }
+
+    if (direction === 'Back') {
+      alpha.release();
+      await opened('Alpha');
+      await context.setOffline(false);
+    } else {
+      await context.setOffline(false);
+      await notice.waitFor({ state: 'hidden' });
+      await page.goForward();
+      await opened('Beta');
+      alpha.release();
+    }
+    await retry.press('Enter');
+    await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
+    assert.deepEqual(parts, ['1', '2', '2']);
+    const { results } = await db.prepare('SELECT size, pending_size FROM drive_entries WHERE name = ?').bind(name).all();
+    assert.deepEqual(results, [{ size, pending_size: null }]);
+    await page.goBack();
+    await opened('My files');
+    assert.equal(await entry(), original);
+    await link(`Download ${name}`).waitFor();
+    await page.goForward();
+    await opened(direction === 'Back' ? 'Alpha' : 'Beta');
+    assert.deepEqual(asked, []);
+    await context.close();
+  }
+
   // Another page would not show that the upload failed, so the member is asked before leaving. Downloads and folders do not ask.
   {
     const { context, page } = await open();
@@ -347,6 +442,14 @@ try {
     await trash.click();
     await page.getByRole('heading', { name: 'Trash', exact: true }).waitFor();
     assert.equal(asked.length, 2);
+
+    // The failed attempt belonged to the old page. With a listing supplied by the
+    // local fixture, offline history must work again after that page unmounts.
+    await page.route('**/__data.json*', async (route) => route.fulfill({ response: await route.fetch() }));
+    await context.setOffline(true);
+    await page.evaluate(() => history.go(-2));
+    await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Retry upload' }).count(), 0);
     await context.close();
   }
 } finally {

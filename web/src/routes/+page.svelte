@@ -2,6 +2,7 @@
   import { enhance, type SubmitFunction } from '$app/forms';
   import { navigating, page } from '$app/state';
   import { tick } from 'svelte';
+  import { getFolderHistory } from '#lib/folder-history.ts';
   import { afterNavigate, beforeNavigate, invalidateAll } from '$app/navigation';
   import type { Entry, Quota, UploadInput } from '#lib/drive.ts';
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '#lib/upload.ts';
@@ -137,7 +138,7 @@
     folderOffline = false;
   });
 
-  // SvelteKit skips beforeNavigate for links activated during an earlier navigation.
+  // SvelteKit skips beforeNavigate during an earlier navigation.
   function guardFolder(event: MouseEvent) {
     if (!navigating.to || !offlineUpload() || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = event.target instanceof Element && event.target.closest('a');
@@ -146,6 +147,22 @@
       event.preventDefault();
     }
   }
+
+  // Back and Forward have already moved by popstate. Restore the exact entry before
+  // the router can start an offline load, and let the return trip pass through.
+  const folderHistory = getFolderHistory();
+  $effect(() => {
+    if (!navigating.to || !attempt) return;
+    const entry = window.navigation?.currentEntry;
+    if (!entry) return;
+    folderHistory.guard = (event) => {
+      if (!offlineUpload() || location.pathname !== '/' || navigation.currentEntry?.key === entry.key) return;
+      event.stopImmediatePropagation();
+      folderOffline = true;
+      navigation.traverseTo(entry.key);
+    };
+    return () => { delete folderHistory.guard; };
+  });
 
   // An upload shows its progress and errors only on this page. Opening another folder keeps the page.
   beforeNavigate(({ type, to, willUnload, cancel }) => {
