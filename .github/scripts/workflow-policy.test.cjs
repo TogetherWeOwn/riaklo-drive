@@ -689,7 +689,8 @@ function inspectCurlCommand(argv, source, result) {
         const name = arg.split("=", 1)[0];
         const option = name.toLowerCase();
         if (name.length === arg.length && option === "--next") break;
-        if ((name.length === arg.length && option === "--get") || arg === "--no-get") {
+        if (name.length === arg.length && (option === "--get" ||
+            (name.startsWith("--no-") && option === "--no-get"))) {
           useGet = option === "--get";
           continue;
         }
@@ -1174,6 +1175,10 @@ test("permission check treats curl long transfer options case-insensitively", ()
     assert.match(curlFindings(args, "issues: read")[0] ?? "", /unknown GitHub call curl POST/);
   }
   assert.deepEqual(curlFindings(`-d page=1 --GET ${issues}`, "issues: read"), []);
+  for (const reset of ["--no-get", "--no-GeT"]) {
+    assert.match(curlFindings(`--get ${reset} -d title=fixture ${issues}`, "issues: read")[0] ?? "",
+      /unknown GitHub call curl POST/);
+  }
 });
 
 test("permission check infers PUT from a curl upload unless -X overrides it", () => {
