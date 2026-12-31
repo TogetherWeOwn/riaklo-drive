@@ -168,6 +168,7 @@ const REST_PERMISSIONS = {
 
 const REPO_SEGMENT = "(?:[^/]+/[^/]+|\\$[A-Za-z_][A-Za-z0-9_]*|\\$\\{[^}]+\\}|\\{[^}]+\\})";
 const REST_ENDPOINTS = [
+  { method: "GET", pattern: new RegExp(`^repos/${REPO_SEGMENT}$`), need: NEED("metadata", "read") },
   { method: "GET", pattern: new RegExp(`^repos/${REPO_SEGMENT}/issues$`), need: NEED("issues", "read") },
   { method: "GET", pattern: new RegExp(`^repos/${REPO_SEGMENT}/pulls/[^/]+$`), need: NEED("pull-requests", "read") },
   { method: "GET", pattern: new RegExp(`^repos/${REPO_SEGMENT}/compare/[^/]+$`), need: NEED("contents", "read") },
