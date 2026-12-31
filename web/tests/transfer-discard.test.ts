@@ -21,6 +21,7 @@ const fixture = `
   Date.now = () => now;
   const faults = [];
   let retryScheduled = false;
+  let markedBeforeSave = false;
   let delivered = false;
   const fails = (name) => {
     const at = faults.indexOf(name);
@@ -52,8 +53,13 @@ const fixture = `
         get(target, name) {
           if (name === 'get') return key => key === 'discarded'
             ? call('DO discarded GET', () => state.get(key)) : state.get(key);
-          if (name === 'put') return (key, value) => key === 'discarded'
-            ? call('DO discarded PUT', () => state.put(key, value)) : state.put(key, value);
+          if (name === 'put') return async (key, value) => {
+            if (key === 'upload' && fails('DO upload PUT')) {
+              markedBeforeSave = await state.get('discarded') === now;
+              throw new Error('Fixture upload save outage');
+            }
+            return call('DO ' + key + ' PUT', () => state.put(key, value));
+          };
           if (name === 'setAlarm') return when => {
             retryScheduled = true;
             return state.setAlarm(when);
@@ -81,6 +87,7 @@ const fixture = `
     now += skip;
     faults.splice(0, faults.length, ...fail);
     retryScheduled = false;
+    markedBeforeSave = false;
     delivered = false;
     const result = await env.UPLOADS.getByName(id)[method](...args);
     if (method === 'deliver') {
@@ -88,7 +95,7 @@ const fixture = `
       while (!delivered && clock() < until) await scheduler.wait(5);
       if (!delivered) throw new Error('Alarm did not run');
     }
-    return Response.json({ result: result ?? null, unused: faults, retryScheduled });
+    return Response.json({ result: result ?? null, unused: faults, retryScheduled, markedBeforeSave });
   } };
 `;
 
@@ -129,12 +136,15 @@ test('a discarded upload stays discarded for a day, whatever failed before or du
         method: 'POST', body: JSON.stringify({ id, method, args, fail, skip })
       });
       if (response.status !== 200) assert.fail(await response.text());
-      const { result, unused, retryScheduled } = await response.json() as {
-        result: { ok: boolean; problem?: string }; unused: string[]; retryScheduled: boolean
+      const { result, unused, retryScheduled, markedBeforeSave } = await response.json() as {
+        result: { ok: boolean; problem?: string }; unused: string[]; retryScheduled: boolean; markedBeforeSave: boolean
       };
       assert.deepEqual(unused, [], 'Every planned failure must happen');
-      if (fail.some((name) => name.startsWith('DO discarded'))) {
-        assert.equal(retryScheduled, true, 'Marker failure schedules a retry');
+      if (fail.includes('DO upload PUT')) {
+        assert.equal(markedBeforeSave, true, 'The new cancellation timestamp precedes the failed save');
+      }
+      if (fail.some((name) => name.startsWith('DO '))) {
+        assert.equal(retryScheduled, true, 'Storage failure schedules a retry');
       }
       return result;
     }
@@ -158,6 +168,39 @@ test('a discarded upload stays discarded for a day, whatever failed before or du
   }
 
   const cases: Record<string, (file: ReturnType<typeof upload>) => Promise<void>> = {
+    async 'expiry finished before discard could read the file'(file) {
+      assert.equal((await file.start()).ok, true);
+      await file.alarm(24 * HOUR);
+      await file.assertReleased();
+      await file.evict();
+      assert.deepEqual(await file.discard('D1 SELECT'), unavailable);
+    },
+    async 'a second discard could not read the file just before the old marker expired'(file) {
+      assert.equal((await file.start()).ok, true);
+      assert.deepEqual(await file.discard(), done);
+      assert.deepEqual(await file.retry(24 * HOUR - MINUTE), expired);
+      assert.deepEqual(await file.discard('D1 SELECT'), unavailable);
+    },
+    async 'a second discard could not save over the earlier cancellation time'(file) {
+      assert.equal((await file.start()).ok, true);
+      assert.deepEqual(await file.discard('S3 DELETE'), unavailable);
+      // The cleanup alarm is late. Its retry must not restore the older deadline.
+      assert.deepEqual(await file.retry(24 * HOUR - MINUTE), expired);
+      assert.deepEqual(await file.discard('DO upload PUT'), unavailable);
+    },
+    async 'discard could not save after a failed start lost its release reply'(file) {
+      assert.deepEqual(await file.start('S3 POST', 'lost D1 DELETE'), unavailable);
+      await file.assertReleased();
+      await file.evict();
+      assert.deepEqual(await file.discard('DO upload PUT'), unavailable);
+    },
+    async 'cleanup ran after a failed start lost its release reply'(file) {
+      assert.deepEqual(await file.start('S3 POST', 'lost D1 DELETE'), unavailable);
+      await file.alarm();
+      await file.assertReleased();
+      await file.evict();
+      assert.deepEqual(await file.discard('D1 SELECT'), unavailable);
+    },
     async 'the expiry cleanup failed first'(file) {
       assert.equal((await file.start()).ok, true);
       await file.alarm(24 * HOUR, 'S3 DELETE');
@@ -199,6 +242,14 @@ test('a discarded upload stays discarded for a day, whatever failed before or du
       assert.deepEqual(await file.discard('DO discarded GET'), unavailable);
     }
   };
+  for (const fault of ['S3 DELETE', 'lost D1 DELETE']) {
+    cases['discard could not save after expiry failed at ' + fault] = async (file) => {
+      assert.equal((await file.start()).ok, true);
+      await file.alarm(24 * HOUR, fault);
+      await file.evict();
+      assert.deepEqual(await file.discard('DO upload PUT'), unavailable);
+    };
+  }
   for (const verb of ['GET', 'PUT']) {
     cases['expiry lost its DELETE reply and the discard marker ' + verb + ' failed'] = async (file) => {
       assert.equal((await file.start()).ok, true);
@@ -219,11 +270,26 @@ test('a discarded upload stays discarded for a day, whatever failed before or du
       assert.deepEqual(await file.retry(), expired, 'A retry after the cleanup alarm');
       await file.assertReleased();
       assert.deepEqual(await file.retry(23 * HOUR - MINUTE), expired, 'A retry 23 hours later');
+      assert.deepEqual(await file.retry(HOUR - 1), expired, 'A retry just before the new deadline');
+      await file.assertReleased();
       // The record is not kept for longer than it is needed.
-      await file.alarm(HOUR);
+      await file.alarm(1);
       assert.equal((await file.retry()).ok, true);
     });
   }
+
+  await t.test('repeated discard after expiry succeeds and only the member renews the deadline', async () => {
+    const file = upload();
+    assert.equal((await file.start()).ok, true);
+    await file.alarm(24 * HOUR);
+    assert.deepEqual(await file.discard(), done);
+    assert.deepEqual(await file.retry(23 * HOUR), expired);
+    assert.deepEqual(await file.discard(), done);
+    await file.alarm(HOUR);
+    assert.deepEqual(await file.retry(), expired);
+    await file.alarm(23 * HOUR);
+    assert.equal((await file.retry()).ok, true);
+  });
 
   await t.test('a failed start that nobody discarded can start again', async () => {
     const file = upload();

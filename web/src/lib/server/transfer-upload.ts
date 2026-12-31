@@ -213,30 +213,11 @@ export class TransferUpload extends DurableObject<Binding> {
   }
 
   abort(owner: Owner, outcome: DiscardOutcome = 'cancelled') {
-    return this.run(async () => {
-      const cancelledAt = outcome === 'cancelled' ? Date.now() : undefined;
-      const state = await this.ctx.storage.get<UploadState>('upload');
-      // Save the member's discard before any call that can fail. It replaces an earlier expiry
-      // and marks a failed start, so neither lets a late retry store the file.
-      if (cancelledAt !== undefined && state) {
-        await this.save({ ...state, discarding: true, discardOutcome: outcome, cancelledAt });
-      }
-      const result = await this.discardWithRetry(owner, outcome, cancelledAt);
-      if (cancelledAt !== undefined && result.ok) await this.ctx.storage.put('discarded', cancelledAt);
-      return result;
-    });
+    return this.run(() => this.discardWithRetry(owner, outcome));
   }
 
-  private async discardWithRetry(owner: Owner, outcome: DiscardOutcome = 'expired', cancelledAt = Date.now()) {
+  private async discardWithRetry(owner: Owner, outcome: DiscardOutcome = 'expired') {
     try {
-      // Expiry or a failed start may already have removed the reservation.
-      // Only a member's discard turns a released start into a blocked retry.
-      if (outcome === 'cancelled') {
-        const marker = await this.ctx.storage.get('discarded');
-        if (marker === true || (!marker && await this.ctx.storage.get('releasedAt'))) {
-          await this.ctx.storage.put('discarded', cancelledAt);
-        }
-      }
       return await this.discard(owner, outcome);
     } catch {
       await this.ctx.storage.setAlarm(Date.now() + CLEANUP_RETRY);
@@ -244,13 +225,45 @@ export class TransferUpload extends DurableObject<Binding> {
     }
   }
 
+  private async discardMarker(state: UploadState | undefined, outcome: DiscardOutcome) {
+    const storage = this.ctx.storage;
+    if (outcome === 'cancelled' && (state || await storage.get('releasedAt') || await storage.get('discarded'))) {
+      const cancelledAt = Date.now();
+      try {
+        // A member's discard gets a full day, even if saving the upload fails.
+        await storage.put('discarded', cancelledAt);
+      } finally {
+        // If the marker failed instead, the alarm can recover from the upload.
+        if (state) await this.save({ ...state, discarding: true, discardOutcome: outcome, cancelledAt });
+      }
+    }
+    const marker = await storage.get<true | number>('discarded');
+    // Cleanup must keep the newer of the two writes without restarting the clock.
+    if (state?.discardOutcome === 'cancelled' && (typeof marker !== 'number' || marker < (state.cancelledAt ?? 0))) {
+      const cancelledAt = state.cancelledAt ?? Date.now();
+      await storage.put('discarded', cancelledAt);
+      return cancelledAt;
+    }
+    return marker;
+  }
+
   private async discard(owner: Owner, outcome: DiscardOutcome) {
+    const saved = await this.ctx.storage.get<UploadState>('upload');
+    const marker = await this.discardMarker(saved, outcome);
     const library = this.library(owner);
     const row = await library.transfer(owner.id);
-    if (!row || row.pendingSize === null) {
-      return await this.ctx.storage.get('discarded') ? ok(null) : problem('missing');
+    if (!row && saved?.startFailed) {
+      // D1 released the reservation but lost its reply. Keep releasedAt.
+      await this.ctx.storage.delete('upload');
+      return ok(null);
     }
-    const state = await this.ctx.storage.get<UploadState>('upload') ?? { owner, parts: [] };
+    if (!row) return marker ? ok(null) : problem('missing');
+    if (row.pendingSize === null) return problem('missing');
+    const state: UploadState = saved ?? { owner, parts: [] };
+    if (typeof marker === 'number') {
+      state.discardOutcome = 'cancelled';
+      state.cancelledAt = marker;
+    }
     if (!state.startFailed) {
       state.discarding = true;
       state.discardOutcome ??= outcome;
@@ -259,8 +272,7 @@ export class TransferUpload extends DurableObject<Binding> {
     }
     // A failed start that nobody discarded has no outcome and can start again.
     if (state.discardOutcome) {
-      const marker = state.discardOutcome === 'cancelled' ? state.cancelledAt ?? Date.now() : true;
-      await this.ctx.storage.put('discarded', marker);
+      if (!marker) await this.ctx.storage.put('discarded', state.discardOutcome === 'cancelled' ? Date.now() : true);
     } else if (state.startFailed) {
       await this.ctx.storage.put('releasedAt', Date.now());
     }
@@ -275,15 +287,20 @@ export class TransferUpload extends DurableObject<Binding> {
     await this.run(async () => {
       const state = await this.ctx.storage.get<UploadState>('upload');
       if (state) {
-        const result = await this.discardWithRetry(state.owner, state.discardOutcome ?? 'expired', state.cancelledAt);
+        const result = await this.discardWithRetry(state.owner);
         if (!result.ok) {
           if (result.problem === 'unavailable' || !await this.finishPublished(state)) return;
         }
       }
       // Remember a released start for a day without blocking retries. A member's
       // discard starts its own full day of suppression, even across cleanup alarms.
-      const since = await this.ctx.storage.get<true | number>('discarded')
+      let since = await this.ctx.storage.get<true | number>('discarded')
         ?? await this.ctx.storage.get<number>('releasedAt');
+      if (since === true) {
+        since = Date.now();
+        await this.ctx.storage.put('releasedAt', since);
+        await this.ctx.storage.delete(['upload', 'discarded']);
+      }
       if (typeof since === 'number' && since + UPLOAD_LIFETIME > Date.now()) {
         await this.ctx.storage.setAlarm(since + UPLOAD_LIFETIME);
         return;
