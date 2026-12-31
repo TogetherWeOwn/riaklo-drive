@@ -97,10 +97,11 @@ if sys.argv[1:] == ["expired"]:
     _, headers = guest(path, 404, cookie="drive_share=" + key, html=True)
     assert headers["X-Robots-Tag"] == "noindex, nofollow"
     guest(path + "/download/" + item, 404, cookie="drive_share=" + key)
-    page, _ = guest(path + "?/report", 404, method="POST", body=b"reason=child-safety",
-                    content="application/x-www-form-urlencoded", html=True, origin="null",
-                    extra_headers={"Sec-Fetch-Site": "same-origin"}, cookie="drive_share=" + key)
+    page, headers = guest(path + "?/report", 404, method="POST", body=b"reason=child-safety",
+                          content="application/x-www-form-urlencoded", html=True, origin="null",
+                          extra_headers={"Sec-Fetch-Site": "same-origin"}, cookie="drive_share=" + key)
     assert b"Report received." in page
+    expiry_fixture.with_suffix(".report").write_text(headers["x-request-id"] + "\n")
     print("Server expiry denied an already-issued share cookie for both page and download.")
     sys.exit(0)
 

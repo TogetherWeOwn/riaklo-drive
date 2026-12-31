@@ -304,6 +304,10 @@ try {
       (await readFile('.svelte-kit/share-expiry-fixture', 'utf8')).trim()).run();
     assert.equal(changed.meta.changes, 1, 'Expected one member-selected one-hour link');
     await smoke('tests/share_smoke.py', 'expired');
+    const reportId = (await readFile('.svelte-kit/share-expiry-fixture.report', 'utf8')).trim();
+    const storedReport = await db.prepare('SELECT share_id, reason FROM drive_abuse_reports WHERE request_id = ?')
+      .bind(reportId).first();
+    assert.deepEqual(storedReport, { share_id: shareId, reason: 'child-safety' });
   } else {
     await smoke('tests/transfers_smoke.py');
     const client = (worker) => runtime.getWorker(worker).then((mail) => async (method, ...args) => (await mail.fetch('https://mail.internal/', {
