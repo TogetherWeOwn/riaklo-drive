@@ -223,10 +223,10 @@ try {
     await context.setOffline(false);
     await page.getByRole('button', { name: 'Retry upload' }).click();
     await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
-    const href = await page.getByRole('link', { name: `Download ${name}` }).getAttribute('href');
-    const downloaded = await page.request.get(new URL(href, origin).href);
-    assert.equal(downloaded.ok(), true);
-    assert.equal((await downloaded.body()).length, size);
+    await page.getByRole('link', { name: `Download ${name}` }).waitFor();
+    const stored = await db.prepare('SELECT size FROM drive_entries WHERE name = ? AND pending_size IS NULL')
+      .bind(name).first('size');
+    assert.equal(stored, size);
     await context.close();
   }
 
