@@ -22,11 +22,11 @@ test('fixture storage verifies the signature and the signed no-store header', as
     ['GET', '?X-Amz-Expires=60', 'bytes=0-9']
   ]) {
     const url = origin + path + suffix;
-    const sign = async (cacheControl?: string) => {
+    const sign = async (cacheControl?: string, datetime?: string) => {
       const headers = new Headers();
       if (cacheControl) headers.set('cache-control', cacheControl);
       return new AwsV4Signer({
-        ...credentials, method, url, headers, service: 's3', region: 'test',
+        ...credentials, method, url, headers, datetime, service: 's3', region: 'test',
         signQuery: method === 'GET', allHeaders: true
       }).sign();
     };
@@ -43,6 +43,13 @@ test('fixture storage verifies the signature and the signed no-store header', as
     wrong.headers.set('cache-control', 'no-store');
     assert.equal((await send(wrong)).status, 403, `${method} ${suffix}: wrong signature`);
     const valid = await sign('no-store');
+    if (method === 'GET') assert.equal(valid.url.searchParams.get('X-Amz-Expires'), '60');
     assert.notEqual((await send(valid)).status, 403, `${method} ${suffix}: valid signature`);
+    const old = new Date(Date.now() - 3_600_000).toISOString().replace(/[:-]|\.\d{3}/g, '');
+    assert.equal((await send(await sign('no-store', old))).status, 403, `${method} ${suffix}: stale signature`);
+    if (method !== 'GET') {
+      valid.headers.set('authorization', valid.headers.get('authorization')!.replace('SignedHeaders=', 'SignedHeaders=;'));
+      assert.equal((await send(valid)).status, 403, `${method} ${suffix}: invalid signed-header name`);
+    }
   }
 });

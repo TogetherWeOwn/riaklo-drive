@@ -32,9 +32,12 @@ async function signedNoStore(request, env) {
   const datetime = query ? url.searchParams.get('X-Amz-Date') : request.headers.get('x-amz-date');
   if (!datetime || !/^\d{8}T\d{6}Z$/.test(datetime) ||
       credential !== `${env.MOCK_ACCESS_ID}/${datetime.slice(0, 8)}/test/s3/aws4_request` ||
-      !signedHeaders || !signature) return false;
+      !signedHeaders || !/^[a-z0-9-]+(?:;[a-z0-9-]+)*$/.test(signedHeaders) || !signature) return false;
   if (query && (authorization || url.searchParams.get('X-Amz-Algorithm') !== 'AWS4-HMAC-SHA256' ||
       url.searchParams.get('X-Amz-Expires') !== '60')) return false;
+  const signedAt = Date.parse(datetime.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z'));
+  const age = Date.now() - signedAt;
+  if (!Number.isFinite(age) || age < -900_000 || age > (query ? 60_000 : 900_000)) return false;
   const names = signedHeaders.split(';');
   if (!names.includes('cache-control') || !names.includes('host')) return false;
   const headers = new Headers();

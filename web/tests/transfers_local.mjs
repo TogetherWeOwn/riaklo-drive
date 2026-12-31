@@ -254,7 +254,7 @@ try {
     console.log('Audit transitions, operator notification and link expiry passed.');
   } else if (lifecycle) {
     await smoke('tests/abuse_smoke.py', 'off');
-    await proveLifecycle({ db, runtime, url, access, smoke, secondKey });
+    await proveLifecycle({ db, runtime, url, access, storageSecret, smoke, secondKey });
   } else if (beta) {
     async function signInWhilePaused(key) {
       const response = await fetch(new URL('/?/signIn&fixtureEnrollmentPaused', url), {
