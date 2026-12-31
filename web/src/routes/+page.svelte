@@ -42,6 +42,7 @@
   const transfers = $derived(data.workspace?.mode === 'transfers' ? data.workspace.listing : null);
   const library = $derived(data.workspace?.mode === 'library' ? data.workspace : null);
   const uploads = $derived(transfers ?? library?.uploads);
+  let pendingUploads = $derived(uploads?.pendingUploads ?? []);
   let startQuota = $state.raw<Quota>();
   // A start reply and a page refresh can arrive in either order. Show the one the database read last.
   const quota = $derived(library?.quota && startQuota && startQuota.readAt > library.quota.readAt ? startQuota : library?.quota);
@@ -51,7 +52,7 @@
   const folder = $derived(listing?.path.at(-1)?.id ?? null);
   const title = $derived(listing?.path.at(-1)?.name ?? 'My files');
   const firstUpload = $derived(!!uploads && writable && !folder && !moving && !listing?.entries.length &&
-    !uploads.pendingUploads.some((pending) => pending.id !== attempt?.id) &&
+    !pendingUploads.some((pending) => pending.id !== attempt?.id) &&
     !library?.listing.previous && !library?.listing.next);
   function folderUrl(id: string | null, moveId: string | null | undefined = moving?.id, page?: { key: 'before' | 'after'; value: string }) {
     const params = new URLSearchParams();
@@ -78,6 +79,15 @@
     dialog?.showModal();
   }
 
+  function offlineUpload() {
+    return attempt && (sending || canRetry) && !navigator.onLine;
+  }
+
+  // A reply can arrive after another file was selected. Apply it in place until the listing can refresh.
+  function offlineOptions() {
+    return offlineUpload() ? { refreshAll: false, navigate: false } : undefined;
+  }
+
   const submitEdit: SubmitFunction = () => {
     submitting = true;
     return async ({ result, update }) => {
@@ -91,7 +101,7 @@
           handledDialogErrorId = result.data.requestId;
           dialogError = { message: result.data.message, requestId: result.data.requestId };
         }
-        await update({ reset: false });
+        await update({ reset: false, ...offlineOptions() });
         if (result.type === 'success' || result.type === 'redirect') {
           changeError = undefined;
           dialog?.close();
@@ -102,7 +112,7 @@
     };
   };
 
-  const submitChange: SubmitFunction = ({ submitter }) => {
+  const submitChange: SubmitFunction = ({ submitter, formData }) => {
     changeError = undefined;
     return async ({ result, update }) => {
       const hadFocus = document.activeElement === submitter;
@@ -110,7 +120,11 @@
         changeError = lostReply(result.error);
         await refreshIfReachable();
       } else {
-        await update();
+        const options = offlineOptions();
+        if (options && result.type === 'success' && result.data?.action === 'discard') {
+          pendingUploads = pendingUploads.filter((pending) => pending.id !== formData.get('id'));
+        }
+        await update(options);
       }
       if ((result.type === 'success' || result.type === 'error') && hadFocus && !submitter?.isConnected && document.activeElement === document.body) {
         heading?.focus();
@@ -123,10 +137,20 @@
     folderOffline = false;
   });
 
+  // SvelteKit skips beforeNavigate for links activated during an earlier navigation.
+  function guardFolder(event: MouseEvent) {
+    if (!navigating.to || !offlineUpload() || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element && event.target.closest('a');
+    if (link && link.origin === location.origin && link.pathname === '/' && !link.hash && !link.target) {
+      folderOffline = true;
+      event.preventDefault();
+    }
+  }
+
   // An upload shows its progress and errors only on this page. Opening another folder keeps the page.
   beforeNavigate(({ type, to, willUnload, cancel }) => {
     if (!willUnload && to?.route.id === '/') {
-      if (attempt && (sending || canRetry) && !navigator.onLine) {
+      if (offlineUpload()) {
         folderOffline = true;
         cancel();
       }
@@ -317,7 +341,7 @@
   }
 </script>
 
-<svelte:window ononline={() => { folderOffline = false; }} />
+<svelte:window onclickcapture={guardFolder} ononline={() => { folderOffline = false; }} />
 
 <svelte:head>
   <title>{data.appName ? `${listing ? title + ' · ' : ''}${data.appName}` : title}</title>
@@ -478,7 +502,7 @@
           <p class="notice error">{form.message} <small><RequestReference requestId={form.requestId} /></small></p>
         {/if}
       </div>
-      {#each (writable ? uploads?.pendingUploads ?? [] : []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
+      {#each (writable ? pendingUploads : []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
         <form class="transfer pending" method="POST" action={actionUrl('discard')} use:enhance={submitChange}>
           <div><strong>{pending.name}</strong><p>Upload pending · {bytes(pending.size)} reserved</p></div>
           <input type="hidden" name="id" value={pending.id} />
@@ -559,7 +583,7 @@
             {:else if firstUpload}
               No files yet
             {:else}
-              {uploads?.pendingUploads.length ? 'No completed files' : 'This folder is empty'}
+              {pendingUploads.length ? 'No completed files' : 'This folder is empty'}
             {/if}
           </h2>
           {#if firstUpload}
