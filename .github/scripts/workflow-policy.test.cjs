@@ -168,6 +168,7 @@ const REST_PERMISSIONS = {
 
 const REPO_SEGMENT = "(?:[^/]+/[^/]+|\\$[A-Za-z_][A-Za-z0-9_]*|\\$\\{[^}]+\\}|\\{[^}]+\\})";
 const REST_ENDPOINTS = [
+  { method: "GET", pattern: /^repos\/\$TARGET_REPO$/, need: NEED("metadata", "read") },
   { method: "GET", pattern: new RegExp(`^repos/${REPO_SEGMENT}/issues$`), need: NEED("issues", "read") },
   { method: "GET", pattern: new RegExp(`^repos/${REPO_SEGMENT}/pulls/[^/]+$`), need: NEED("pull-requests", "read") },
   { method: "GET", pattern: new RegExp(`^repos/${REPO_SEGMENT}/compare/[^/]+$`), need: NEED("contents", "read") },
@@ -1085,6 +1086,14 @@ test("permission check follows Bash quote rules inside parameter defaults", () =
     'echo "${ref#\'$(git ls-remote origin)\'}"',
     'echo "${ref%\'$(git ls-remote origin)\'}"',
   ]) assert.deepEqual(findings(run), [], run);
+});
+
+test("permission check accepts the Codex workflow's repository metadata GET", () => {
+  const target = "https://api.github.com/repos/$TARGET_REPO";
+  assert.deepEqual(curlFindings(target), []);
+  for (const args of [target + "/deployments", "-X POST " + target]) {
+    assert.match(curlFindings(args)[0] ?? "", /unknown GitHub call/, args);
+  }
 });
 
 test("permission check reads curl calls to api.github.com and leaves other hosts alone", () => {
