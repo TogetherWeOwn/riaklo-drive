@@ -671,7 +671,7 @@ function inspectCurlCommand(argv, source, result) {
     let hasData = false;
     let hasForm = false;
     let useGet = false;
-    let uploads = 0;
+    const uploads = [];
     while (i < argv.length) {
       const arg = argv[i++];
       if (arg === "--next") break;
@@ -709,33 +709,32 @@ function inspectCurlCommand(argv, source, result) {
       }
       if (flag === "--url" && value) urls.push(value);
       else if (flag === "-X" || flag === "--request") explicitMethod = value;
-      else if ((flag === "-T" || flag === "--upload-file") && value) uploads += 1;
+      else if (flag === "-T" || flag === "--upload-file") uploads.push(!!value);
       else if (CURL_DATA_FLAGS.has(flag)) hasData = true;
       else if (CURL_FORM_FLAGS.has(flag)) hasForm = true;
     }
 
-    const method = explicitMethod || (hasForm || (hasData && !useGet) ? "POST" : "GET");
-    // curl pairs upload files and destinations in order within this transfer.
-    inspectCurlUrls(urls.slice(0, uploads), explicitMethod || "PUT", source, result);
-    inspectCurlUrls(urls.slice(uploads), method, source, result);
+    const method = hasForm || (hasData && !useGet) ? "POST" : "GET";
+    // curl pairs upload options and destinations in order, even when an empty filename skips a destination.
+    for (const [index, url] of urls.entries()) {
+      inspectCurlUrl(url, explicitMethod || (uploads[index] ? "PUT" : method), source, result);
+    }
   }
 }
 
-function inspectCurlUrls(urls, method, source, result) {
-  for (const url of urls) {
-    // Keep ${...} intact so a Bash prefix operator does not start a URL fragment.
-    const parts = /^(?:https?:\/\/)?([^/?#]+)(\/(?:\$\{[^}]*\}|[^?#])*)/i.exec(url);
-    if (!parts) continue;
-    const [, authority, path] = parts;
-    let hostname;
-    try {
-      hostname = new URL(`https://${authority}`).hostname;
-    } catch {
-      continue;
-    }
-    if (hostname.replace(/\.$/, "") !== "api.github.com") continue;
-    lookupRestEndpoint(method, path, `curl ${method} api.github.com${path}`, source, result);
+function inspectCurlUrl(url, method, source, result) {
+  // Keep ${...} intact so a Bash prefix operator does not start a URL fragment.
+  const parts = /^(?:https?:\/\/)?([^/?#]+)(\/(?:\$\{[^}]*\}|[^?#])*)/i.exec(url);
+  if (!parts) return;
+  const [, authority, path] = parts;
+  let hostname;
+  try {
+    hostname = new URL(`https://${authority}`).hostname;
+  } catch {
+    return;
   }
+  if (hostname.replace(/\.$/, "") !== "api.github.com") return;
+  lookupRestEndpoint(method, path, `curl ${method} api.github.com${path}`, source, result);
 }
 
 function inspectShellSource(script, source, readRepoFile, visited, result) {
@@ -1178,6 +1177,12 @@ test("permission check infers PUT from a curl upload unless -X overrides it", ()
   assert.deepEqual(curlFindings(`-T body.json https://example.com --next ${issues}`, "issues: read"), []);
   assert.deepEqual(curlFindings(`-T body.json https://example.com ${issues}`, "issues: read"), []);
   assert.deepEqual(curlFindings(`https://example.com ${issues} -T body.json`, "issues: read"), []);
+  assert.deepEqual(curlFindings(`-T body.json -T '' https://example.com ${issues}`, "issues: read"), []);
+  for (const skip of ["-T ''", "--upload-file="]) {
+    const findings = curlFindings(`${skip} -T body.json https://example.com ${issues}`, "issues: read");
+    assert.equal(findings.length, 1, skip);
+    assert.match(findings[0], /unknown GitHub call curl PUT/, skip);
+  }
 });
 
 for (const query of ["-G -dpage=1", "-dpage=1 --get", "-Gdpage=1", "-G --expand-data-raw a@api.github.com/x"]) {
