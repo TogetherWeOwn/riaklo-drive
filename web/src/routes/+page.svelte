@@ -92,7 +92,10 @@
           dialogError = { message: result.data.message, requestId: result.data.requestId };
         }
         await update({ reset: false });
-        if (result.type === 'success' || result.type === 'redirect') dialog?.close();
+        if (result.type === 'success' || result.type === 'redirect') {
+          changeError = undefined;
+          dialog?.close();
+        }
       } finally {
         submitting = false;
       }

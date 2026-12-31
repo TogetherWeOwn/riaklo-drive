@@ -175,6 +175,13 @@ try {
     lastPart.resolve();
     await page.getByRole('status').filter({ hasText: 'Uploaded Running.txt.' }).waitFor();
 
+    await page.getByRole('button', { name: 'New folder' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('After a lost reply');
+    await page.getByRole('button', { name: 'Create folder' }).click();
+    await page.getByRole('link', { name: 'After a lost reply', exact: true }).waitFor();
+    await page.getByText('Folder created.', { exact: true }).waitFor();
+    await notice.waitFor({ state: 'hidden' });
+
     await page.getByRole('link', { name: 'Trash and export' }).click();
     await loseReply('restore');
     await page.getByRole('button', { name: 'Restore Plans 2027' }).click();
