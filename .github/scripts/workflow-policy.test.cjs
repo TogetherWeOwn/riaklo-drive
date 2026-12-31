@@ -168,6 +168,7 @@ const REST_PERMISSIONS = {
 
 const REPO_SEGMENT = "(?:[^/]+/[^/]+|\\$[A-Za-z_][A-Za-z0-9_]*|\\$\\{[^}]+\\}|\\{[^}]+\\})";
 const REST_ENDPOINTS = [
+  { method: "GET", pattern: /^repos\/\$TARGET_REPO$/, need: NEED("metadata", "read") },
   { method: "GET", pattern: new RegExp(`^repos/${REPO_SEGMENT}/issues$`), need: NEED("issues", "read") },
   { method: "GET", pattern: new RegExp(`^repos/${REPO_SEGMENT}/pulls/[^/]+$`), need: NEED("pull-requests", "read") },
   { method: "GET", pattern: new RegExp(`^repos/${REPO_SEGMENT}/compare/[^/]+$`), need: NEED("contents", "read") },
@@ -892,6 +893,11 @@ test("permission check rejects unknown GitHub calls instead of passing them", ()
 
 test("permission check reads curl calls to api.github.com and leaves other hosts alone", () => {
   const curl = (args) => `permissions:\n  contents: read\njobs:\n  run:\n    steps:\n      - run: curl -sS ${args}\n`;
+  const target = "https://api.github.com/repos/$TARGET_REPO";
+  assert.deepEqual(checkWorkflowPermissions("probe.yml", curl(target)).findings, []);
+  for (const args of [target + "/deployments", "-X POST " + target]) {
+    assert.match(checkWorkflowPermissions("probe.yml", curl(args)).findings[0] ?? "", /unknown GitHub call/, args);
+  }
   const pull = "api.github.com/repos/o/r/pulls/1";
   for (const args of [`https://${pull}`, `"https://${pull}"`, pull, `--url=https://${pull}`, `--url https://${pull}`]) {
     const { findings } = checkWorkflowPermissions("probe.yml", curl(args));
