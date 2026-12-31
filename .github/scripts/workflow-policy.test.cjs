@@ -666,6 +666,7 @@ function inspectCurlCommand(argv, source, result) {
     let hasData = false;
     let hasForm = false;
     let useGet = false;
+    let hasUpload = false;
     while (i < argv.length) {
       const arg = argv[i++];
       if (arg === "--next") break;
@@ -703,11 +704,13 @@ function inspectCurlCommand(argv, source, result) {
       }
       if (flag === "--url" && value) urls.push(value);
       else if (flag === "-X" || flag === "--request") explicitMethod = value;
+      else if (flag === "-T" || flag === "--upload-file") hasUpload = true;
       else if (CURL_DATA_FLAGS.has(flag)) hasData = true;
       else if (CURL_FORM_FLAGS.has(flag)) hasForm = true;
     }
 
-    const method = explicitMethod || (hasForm || (hasData && !useGet) ? "POST" : "GET");
+    // curl sends -T/--upload-file with PUT unless -X names another method.
+    const method = explicitMethod || (hasUpload ? "PUT" : hasForm || (hasData && !useGet) ? "POST" : "GET");
     inspectCurlUrls(urls, method, source, result);
   }
 }
@@ -1129,6 +1132,19 @@ test("permission check infers POST from curl body options after a GET transfer",
     assert.match(findings[0], /unknown GitHub call curl POST/, body);
     assert.deepEqual(curlFindings(`${args} -X GET`, "issues: read"), [], body);
   }
+});
+
+test("permission check infers PUT from a curl upload unless -X overrides it", () => {
+  const issues = "https://api.github.com/repos/o/r/issues";
+  for (const upload of ["-T body.json", "-Tbody.json", "-sST body.json", "--upload-file body.json", "--upload-file=body.json", "-G -T body.json"]) {
+    const findings = curlFindings(`${upload} ${issues}`, "issues: read");
+    assert.equal(findings.length, 1, upload);
+    assert.match(findings[0], /unknown GitHub call curl PUT/, upload);
+    assert.deepEqual(curlFindings(`${upload} ${issues} -X GET`, "issues: read"), [], upload);
+    assert.deepEqual(curlFindings(`-X GET ${upload} ${issues}`, "issues: read"), [], upload);
+  }
+  // The upload belongs to its own transfer only.
+  assert.deepEqual(curlFindings(`-T body.json https://example.com --next ${issues}`, "issues: read"), []);
 });
 
 for (const query of ["-G -dpage=1", "-dpage=1 --get", "-Gdpage=1", "-G --expand-data-raw a@api.github.com/x"]) {
