@@ -200,6 +200,36 @@ try {
     await context.close();
   }
 
+  // An offline folder click must leave the file selected so the upload can be retried.
+  {
+    const { context, page } = await open();
+    const part = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route('**/api/upload/*/2', async (route) => {
+      part.resolve();
+      await release.promise;
+      await route.abort();
+    }, { times: 1 });
+    const name = 'Offline folder.txt';
+    const size = 6 * 1024 * 1024;
+    await upload(page, name, size);
+    await part.promise;
+    await context.setOffline(true);
+    await page.getByRole('link', { name: 'Plans 2027', exact: true }).click();
+    await page.getByText('Reconnect to open this folder.').waitFor();
+    assert.equal(new URL(page.url()).searchParams.has('folder'), false);
+    release.resolve();
+    await page.getByRole('alert').filter({ hasText: 'Select Retry upload to continue.' }).waitFor();
+    await context.setOffline(false);
+    await page.getByRole('button', { name: 'Retry upload' }).click();
+    await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
+    const href = await page.getByRole('link', { name: `Download ${name}` }).getAttribute('href');
+    const downloaded = await page.request.get(new URL(href, origin).href);
+    assert.equal(downloaded.ok(), true);
+    assert.equal((await downloaded.body()).length, size);
+    await context.close();
+  }
+
   // Another page would not show that the upload failed, so the member is asked before leaving. Downloads and folders do not ask.
   {
     const { context, page } = await open();
