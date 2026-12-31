@@ -22,6 +22,7 @@ type UploadState = {
   // Persist deletion intent before the first destructive S3 call.
   discarding?: boolean;
   discardOutcome?: DiscardOutcome;
+  cancelledAt?: number;
 };
 
 export class TransferUpload extends DurableObject<Binding> {
@@ -203,7 +204,7 @@ export class TransferUpload extends DurableObject<Binding> {
         : key !== publishedKey)) {
         await this.storage().discard(key, state.uploadId);
       }
-      await this.ctx.storage.delete('upload');
+      await this.ctx.storage.delete(['upload', 'releasedAt']);
       return true;
     } catch {
       await this.ctx.storage.setAlarm(Date.now() + CLEANUP_RETRY);
@@ -213,23 +214,28 @@ export class TransferUpload extends DurableObject<Binding> {
 
   abort(owner: Owner, outcome: DiscardOutcome = 'cancelled') {
     return this.run(async () => {
-      const cancelled = outcome === 'cancelled';
+      const cancelledAt = outcome === 'cancelled' ? Date.now() : undefined;
       const state = await this.ctx.storage.get<UploadState>('upload');
       // Save the member's discard before any call that can fail. It replaces an earlier expiry
       // and marks a failed start, so neither lets a late retry store the file.
-      if (cancelled && state) await this.save({ ...state, discarding: true, discardOutcome: outcome });
-      const result = await this.discardWithRetry(owner, outcome);
-      if (cancelled && result.ok) await this.ctx.storage.put('discarded', Date.now());
+      if (cancelledAt !== undefined && state) {
+        await this.save({ ...state, discarding: true, discardOutcome: outcome, cancelledAt });
+      }
+      const result = await this.discardWithRetry(owner, outcome, cancelledAt);
+      if (cancelledAt !== undefined && result.ok) await this.ctx.storage.put('discarded', cancelledAt);
       return result;
     });
   }
 
-  private async discardWithRetry(owner: Owner, outcome: DiscardOutcome = 'cancelled') {
+  private async discardWithRetry(owner: Owner, outcome: DiscardOutcome = 'expired', cancelledAt = Date.now()) {
     try {
-      // Expiry may have deleted the row before losing its reply. Keep the member's
-      // discard even if the next library read fails and the alarm finds no row.
-      if (outcome === 'cancelled' && await this.ctx.storage.get('discarded') === true) {
-        await this.ctx.storage.put('discarded', Date.now());
+      // Expiry or a failed start may already have removed the reservation.
+      // Only a member's discard turns a released start into a blocked retry.
+      if (outcome === 'cancelled') {
+        const marker = await this.ctx.storage.get('discarded');
+        if (marker === true || (!marker && await this.ctx.storage.get('releasedAt'))) {
+          await this.ctx.storage.put('discarded', cancelledAt);
+        }
       }
       return await this.discard(owner, outcome);
     } catch {
@@ -253,7 +259,10 @@ export class TransferUpload extends DurableObject<Binding> {
     }
     // A failed start that nobody discarded has no outcome and can start again.
     if (state.discardOutcome) {
-      await this.ctx.storage.put('discarded', state.discardOutcome === 'cancelled' ? Date.now() : true);
+      const marker = state.discardOutcome === 'cancelled' ? state.cancelledAt ?? Date.now() : true;
+      await this.ctx.storage.put('discarded', marker);
+    } else if (state.startFailed) {
+      await this.ctx.storage.put('releasedAt', Date.now());
     }
     if (await library.discard(owner.id) && state.discardOutcome) {
       new Signals(this.env.DRIVE_SIGNALS).upload(state.discardOutcome);
@@ -266,16 +275,17 @@ export class TransferUpload extends DurableObject<Binding> {
     await this.run(async () => {
       const state = await this.ctx.storage.get<UploadState>('upload');
       if (state) {
-        const result = await this.discardWithRetry(state.owner, 'expired');
+        const result = await this.discardWithRetry(state.owner, state.discardOutcome ?? 'expired', state.cancelledAt);
         if (!result.ok) {
           if (result.problem === 'unavailable' || !await this.finishPublished(state)) return;
         }
       }
-      // A failed cleanup sets this alarm a minute later. Keep a member's discard for a day,
-      // or a late retry with the same ID stores the file again.
-      const discarded = await this.ctx.storage.get<true | number>('discarded');
-      if (typeof discarded === 'number' && discarded + UPLOAD_LIFETIME > Date.now()) {
-        await this.ctx.storage.setAlarm(discarded + UPLOAD_LIFETIME);
+      // Remember a released start for a day without blocking retries. A member's
+      // discard starts its own full day of suppression, even across cleanup alarms.
+      const since = await this.ctx.storage.get<true | number>('discarded')
+        ?? await this.ctx.storage.get<number>('releasedAt');
+      if (typeof since === 'number' && since + UPLOAD_LIFETIME > Date.now()) {
+        await this.ctx.storage.setAlarm(since + UPLOAD_LIFETIME);
         return;
       }
       await this.ctx.storage.deleteAll();
