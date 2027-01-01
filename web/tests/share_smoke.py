@@ -89,6 +89,10 @@ if sys.argv[1:] == ["natural-expiry"]:
     fixture = json.load(sys.stdin)
     for link in fixture["links"]:
         path = open_link(guest, link["url"])
+        _, late_guest, _ = browser(base)
+        _, headers = late_guest(link["url"] + "&fixtureExpiryDuringLookup", 303)
+        assert headers["Location"] == path
+        assert not any(value.startswith("drive_share=") for value in headers.get_all("Set-Cookie", []))
         download = path + link["download"]
         assert b'action="?/report#report"' in view(guest, path)
         guest(download)

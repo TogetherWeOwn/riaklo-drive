@@ -38,12 +38,12 @@ export async function openShare(event: RequestEvent<{ id: string }>) {
   const { id } = event.params;
   if (!validId(id)) return unwrap(problem('shareMissing'), event);
   const path = `/share/${id}`;
-  const now = Date.now();
   // Exchange either share format's bearer before rendering HTML or starting Web Analytics.
   const expiresAt = await linkExpiry(event, key).catch(() => {
     console.error({ event: 'drive_share_open_failed', requestId: event.locals.requestId });
     return null;
   });
+  const now = Date.now();
   // Keep the issued key and its lifetime if the lookup could not validate the incoming key.
   if (expiresAt === null && event.cookies.get(shareCookie) !== undefined) redirect(303, path);
   // A first visit can still retry after a failed lookup. Every request checks its key.

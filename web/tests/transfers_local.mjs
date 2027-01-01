@@ -49,6 +49,21 @@ if (lifecycle || beta || shares) {
         if (url.searchParams.has('fixtureLibraryUnavailable')) {
           env = { ...env, DRIVE_LIBRARY: { prepare() { throw new Error('Library unavailable'); } } };
         }
+        if (url.searchParams.has('fixtureExpiryDuringLookup')) {
+          const db = env.DRIVE_LIBRARY;
+          const prepare = (sql) => ({
+            bind: (...args) => ({
+              async first(column) {
+                const value = await db.prepare(sql).bind(...args).first(column);
+                if (value == null) return value;
+                // Deliver a valid lookup result exactly as its link expires.
+                await new Promise(resolve => setTimeout(resolve, 10));
+                return column === 'expiresAt' ? Date.now() : { ...value, expiresAt: Date.now() };
+              }
+            })
+          });
+          env = { ...env, DRIVE_LIBRARY: { prepare } };
+        }
         if (url.searchParams.has('fixtureLifecycleOff')) env = { ...env, DRIVE_LIFECYCLE_ENABLED: 'false' };
         if (url.searchParams.has('fixtureEnrollmentPaused')) env = { ...env, DRIVE_ENROLLMENT_PAUSED: 'true' };
         if (url.searchParams.has('fixtureBetaSharesOff')) env = { ...env, DRIVE_BETA_SHARES_ENABLED: 'false' };
