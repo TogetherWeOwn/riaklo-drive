@@ -1,7 +1,9 @@
+import { AwsV4Signer } from 'aws4fetch';
+
 const owner = '4fb28b99-fb58-4396-8ca6-cc8450dee650';
 const retention = 30 * 24 * 60 * 60 * 1000;
 
-export async function proveLifecycle({ db, runtime, url, access, smoke, secondKey }) {
+export async function proveLifecycle({ db, runtime, url, access, storageSecret, smoke, secondKey }) {
   async function tick(suffix = '', expectedStatus = 204) {
     const response = await runtime.dispatchFetch(url.origin + '/__scheduled' + suffix);
     const body = await response.text();
@@ -26,8 +28,12 @@ export async function proveLifecycle({ db, runtime, url, access, smoke, secondKe
   if (await findTrashed.first()) throw new Error('Expired Trash metadata still present');
   const mock = await runtime.getWorker('mock');
   async function checkRemoved(key) {
-    const response = await mock.fetch('https://fixtures.invalid/drive-fixtures/lanes/drivetransfers/' + key,
-      { method: 'HEAD', headers: { authorization: 'AWS4-HMAC-SHA256 Credential=' + access + '/fixture' } });
+    const signed = await new AwsV4Signer({
+      url: 'https://fixtures.invalid/drive-fixtures/lanes/drivetransfers/' + key,
+      method: 'HEAD', headers: { 'cache-control': 'no-store' },
+      accessKeyId: access, secretAccessKey: storageSecret, service: 's3', region: 'test', allHeaders: true
+    }).sign();
+    const response = await mock.fetch(signed.url, { method: signed.method, headers: signed.headers });
     if (response.status !== 404) throw new Error('Expired object still present');
   }
   await checkRemoved(object);

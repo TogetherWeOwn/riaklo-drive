@@ -15,6 +15,7 @@
     "@sveltejs/adapter-cloudflare": "9.0.1",
     "@sveltejs/kit": "3.5.0",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "aws4fetch": "1.0.20",
     "axe-core": "4.14.1",
     "miniflare": "5.20261201.0-beta",
     "playwright": "1.65.2",

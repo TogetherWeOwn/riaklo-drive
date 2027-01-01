@@ -7,11 +7,13 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
 import { proveLifecycle } from './lifecycle_local.mjs';
 import { proveStaffAccess, realSite } from './staff_access_local.mjs';
+import { mockS3Modules } from './fixtures/mock-s3.ts';
 
 const compatibilityDate = '2026-12-04';
 const previewKey = crypto.randomUUID();
 const secondKey = crypto.randomUUID();
 const access = crypto.randomUUID();
+const storageSecret = crypto.randomUUID();
 const abuse = process.argv.includes('--abuse');
 const lifecycle = abuse || process.argv.includes('--lifecycle');
 const operatorKey = randomBytes(32).toString('hex');
@@ -143,7 +145,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       bindings: {
         KOFRA_TENANT_ENABLED: 'true', KOFRA_ENDPOINT: 'https://fixtures.invalid', KOFRA_REGION: 'test',
         KOFRA_BUCKET: 'drive-fixtures', KOFRA_S3_PREFIX: 'lanes/drivetransfers',
-        KOFRA_ACCESS_KEY_ID: access, KOFRA_SECRET_ACCESS_KEY: crypto.randomUUID(),
+        KOFRA_ACCESS_KEY_ID: access, KOFRA_SECRET_ACCESS_KEY: storageSecret,
         BETA_LIMITS_ENABLED: String(beta), BETA_BILLING_CATALOG: catalog
       },
       outboundService: 'mock'
@@ -166,9 +168,10 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       bindings: { KOFRA_TENANT_ENABLED: 'false', BETA_LIMITS_ENABLED: 'true' }
     }] : []),
     {
-      name: 'mock', compatibilityDate, modules: true, scriptPath: 'tests/mock-s3/worker.mjs',
+      name: 'mock', compatibilityDate, modules: await mockS3Modules(),
       bindings: {
-        MOCK_ACCESS_ID: access, MOCK_BETA_FAILURES: String(beta), MOCK_ABUSE_NOTIFY_KEY: alertKey, MOCK_GATE: String(mailCases),
+        MOCK_ACCESS_ID: access, MOCK_SECRET_KEY: storageSecret, MOCK_BETA_FAILURES: String(beta),
+        MOCK_ABUSE_NOTIFY_KEY: alertKey, MOCK_GATE: String(mailCases),
         // The view smoke stores files of several sizes; the double keeps sizes, never bytes.
         ...(viewBrowser ? { FIXTURE_PROFILE: 'stored' } : view ? { FIXTURE_PROFILE: 'baseline' } : {})
       },
@@ -251,7 +254,7 @@ try {
     console.log('Audit transitions, operator notification and link expiry passed.');
   } else if (lifecycle) {
     await smoke('tests/abuse_smoke.py', 'off');
-    await proveLifecycle({ db, runtime, url, access, smoke, secondKey });
+    await proveLifecycle({ db, runtime, url, access, storageSecret, smoke, secondKey });
   } else if (beta) {
     async function signInWhilePaused(key) {
       const response = await fetch(new URL('/?/signIn&fixtureEnrollmentPaused', url), {
