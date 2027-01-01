@@ -2,7 +2,7 @@
   import { enhance, type SubmitFunction } from '$app/forms';
   import { navigating, page } from '$app/state';
   import { tick } from 'svelte';
-  import { afterNavigate, beforeNavigate, invalidateAll } from '$app/navigation';
+  import { afterNavigate, beforeNavigate, goto, invalidateAll, preloadData } from '$app/navigation';
   import type { Entry, Quota, UploadInput } from '#lib/drive.ts';
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '#lib/upload.ts';
   import { lostReply, refreshIfReachable } from '#lib/lost-reply.ts';
@@ -35,6 +35,8 @@
   let handledDialogErrorId = $state<string>();
   let dialogError = $state<{ message: string; requestId: string; local?: boolean }>();
   let changeError = $state<ReturnType<typeof lostReply>>();
+  let blockedFolder = $state.raw<URL>();
+  let folderNavigation: { href: string; resume?: 'goto' | 'popstate' } | undefined;
   let uploadProblem = $state<{ message: string; requestId: string; local: boolean; retryFiles: boolean }>();
   const sending = $derived(transfer === 'uploading' || transfer === 'retrying');
   const listing = $derived(data.workspace?.listing);
@@ -117,11 +119,61 @@
     };
   };
 
-  afterNavigate(() => { changeError = undefined; });
+  afterNavigate(() => {
+    changeError = undefined;
+    blockedFolder = undefined;
+    folderNavigation = undefined;
+  });
 
-  // An upload shows its progress and errors only on this page. Opening another folder keeps the page.
-  beforeNavigate(({ type, to, willUnload, cancel }) => {
-    if (!sending || (!willUnload && to?.route.id === '/')) return;
+  async function folderReady(url: URL) {
+    const result = await preloadData(url.href).catch(() => undefined);
+    return result?.type === 'loaded' && result.status < 400;
+  }
+
+  async function openFolder(url: URL, delta?: number) {
+    const navigation: NonNullable<typeof folderNavigation> = { href: url.href };
+    folderNavigation = navigation;
+    // Let SvelteKit undo a canceled back/forward traversal before replaying it.
+    const restored = delta ? new Promise<void>((resolve) => {
+      window.addEventListener('popstate', () => resolve(), { once: true });
+    }) : undefined;
+    // A preload failure stays on this page. On success the router uses the preloaded data.
+    const ready = await folderReady(url);
+    if (folderNavigation !== navigation) return;
+    if (!ready) {
+      folderNavigation = undefined;
+      blockedFolder = url;
+      return;
+    }
+    if (restored) await restored;
+    if (folderNavigation !== navigation) return;
+    if (delta) {
+      navigation.resume = 'popstate';
+      history.go(delta);
+    } else {
+      navigation.resume = 'goto';
+      await goto(url);
+    }
+  }
+
+  async function checkFolderConnection() {
+    const url = blockedFolder;
+    if (url && await folderReady(url) && blockedFolder === url) blockedFolder = undefined;
+  }
+
+  beforeNavigate((navigation) => {
+    const { type, to, willUnload, shallow, cancel } = navigation;
+    if (!willUnload && to?.route.id === '/') {
+      if (!attempt || shallow || (folderNavigation?.href === to.url.href && folderNavigation.resume === type)) return;
+      cancel();
+      if (type === 'link' && to.url.href === page.url.href) {
+        folderNavigation = undefined;
+        return;
+      }
+      void openFolder(to.url, navigation.type === 'popstate' ? navigation.delta : undefined);
+      return;
+    }
+    if (!sending) return;
     // On 'leave' the browser asks with its own words.
     if (type === 'leave' || !confirm(`${attempt?.file.name} is still uploading. If you leave this page, Drive cannot tell you if the upload fails. Leave this page?`)) {
       cancel();
@@ -306,6 +358,8 @@
   }
 </script>
 
+<svelte:window ononline={checkFolderConnection} />
+
 <svelte:head>
   <title>{data.appName ? `${listing ? title + ' · ' : ''}${data.appName}` : title}</title>
 </svelte:head>
@@ -454,6 +508,7 @@
 
       {@render uploadNotice()}
       <div role="status">{#if uploadStatus || status}<p class="notice">{uploadStatus || status}</p>{/if}</div>
+      <div role="status">{#if blockedFolder}<p class="notice">Reconnect to open this folder.</p>{/if}</div>
       <div role="status">
         {#if form && form.action !== 'signIn' && !form.requestId && !changeError}<p class="notice">{form.message}</p>{/if}
       </div>
