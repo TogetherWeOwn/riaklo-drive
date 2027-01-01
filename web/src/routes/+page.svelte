@@ -147,7 +147,7 @@
     await preloadData(page.url.href).catch(() => undefined);
   }
 
-  async function openFolder(url: URL, delta?: number) {
+  async function openFolder(url: URL, delta?: number, leaving = false) {
     const navigation: NonNullable<typeof folderNavigation> = { href: url.href };
     folderNavigation = navigation;
     // Let SvelteKit undo a canceled back/forward traversal before replaying it.
@@ -157,10 +157,11 @@
     // A preload failure stays on this page. On success the router uses the preloaded data.
     const ready = await folderReady(url);
     if (folderNavigation !== navigation) return;
-    if (ready === 'redirect') return rejectRedirect();
+    if (ready === 'redirect' && attempt) return rejectRedirect();
     if (!ready) {
       folderNavigation = undefined;
-      blockedFolder = url;
+      if (leaving) offlineHistory = true;
+      else blockedFolder = url;
       return;
     }
     if (restored) await restored;
@@ -187,7 +188,9 @@
   beforeNavigate((navigation) => {
     const { type, to, willUnload, shallow, cancel } = navigation;
     if (!willUnload && to?.route.id === '/') {
-      if (!attempt || shallow || (folderNavigation?.href === to.url.href && folderNavigation.resume === type)) return;
+      // A file can be selected while an ordinary folder click is still loading.
+      if (!attempt && !(type === 'link' && writable && uploads && to.url.search !== page.url.search)) return;
+      if (shallow || (folderNavigation?.href === to.url.href && folderNavigation.resume === type)) return;
       cancel();
       if (type === 'link' && to.url.href === page.url.href) {
         folderNavigation = undefined;
@@ -196,11 +199,23 @@
       void openFolder(to.url, navigation.type === 'popstate' ? navigation.delta : undefined);
       return;
     }
-    if (type === 'popstate' && attempt && (sending || canRetry) && !navigator.onLine) {
-      cancel();
-      folderNavigation = undefined;
-      offlineHistory = true;
-      return;
+    if (navigation.type === 'popstate' && attempt && (sending || canRetry)) {
+      if (!navigator.onLine) {
+        cancel();
+        folderNavigation = undefined;
+        offlineHistory = true;
+        return;
+      }
+      if (!willUnload && to && !(folderNavigation?.href === to.url.href && folderNavigation.resume === 'popstate')) {
+        cancel();
+        void openFolder(to.url, navigation.delta, true);
+        return;
+      }
+      if (!sending && !confirm('Leaving this page will require selecting the file again to retry. Leave this page?')) {
+        cancel();
+        folderNavigation = undefined;
+        return;
+      }
     }
     if (!sending) return;
     // On 'leave' the browser asks with its own words.

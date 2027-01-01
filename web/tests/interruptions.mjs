@@ -12,15 +12,19 @@ try {
   const db = await site.getD1Database('DRIVE_LIBRARY', 'web');
   browser = await chromium.launch();
 
+  let storageState;
   async function open() {
-    const context = await browser.newContext();
+    const context = await browser.newContext({ storageState });
     await context.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(origin);
-    await page.getByLabel('Preview key').fill(previewKey);
-    await page.keyboard.press('Enter');
+    if (!storageState) {
+      await page.getByLabel('Preview key').fill(previewKey);
+      await page.keyboard.press('Enter');
+    }
     await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
+    storageState ??= await context.storageState();
     await page.reload({ waitUntil: 'networkidle' });
     return { context, page };
   }
@@ -395,50 +399,73 @@ try {
     });
   }
 
-  for (const action of ['Back', 'Forward', 'Redirect']) {
+  for (const action of ['Back', 'Forward', 'Redirect', 'Early redirect', 'Delayed Back', 'Delayed Forward']) {
+    const redirect = action.toLowerCase().includes('redirect');
+    const back = action.endsWith('Back');
     await test(`retry survives ${action} during folder navigation`, async () => {
       const { context, page } = await open();
       const link = (name) => page.getByRole('link', { name, exact: true });
       const heading = (name) => page.getByRole('heading', { name, exact: true }).waitFor();
       const name = `Interrupted ${action}.txt`;
       try {
-        if (action !== 'Redirect') {
+        if (!redirect) {
           await link('Trash and export').click();
           await heading('Trash');
-          if (action === 'Back') await link('My files').click();
+          if (back) await link('My files').click();
           else await page.goBack();
           await heading('My files');
         }
         const root = page.url();
+        const release = Promise.withResolvers();
+        if (redirect) {
+          await page.route('**/__data.json*', async (route) => {
+            await release.promise;
+            await route.fulfill({ json: { type: 'redirect', status: 303, location: '/data' } });
+          }, { times: 1 });
+          if (action === 'Early redirect') {
+            const started = page.waitForRequest('**/__data.json*');
+            await link('Plans 2027').click();
+            await started;
+          }
+        }
         await page.route('**/api/upload/*/1', (route) => route.abort(), { times: 1 });
         await upload(page, name, 12);
         const retry = page.getByRole('button', { name: 'Retry upload' });
         await retry.waitFor();
-        if (action === 'Redirect') {
-          await page.route('**/__data.json*', (route) => route.fulfill({
-            json: { type: 'redirect', status: 303, location: '/data' }
-          }), { times: 1 });
-          await link('Plans 2027').click();
+        if (redirect) {
+          if (action === 'Redirect') await link('Plans 2027').click();
+          release.resolve();
           await page.getByText('Could not open this folder.', { exact: false }).waitFor();
           assert.equal(await page.getByText('Reconnect to open this folder.').count(), 0);
         } else {
+          const delayed = action.startsWith('Delayed');
+          if (delayed) {
+            const started = page.waitForRequest('**/data/__data.json*');
+            await page.route('**/data/__data.json*', async (route) => {
+              await release.promise;
+              await route.abort();
+            }, { times: 1 });
+            await page.evaluate((delta) => history.go(delta), back ? -1 : 1);
+            await started;
+          }
           await context.setOffline(true);
           await page.waitForFunction(() => !navigator.onLine);
-          await page.evaluate((delta) => history.go(delta), action === 'Back' ? -1 : 1);
+          if (delayed) release.resolve();
+          else await page.evaluate((delta) => history.go(delta), back ? -1 : 1);
           await page.getByText('Reconnect to leave My files.').waitFor();
           await page.waitForURL(root);
           await context.setOffline(false);
         }
         assert.equal(page.url(), root);
         assert.equal(await retry.isEnabled(), true);
-        if (action === 'Redirect') {
+        if (redirect) {
           await link('Plans 2027').click();
           await heading('Plans 2027');
         }
         await retry.click();
         await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
-        if (action !== 'Redirect') {
-          if (action === 'Back') await page.goBack();
+        if (!redirect) {
+          if (back) await page.goBack();
           else await page.goForward();
           await heading('Trash');
         }
