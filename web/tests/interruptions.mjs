@@ -11,16 +11,21 @@ try {
   const db = await site.getD1Database('DRIVE_LIBRARY', 'web');
   browser = await (process.argv.includes('--firefox') ? firefox : chromium).launch();
 
+  // The cases share one synthetic library. Sign in once, then isolate each browser context.
+  let storageState;
   async function open(withoutNavigation = false) {
-    const context = await browser.newContext();
+    const context = await browser.newContext({ storageState });
     await context.route('https://static.cloudflareinsights.com/**', (route) => route.abort());
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     if (withoutNavigation) await page.addInitScript(() => Object.defineProperty(window, 'navigation', { value: undefined }));
     await page.goto(origin);
-    await page.getByLabel('Preview key').fill(previewKey);
-    await page.keyboard.press('Enter');
+    if (!storageState) {
+      await page.getByLabel('Preview key').fill(previewKey);
+      await page.keyboard.press('Enter');
+    }
     await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
+    storageState ??= await context.storageState();
     await page.reload({ waitUntil: 'networkidle' });
     return { context, page };
   }
