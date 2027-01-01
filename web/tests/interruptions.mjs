@@ -400,6 +400,8 @@ try {
   }
 
   for (const { destination, direction } of [
+    { destination: 'folder', direction: 'link' },
+    { destination: 'Trash', direction: 'link' },
     { destination: 'folder', direction: 'Back' },
     { destination: 'folder', direction: 'Forward' },
     { destination: 'Trash', direction: 'Back' },
@@ -413,12 +415,15 @@ try {
       const size = 6 * 1024 * 1024;
       try {
         const root = page.url();
-        await page.getByRole('link', { name: trash ? 'Trash and export' : 'Plans 2027', exact: true }).click();
-        await page.getByRole('heading', { name: trash ? 'Trash' : 'Plans 2027', exact: true }).waitFor();
-        if (direction === 'Back') await page.getByRole('link', { name: 'My files', exact: true }).first().click();
-        else await page.goBack();
-        await page.waitForURL(root);
-        await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
+        const link = page.getByRole('link', { name: trash ? 'Trash and export' : 'Plans 2027', exact: true });
+        if (direction !== 'link') {
+          await link.click();
+          await page.getByRole('heading', { name: trash ? 'Trash' : 'Plans 2027', exact: true }).waitFor();
+          if (direction === 'Back') await page.getByRole('link', { name: 'My files', exact: true }).first().click();
+          else await page.goBack();
+          await page.waitForURL(root);
+          await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
+        }
 
         const dataRoute = trash ? '**/data/__data.json*' : '**/__data.json*';
         const started = page.waitForRequest(dataRoute);
@@ -428,7 +433,8 @@ try {
         }, { times: 1 });
         const part = '**/api/upload/*/2';
         await page.route(part, (route) => route.abort());
-        await page.evaluate((delta) => history.go(delta), direction === 'Back' ? -1 : 1);
+        if (direction === 'link') await link.click();
+        else await page.evaluate((delta) => history.go(delta), direction === 'Back' ? -1 : 1);
         await started;
         await upload(page, name, size);
         const retry = page.getByRole('button', { name: 'Retry upload' });

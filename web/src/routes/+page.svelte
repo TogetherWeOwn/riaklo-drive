@@ -35,7 +35,7 @@
   let handledDialogErrorId = $state<string>();
   let dialogError = $state<{ message: string; requestId: string; local?: boolean }>();
   let changeError = $state<ReturnType<typeof lostReply>>();
-  let offlineHistory = $state(false);
+  let blockedDeparture = $state(false);
   let blockedFolder = $state.raw<URL>();
   let folderNavigation: { href: string; resume?: 'goto' | 'popstate' } | undefined;
   let uploadProblem = $state<{ message: string; requestId: string; local: boolean; retryFiles: boolean }>();
@@ -129,7 +129,7 @@
   afterNavigate(() => {
     changeError = undefined;
     blockedFolder = undefined;
-    offlineHistory = false;
+    blockedDeparture = false;
     folderNavigation = undefined;
   });
 
@@ -148,6 +148,7 @@
   }
 
   async function openFolder(url: URL, delta?: number, leaving = false) {
+    const initialAttempt = attempt;
     const navigation: NonNullable<typeof folderNavigation> = { href: url.href };
     folderNavigation = navigation;
     // Let SvelteKit undo a canceled back/forward traversal before replaying it.
@@ -160,8 +161,13 @@
     if (ready === 'redirect' && attempt) return rejectRedirect();
     if (!ready) {
       folderNavigation = undefined;
-      if (leaving) offlineHistory = true;
+      if (leaving) blockedDeparture = true;
       else blockedFolder = url;
+      return;
+    }
+    // A file chosen after a link click takes precedence over leaving My files.
+    if (leaving && !delta && attempt && attempt !== initialAttempt) {
+      folderNavigation = undefined;
       return;
     }
     if (restored) await restored;
@@ -176,7 +182,7 @@
   }
 
   async function checkFolderConnection() {
-    offlineHistory = false;
+    blockedDeparture = false;
     const url = blockedFolder;
     if (!url) return;
     const ready = await folderReady(url);
@@ -191,7 +197,7 @@
       // A file can be selected while a folder link or history traversal is loading.
       const canSelectDuringLoad = (type === 'link' || type === 'popstate')
         && writable && uploads && to.url.search !== page.url.search;
-      if (!attempt && !canSelectDuringLoad) return;
+      if (!attempt && !canSelectDuringLoad && !(type === 'link' && folderNavigation)) return;
       if (shallow || (folderNavigation?.href === to.url.href && folderNavigation.resume === type)) return;
       cancel();
       if (type === 'link' && to.url.href === page.url.href) {
@@ -201,13 +207,18 @@
       void openFolder(to.url, navigation.type === 'popstate' ? navigation.delta : undefined);
       return;
     }
-    // History can also leave My files while the file picker is still available.
+    // A link or history traversal can leave My files while the picker is available.
     const canSelectBeforeLeaving = !willUnload && to && !shallow && writable && uploads;
+    if (type === 'link' && to && canSelectBeforeLeaving && !sending) {
+      cancel();
+      void openFolder(to.url, undefined, true);
+      return;
+    }
     if (navigation.type === 'popstate' && (canSelectBeforeLeaving || (attempt && (sending || canRetry)))) {
       if (!navigator.onLine) {
         cancel();
         folderNavigation = undefined;
-        offlineHistory = true;
+        blockedDeparture = true;
         return;
       }
       if (!willUnload && to && !(folderNavigation?.href === to.url.href && folderNavigation.resume === 'popstate')) {
@@ -556,7 +567,7 @@
 
       {@render uploadNotice()}
       <div role="status">{#if uploadStatus || status}<p class="notice">{uploadStatus || status}</p>{/if}</div>
-      <div role="status">{#if offlineHistory}<p class="notice">Reconnect to leave My files.</p>{:else if blockedFolder}<p class="notice">Reconnect to open this folder.</p>{/if}</div>
+      <div role="status">{#if blockedDeparture}<p class="notice">Reconnect to leave My files.</p>{:else if blockedFolder}<p class="notice">Reconnect to open this folder.</p>{/if}</div>
       <div role="status">
         {#if form && form.action !== 'signIn' && !form.requestId && !changeError}<p class="notice">{form.message}</p>{/if}
       </div>
