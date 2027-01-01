@@ -1,5 +1,6 @@
 // What a member sees when Drive cannot be reached halfway, in a real browser on a local Worker.
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { chromium } from 'playwright';
 import { localSite } from './fixtures/local-site.mjs';
 
@@ -251,63 +252,88 @@ try {
     assert.equal(asked.length, 2);
     await context.close();
   }
+  console.log('An interrupted upload keeps its page and Retry finishes it. A lost reply keeps the page and shows what was saved. Leaving asks first.');
 
-  // Issue #120: a failed folder load must not replace the page that holds the chosen file.
-  for (const phase of ['sending', 'waiting to retry']) {
-    const { context, page } = await open();
-    const folderName = `Offline folder (${phase})`;
-    await page.getByRole('button', { name: 'New folder' }).click();
-    await page.getByLabel('Name', { exact: true }).fill(folderName);
-    await page.getByRole('button', { name: 'Create folder' }).click();
-    const folder = page.getByRole('link', { name: folderName, exact: true });
-    await folder.waitFor();
+  for (const phase of ['sending while online', 'waiting to retry while online', 'online event during an outage']) {
+    await test(`folder navigation preserves the selected file: ${phase}`, async () => {
+      const { context, page } = await open();
+      const sending = phase === 'sending while online';
+      const offlineEvent = phase === 'online event during an outage';
+      const part = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      let unreachable = true;
+      const size = 6 * 1024 * 1024;
+      const name = `${phase}.txt`;
+      try {
+        await page.route('**/api/upload/*/2', async (route) => {
+          part.resolve();
+          if (sending) await release.promise;
+          await route.abort();
+        }, { times: 1 });
+        await page.route((url) => url.origin === origin && ['/', '/__data.json', '/health'].includes(url.pathname), (route) => {
+          // A HEAD request can succeed even when SvelteKit cannot load the folder data.
+          if (!unreachable || (sending && route.request().method() === 'HEAD')) return route.continue();
+          return route.abort();
+        });
+        await upload(page, name, size);
+        await part.promise;
+        const progress = page.getByRole('progressbar', { name: `Uploading ${name}` });
+        const retry = page.getByRole('button', { name: 'Retry upload' });
+        await (sending ? progress : retry).waitFor();
+        if (offlineEvent) await context.setOffline(true);
+        assert.equal(await page.evaluate(() => navigator.onLine), !offlineEvent);
 
-    const size = 6 * 1024 * 1024;
-    const name = `Offline upload (${phase}).txt`;
-    const failPart = Promise.withResolvers();
-    const partUrl = '**/api/upload/*/2';
-    await page.route(partUrl, async (route) => {
-      await failPart.promise;
-      await route.abort();
-    }, { times: 1 });
-    const lastPart = page.waitForRequest(partUrl);
-    await upload(page, name, size);
-    await lastPart;
+        const startUrl = page.url();
+        const heading = page.getByRole('heading', { name: 'My files', exact: true });
+        const folder = page.getByRole('link', { name: 'Plans 2027', exact: true });
+        const notice = page.getByText('Reconnect to open this folder.', { exact: true });
+        const outcome = Promise.race([
+          notice.waitFor().then(() => 'stayed on My files'),
+          page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame()).then(() => 'left My files')
+        ]);
+        await folder.click();
+        assert.equal(await outcome, 'stayed on My files');
+        assert.equal(page.url(), startUrl);
+        assert.equal(await heading.isVisible(), true);
+        assert.equal(await (sending ? progress : retry).isVisible(), true);
 
-    await context.setOffline(true);
-    await page.waitForFunction(() => !navigator.onLine);
-    const retry = page.getByRole('button', { name: 'Retry upload' });
-    if (phase === 'waiting to retry') {
-      failPart.resolve();
-      await retry.waitFor();
-    } else {
-      await page.getByRole('progressbar', { name: `Uploading ${name}` }).waitFor();
-    }
+        if (offlineEvent) {
+          await context.setOffline(false);
+          await page.waitForFunction(() => navigator.onLine);
+          await page.waitForLoadState('networkidle');
+          assert.equal(await notice.isVisible(), true, 'an online event must keep the notice while Drive is unreachable');
+          await context.setOffline(true);
+          unreachable = false;
+          await context.setOffline(false);
+          await notice.waitFor({ state: 'hidden' });
+          assert.equal(page.url(), startUrl, 'reconnecting does not open the folder automatically');
+        } else {
+          unreachable = false;
+        }
 
-    const notice = page.getByRole('status').filter({ hasText: 'Reconnect to open this folder.' });
-    const outcome = Promise.race([
-      notice.waitFor().then(() => 'stayed on My files'),
-      page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame()).then((frame) => `navigated to ${frame.url()}`)
-    ]);
-    try {
-      const [result] = await Promise.all([outcome, folder.click()]);
-      assert.equal(result, 'stayed on My files', `Offline folder click while ${phase}`);
-      await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
-    } finally {
-      failPart.resolve();
-    }
-    await retry.waitFor();
-
-    await context.setOffline(false);
-    await notice.waitFor({ state: 'hidden' });
-    await retry.click();
-    await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
-    const { results } = await db.prepare('SELECT size, pending_size AS pending FROM drive_entries WHERE name = ?').bind(name).all();
-    assert.deepEqual(results, [{ size, pending: null }]);
-    await context.close();
+        await folder.click();
+        const folderHeading = page.getByRole('heading', { name: 'Plans 2027', exact: true });
+        await folderHeading.waitFor();
+        await notice.waitFor({ state: 'hidden' });
+        if (sending) {
+          await page.goBack();
+          await heading.waitFor();
+          await page.goForward();
+          await folderHeading.waitFor();
+          assert.equal(await progress.isVisible(), true);
+        }
+        release.resolve();
+        await retry.click();
+        await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
+        const { results } = await db.prepare('SELECT size, pending_size AS pending FROM drive_entries WHERE name = ?').bind(name).all();
+        assert.deepEqual(results, [{ size, pending: null }]);
+      } finally {
+        release.resolve();
+        await context.close();
+      }
+    });
   }
 } finally {
   await browser?.close();
   await site.dispose();
 }
-console.log('An interrupted upload keeps its page and Retry finishes it. A lost reply keeps the page and shows what was saved. Leaving asks first.');
