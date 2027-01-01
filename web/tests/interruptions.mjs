@@ -1,5 +1,6 @@
 // What a member sees when Drive cannot be reached halfway, in a real browser on a local Worker.
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { chromium } from 'playwright';
 import { localSite } from './fixtures/local-site.mjs';
 
@@ -13,7 +14,7 @@ try {
 
   async function open() {
     const context = await browser.newContext();
-    await context.route('https://static.cloudflareinsights.com/**', (route) => route.abort());
+    await context.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(origin);
@@ -207,49 +208,6 @@ try {
     await context.close();
   }
 
-  // An offline folder click must leave the file selected so the upload can be retried.
-  {
-    const { context, page } = await open();
-    const part = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    await page.route('**/api/upload/*/2', async (route) => {
-      part.resolve();
-      await release.promise;
-      await route.abort();
-    }, { times: 1 });
-    const name = 'Offline folder.txt';
-    const size = 6 * 1024 * 1024;
-    await upload(page, name, size);
-    await part.promise;
-    await context.setOffline(true);
-    await page.getByRole('link', { name: 'Plans 2027', exact: true }).click();
-    await page.getByText('Reconnect to open this folder.').waitFor();
-    assert.equal(new URL(page.url()).searchParams.has('folder'), false);
-    release.resolve();
-    await page.getByRole('alert').filter({ hasText: 'Select Retry upload to continue.' }).waitFor();
-    await context.setOffline(false);
-    await page.getByRole('button', { name: 'Retry upload' }).click();
-    await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
-    await page.getByRole('link', { name: `Download ${name}` }).waitFor();
-    const stored = await db.prepare('SELECT size FROM drive_entries WHERE name = ? AND pending_size IS NULL')
-      .bind(name).first('size');
-    assert.equal(stored, size);
-    await context.close();
-  }
-
-  async function holdReply(page, pattern) {
-    const waiting = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    await page.route(pattern, async (route) => {
-      const response = await route.fetch();
-      assert.equal(response.status(), 200);
-      waiting.resolve();
-      await release.promise;
-      await route.fulfill({ response });
-    }, { times: 1 });
-    return { waiting: waiting.promise, release: release.resolve };
-  }
-
   // A discard can succeed before a different file is selected, but reply after the connection drops.
   {
     const { context, page } = await open();
@@ -258,15 +216,24 @@ try {
     await upload(page, 'Abandoned.txt', 10);
     await retry.waitFor();
     await page.reload({ waitUntil: 'networkidle' });
-    const discard = await holdReply(page, '**/?/discard*');
+    const held = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route('**/?/discard*', async (route) => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      held.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
     const old = page.getByRole('button', { name: 'Discard upload Abandoned.txt' });
     await old.click();
-    await discard.waiting;
+    await held.promise;
     const name = 'Keep selected.txt';
     await upload(page, name, 12);
     await retry.waitFor();
     await context.setOffline(true);
-    discard.release();
+    await page.waitForFunction(() => !navigator.onLine);
+    release.resolve();
     await page.getByText('Upload discarded.', { exact: true }).waitFor();
     await old.waitFor({ state: 'detached' });
     assert.equal(await retry.isEnabled(), true);
@@ -275,128 +242,6 @@ try {
     await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
     await page.getByRole('link', { name: `Download ${name}` }).waitFor();
     await old.waitFor({ state: 'detached' });
-    await context.close();
-  }
-
-  // SvelteKit skips beforeNavigate for a second link while the first folder is still loading.
-  {
-    const { context, page } = await open();
-    const name = 'Overlapping folders.txt';
-    await page.route('**/api/upload/*/1', (route) => route.abort(), { times: 1 });
-    await upload(page, name, 12);
-    const retry = page.getByRole('button', { name: 'Retry upload' });
-    await retry.waitFor();
-    const first = await holdReply(page, '**/__data.json*');
-    await page.getByRole('link', { name: 'Plans 2027', exact: true }).click();
-    await first.waiting;
-    await context.setOffline(true);
-    const second = page.getByRole('link', { name: 'After a lost reply', exact: true });
-    await second.press('Enter');
-    await page.getByText('Reconnect to open this folder.').waitFor();
-    await second.click();
-    first.release();
-    await page.getByRole('heading', { name: 'Plans 2027', exact: true }).waitFor();
-    assert.equal(await retry.isEnabled(), true);
-    await context.setOffline(false);
-    await retry.press('Enter');
-    await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
-    await page.getByRole('navigation', { name: 'Folder path' }).getByRole('link', { name: 'My files' }).click();
-    await page.getByRole('link', { name: `Download ${name}` }).waitFor();
-    await context.close();
-  }
-
-  // Back and Forward also skip beforeNavigate while a folder response is outstanding.
-  for (const direction of ['Back', 'Forward']) {
-    const { context, page } = await open();
-    const asked = [];
-    page.on('dialog', async (dialog) => {
-      asked.push(dialog.type());
-      await dialog.dismiss();
-    });
-    const link = (name) => page.getByRole('link', { name, exact: true });
-    const opened = (name) => page.getByRole('heading', { name, exact: true }).waitFor();
-    if (direction === 'Back') {
-      for (const name of ['Alpha', 'Beta']) {
-        await page.getByRole('button', { name: 'New folder' }).click();
-        await page.getByLabel('Name', { exact: true }).fill(name);
-        await page.getByRole('button', { name: 'Create folder' }).click();
-        await link(name).waitFor();
-      }
-    }
-    await link('Beta').click();
-    await opened('Beta');
-    if (direction === 'Back') {
-      await page.getByRole('navigation', { name: 'Folder path' }).getByRole('link', { name: 'My files' }).click();
-    } else {
-      await page.goBack();
-    }
-    await opened('My files');
-    const root = page.url();
-    const entry = () => page.evaluate(() => navigation.currentEntry.key);
-    const original = await entry();
-    const part = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    const parts = [];
-    await page.route('**/api/upload/*/*', async (route) => {
-      parts.push(route.request().url().split('/').at(-1));
-      if (parts.length !== 2) return route.continue();
-      part.resolve();
-      await release.promise;
-      await route.abort();
-    });
-    const name = `Offline ${direction}.txt`;
-    const size = 6 * 1024 * 1024;
-    await upload(page, name, size);
-    await part.promise;
-    const progress = page.getByRole('progressbar', { name: `Uploading ${name}` });
-    assert.equal(await progress.evaluate((bar) => bar.value), 5 * 1024 * 1024);
-    const alpha = await holdReply(page, '**/__data.json*');
-    await link('Alpha').click();
-    await alpha.waiting;
-    await context.setOffline(true);
-    const notice = page.getByText('Reconnect to open this folder.');
-    if (direction === 'Forward') {
-      await page.goForward();
-      await notice.waitFor();
-      await page.waitForURL(root);
-      assert.equal(await progress.isVisible(), true);
-    }
-    release.resolve();
-    const retry = page.getByRole('button', { name: 'Retry upload' });
-    await retry.waitFor();
-    await link('Beta').press('Enter');
-    await notice.waitFor();
-    for (let i = 0; i < 2; i++) {
-      if (direction === 'Back') await page.goBack();
-      else await page.goForward();
-      await page.waitForURL(root);
-      assert.equal(await entry(), original);
-      assert.equal(await retry.isEnabled(), true);
-    }
-
-    if (direction === 'Back') {
-      alpha.release();
-      await opened('Alpha');
-      await context.setOffline(false);
-    } else {
-      await context.setOffline(false);
-      await notice.waitFor({ state: 'hidden' });
-      await page.goForward();
-      await opened('Beta');
-      alpha.release();
-    }
-    await retry.press('Enter');
-    await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
-    assert.deepEqual(parts, ['1', '2', '2']);
-    const { results } = await db.prepare('SELECT size, pending_size FROM drive_entries WHERE name = ?').bind(name).all();
-    assert.deepEqual(results, [{ size, pending_size: null }]);
-    await page.goBack();
-    await opened('My files');
-    assert.equal(await entry(), original);
-    await link(`Download ${name}`).waitFor();
-    await page.goForward();
-    await opened(direction === 'Back' ? 'Alpha' : 'Beta');
-    assert.deepEqual(asked, []);
     await context.close();
   }
 
@@ -442,18 +287,114 @@ try {
     await trash.click();
     await page.getByRole('heading', { name: 'Trash', exact: true }).waitFor();
     assert.equal(asked.length, 2);
-
-    // The failed attempt belonged to the old page. With a listing supplied by the
-    // local fixture, offline history must work again after that page unmounts.
-    await page.route('**/__data.json*', async (route) => route.fulfill({ response: await route.fetch() }));
-    await context.setOffline(true);
-    await page.evaluate(() => history.go(-2));
-    await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
-    assert.equal(await page.getByRole('button', { name: 'Retry upload' }).count(), 0);
     await context.close();
+  }
+  console.log('An interrupted upload keeps its page and Retry finishes it. A lost reply keeps the page and shows what was saved. Leaving asks first.');
+
+  for (const phase of ['sending while online', 'waiting to retry while online', 'online event during an outage', 'going offline while sending']) {
+    await test(`folder navigation preserves the selected file: ${phase}`, async () => {
+      const { context, page } = await open();
+      const sending = phase === 'sending while online' || phase === 'going offline while sending';
+      const offlineEvent = phase === 'online event during an outage' || phase === 'going offline while sending';
+      const part = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      let unreachable = true;
+      const size = 6 * 1024 * 1024;
+      const name = `${phase}.txt`;
+      try {
+        await page.route('**/api/upload/*/2', async (route) => {
+          part.resolve();
+          if (sending) await release.promise;
+          await route.abort();
+        }, { times: 1 });
+        await page.route((url) => url.origin === origin && ['/', '/__data.json', '/health'].includes(url.pathname), (route) => {
+          // A HEAD request can succeed even when SvelteKit cannot load the folder data.
+          if (!unreachable || (sending && route.request().method() === 'HEAD')) return route.continue();
+          return route.abort();
+        });
+        await upload(page, name, size);
+        await part.promise;
+        const progress = page.getByRole('progressbar', { name: `Uploading ${name}` });
+        const retry = page.getByRole('button', { name: 'Retry upload' });
+        await (sending ? progress : retry).waitFor();
+        if (offlineEvent) await context.setOffline(true);
+        assert.equal(await page.evaluate(() => navigator.onLine), !offlineEvent);
+
+        const startUrl = page.url();
+        const heading = page.getByRole('heading', { name: 'My files', exact: true });
+        const folder = page.getByRole('link', { name: 'Plans 2027', exact: true });
+        const notice = page.getByText('Reconnect to open this folder.', { exact: true });
+        const outcome = Promise.race([
+          notice.waitFor().then(() => 'stayed on My files'),
+          page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame()).then(() => 'left My files')
+        ]);
+        await folder.click();
+        assert.equal(await outcome, 'stayed on My files');
+        assert.equal(page.url(), startUrl);
+        assert.equal(await heading.isVisible(), true);
+        assert.equal(await (sending ? progress : retry).isVisible(), true);
+
+        if (offlineEvent) {
+          const historyLength = await page.evaluate(() => history.length);
+          await page.getByRole('link', { name: 'My files', exact: true }).first().click();
+          await page.waitForLoadState('networkidle');
+          assert.equal(await page.evaluate(() => history.length), historyLength);
+          assert.equal(await notice.isVisible(), true);
+          const failedProbe = page.waitForEvent('requestfailed', (request) => new URL(request.url()).pathname === '/__data.json');
+          await context.setOffline(false);
+          await failedProbe;
+          assert.equal(await notice.isVisible(), true, 'an online event must keep the notice while Drive is unreachable');
+          await context.setOffline(true);
+          unreachable = false;
+          await context.setOffline(false);
+          await notice.waitFor({ state: 'hidden' });
+          assert.equal(page.url(), startUrl, 'reconnecting does not open the folder automatically');
+        } else {
+          unreachable = false;
+          // A newer choice of My files must win over the delayed folder response.
+          const delayed = Promise.withResolvers();
+          const request = page.waitForRequest('**/__data.json*');
+          await page.route('**/__data.json*', async (route) => {
+            await delayed.promise;
+            await route.continue();
+          }, { times: 1 });
+          await folder.click();
+          const lookup = await request;
+          const home = page.getByRole('link', { name: 'My files', exact: true }).first();
+          await home.click();
+          await home.click();
+          const finished = page.waitForEvent('requestfinished', (request) => request === lookup);
+          delayed.resolve();
+          await finished;
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(page.url(), startUrl);
+          assert.equal(await heading.isVisible(), true);
+          assert.equal(await (sending ? progress : retry).isVisible(), true);
+        }
+
+        await folder.click();
+        const folderHeading = page.getByRole('heading', { name: 'Plans 2027', exact: true });
+        await folderHeading.waitFor();
+        await notice.waitFor({ state: 'hidden' });
+        if (sending) {
+          await page.goBack();
+          await heading.waitFor();
+          await page.goForward();
+          await folderHeading.waitFor();
+          assert.equal(await progress.isVisible(), true);
+        }
+        release.resolve();
+        await retry.click();
+        await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
+        const { results } = await db.prepare('SELECT size, pending_size AS pending FROM drive_entries WHERE name = ?').bind(name).all();
+        assert.deepEqual(results, [{ size, pending: null }]);
+      } finally {
+        release.resolve();
+        await context.close();
+      }
+    });
   }
 } finally {
   await browser?.close();
   await site.dispose();
 }
-console.log('An interrupted upload keeps its page and Retry finishes it. A lost reply keeps the page and shows what was saved. Leaving asks first.');

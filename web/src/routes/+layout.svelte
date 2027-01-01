@@ -2,16 +2,11 @@
   import { page } from '$app/state';
   import Shell from 'suite-web-shell/Shell.svelte';
   import SupportLinks from '#lib/SupportLinks.svelte';
-  import { setFolderHistory } from '#lib/folder-history.ts';
   import '../app.css';
   import type { LayoutProps } from './$types';
 
   let { data, children }: LayoutProps = $props();
-  // Register before the router starts, even when My files mounts again after another page.
-  const folderHistory = setFolderHistory({});
 </script>
-
-<svelte:window onpopstate={(event) => folderHistory.guard?.(event)} />
 
 {#snippet footer()}<SupportLinks />{/snippet}
 

@@ -3,6 +3,7 @@
 // is the `stored` profile, which keeps small synthetic files byte for byte so a real
 // browser can open them. Only the view proof test site sets it, never a real site.
 import { DurableObject } from 'cloudflare:workers';
+import { AwsV4Signer } from 'aws4fetch';
 
 const FIRST_PART_BYTES = 5 * 1024 * 1024;
 const STORED_LIMIT = 1.5 * 1024 * 1024;
@@ -17,6 +18,43 @@ function xml(status, body) {
 
 function s3error(status, code) {
   return xml(status, `<Error><Code>${code}</Code><Message>Fixture response</Message></Error>`);
+}
+
+async function signedNoStore(request, env) {
+  if (!env.MOCK_ACCESS_ID || !env.MOCK_SECRET_KEY || request.headers.get('cache-control') !== 'no-store') return false;
+  const url = new URL(request.url);
+  const query = request.method === 'GET';
+  const authorization = request.headers.get('authorization');
+  const header = /^AWS4-HMAC-SHA256 Credential=([^,]+), SignedHeaders=([^,]+), Signature=([a-f0-9]{64})$/.exec(authorization ?? '');
+  const credential = query ? url.searchParams.get('X-Amz-Credential') : header?.[1];
+  const signedHeaders = query ? url.searchParams.get('X-Amz-SignedHeaders') : header?.[2];
+  const signature = query ? url.searchParams.get('X-Amz-Signature') : header?.[3];
+  const datetime = query ? url.searchParams.get('X-Amz-Date') : request.headers.get('x-amz-date');
+  if (!datetime || !/^\d{8}T\d{6}Z$/.test(datetime) ||
+      credential !== `${env.MOCK_ACCESS_ID}/${datetime.slice(0, 8)}/test/s3/aws4_request` ||
+      !signedHeaders || !/^[a-z0-9-]+(?:;[a-z0-9-]+)*$/.test(signedHeaders) || !signature) return false;
+  if (query && (authorization || url.searchParams.get('X-Amz-Algorithm') !== 'AWS4-HMAC-SHA256' ||
+      url.searchParams.get('X-Amz-Expires') !== '60')) return false;
+  const signedAt = Date.parse(datetime.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z'));
+  const age = Date.now() - signedAt;
+  if (!Number.isFinite(age) || age < -900_000 || age > (query ? 60_000 : 900_000)) return false;
+  const names = signedHeaders.split(';');
+  if (!names.includes('cache-control') || !names.includes('host')) return false;
+  const headers = new Headers();
+  for (const name of names) {
+    if (name === 'host') continue;
+    const value = request.headers.get(name);
+    if (value === null) return false;
+    headers.set(name, value);
+  }
+  // Re-sign only the headers named in the fixture request. Range can be unsigned.
+  url.searchParams.delete('X-Amz-Signature');
+  const signer = new AwsV4Signer({
+    url, method: request.method, headers, datetime, service: 's3', region: 'test',
+    accessKeyId: env.MOCK_ACCESS_ID, secretAccessKey: env.MOCK_SECRET_KEY,
+    signQuery: query, allHeaders: true
+  });
+  return signer.signedHeaders === signedHeaders && await signer.signature() === signature;
 }
 
 export class Fixture extends DurableObject {
@@ -108,6 +146,7 @@ export class Fixture extends DurableObject {
     }
     if (request.method === 'PUT' && request.headers.get('x-amz-content-sha256') ===
       'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855') {
+      if ((await request.arrayBuffer()).byteLength !== 0) return s3error(400, 'XAmzContentSHA256Mismatch');
       await this.ctx.storage.put('object', []);
       return new Response(null);
     }
@@ -178,17 +217,7 @@ export default {
     const prefix = '/drive-fixtures/lanes/' + (env.MOCK_LANE ?? 'drivetransfers') + '/';
     const key = pathname.slice(prefix.length);
     if (!pathname.startsWith(prefix) || !/^[a-f0-9-]{36}$/.test(key)) return s3error(404, 'NoSuchKey');
-    const credential = request.method === 'GET'
-      ? searchParams.get('X-Amz-Credential')?.split('/')[0]
-      : /(?:^| )Credential=([^/]+)\//.exec(request.headers.get('authorization') ?? '')?.[1];
-    if (!env.MOCK_ACCESS_ID || credential !== env.MOCK_ACCESS_ID) return s3error(403, 'AccessDenied');
-    // Core's own tests verify the signer. Here a GET must exercise query
-    // authentication and carry a short expiry, never header authentication.
-    if (request.method === 'GET' && (
-      searchParams.get('X-Amz-Algorithm') !== 'AWS4-HMAC-SHA256' ||
-      searchParams.get('X-Amz-Expires') !== '60' ||
-      !/^[a-f0-9]{64}$/.test(searchParams.get('X-Amz-Signature') ?? '')
-    )) return s3error(403, 'AccessDenied');
+    if (!await signedNoStore(request, env)) return s3error(403, 'AccessDenied');
     if (env.MOCK_BETA_FAILURES === 'true') {
       const failures = env.FIXTURES.getByName('failure-fixtures');
       if (request.method === 'POST' && searchParams.has('uploads') && await failures.failOnce('start')) {

@@ -2,8 +2,7 @@
   import { enhance, type SubmitFunction } from '$app/forms';
   import { navigating, page } from '$app/state';
   import { tick } from 'svelte';
-  import { getFolderHistory } from '#lib/folder-history.ts';
-  import { afterNavigate, beforeNavigate, invalidateAll } from '$app/navigation';
+  import { afterNavigate, beforeNavigate, goto, invalidateAll, preloadData } from '$app/navigation';
   import type { Entry, Quota, UploadInput } from '#lib/drive.ts';
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '#lib/upload.ts';
   import { lostReply, refreshIfReachable } from '#lib/lost-reply.ts';
@@ -36,7 +35,8 @@
   let handledDialogErrorId = $state<string>();
   let dialogError = $state<{ message: string; requestId: string; local?: boolean }>();
   let changeError = $state<ReturnType<typeof lostReply>>();
-  let folderOffline = $state(false);
+  let blockedFolder = $state.raw<URL>();
+  let folderNavigation: { href: string; resume?: 'goto' | 'popstate' } | undefined;
   let uploadProblem = $state<{ message: string; requestId: string; local: boolean; retryFiles: boolean }>();
   const sending = $derived(transfer === 'uploading' || transfer === 'retrying');
   const listing = $derived(data.workspace?.listing);
@@ -80,15 +80,6 @@
     dialog?.showModal();
   }
 
-  function offlineUpload() {
-    return attempt && (sending || canRetry) && !navigator.onLine;
-  }
-
-  // A reply can arrive after another file was selected. Apply it in place until the listing can refresh.
-  function offlineOptions() {
-    return offlineUpload() ? { refreshAll: false, navigate: false } : undefined;
-  }
-
   const submitEdit: SubmitFunction = () => {
     submitting = true;
     return async ({ result, update }) => {
@@ -102,7 +93,7 @@
           handledDialogErrorId = result.data.requestId;
           dialogError = { message: result.data.message, requestId: result.data.requestId };
         }
-        await update({ reset: false, ...offlineOptions() });
+        await update({ reset: false });
         if (result.type === 'success' || result.type === 'redirect') {
           changeError = undefined;
           dialog?.close();
@@ -120,12 +111,13 @@
       if (result.type === 'error') {
         changeError = lostReply(result.error);
         await refreshIfReachable();
+      } else if (result.type === 'success' && result.data?.action === 'discard' &&
+        attempt && (sending || canRetry) && !navigator.onLine) {
+        // Refreshing offline would unload the file selected while the discard was pending.
+        pendingUploads = pendingUploads.filter((pending) => pending.id !== formData.get('id'));
+        await update({ refreshAll: false, navigate: false });
       } else {
-        const options = offlineOptions();
-        if (options && result.type === 'success' && result.data?.action === 'discard') {
-          pendingUploads = pendingUploads.filter((pending) => pending.id !== formData.get('id'));
-        }
-        await update(options);
+        await update();
       }
       if ((result.type === 'success' || result.type === 'error') && hadFocus && !submitter?.isConnected && document.activeElement === document.body) {
         heading?.focus();
@@ -135,42 +127,56 @@
 
   afterNavigate(() => {
     changeError = undefined;
-    folderOffline = false;
+    blockedFolder = undefined;
+    folderNavigation = undefined;
   });
 
-  // SvelteKit skips beforeNavigate during an earlier navigation.
-  function guardFolder(event: MouseEvent) {
-    if (!navigating.to || !offlineUpload() || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    const link = event.target instanceof Element && event.target.closest('a');
-    if (link && link.origin === location.origin && link.pathname === '/' && !link.hash && !link.target) {
-      folderOffline = true;
-      event.preventDefault();
+  async function folderReady(url: URL) {
+    const result = await preloadData(url.href).catch(() => undefined);
+    return result?.type === 'loaded' && result.status < 400;
+  }
+
+  async function openFolder(url: URL, delta?: number) {
+    const navigation: NonNullable<typeof folderNavigation> = { href: url.href };
+    folderNavigation = navigation;
+    // Let SvelteKit undo a canceled back/forward traversal before replaying it.
+    const restored = delta ? new Promise<void>((resolve) => {
+      window.addEventListener('popstate', () => resolve(), { once: true });
+    }) : undefined;
+    // A preload failure stays on this page. On success the router uses the preloaded data.
+    const ready = await folderReady(url);
+    if (folderNavigation !== navigation) return;
+    if (!ready) {
+      folderNavigation = undefined;
+      blockedFolder = url;
+      return;
+    }
+    if (restored) await restored;
+    if (folderNavigation !== navigation) return;
+    if (delta) {
+      navigation.resume = 'popstate';
+      history.go(delta);
+    } else {
+      navigation.resume = 'goto';
+      await goto(url);
     }
   }
 
-  // Back and Forward have already moved by popstate. Restore the exact entry before
-  // the router can start an offline load, and let the return trip pass through.
-  const folderHistory = getFolderHistory();
-  $effect(() => {
-    if (!navigating.to || !attempt) return;
-    const entry = window.navigation?.currentEntry;
-    if (!entry) return;
-    folderHistory.guard = (event) => {
-      if (!offlineUpload() || location.pathname !== '/' || navigation.currentEntry?.key === entry.key) return;
-      event.stopImmediatePropagation();
-      folderOffline = true;
-      navigation.traverseTo(entry.key);
-    };
-    return () => { delete folderHistory.guard; };
-  });
+  async function checkFolderConnection() {
+    const url = blockedFolder;
+    if (url && await folderReady(url) && blockedFolder === url) blockedFolder = undefined;
+  }
 
-  // An upload shows its progress and errors only on this page. Opening another folder keeps the page.
-  beforeNavigate(({ type, to, willUnload, cancel }) => {
+  beforeNavigate((navigation) => {
+    const { type, to, willUnload, shallow, cancel } = navigation;
     if (!willUnload && to?.route.id === '/') {
-      if (offlineUpload()) {
-        folderOffline = true;
-        cancel();
+      if (!attempt || shallow || (folderNavigation?.href === to.url.href && folderNavigation.resume === type)) return;
+      cancel();
+      if (type === 'link' && to.url.href === page.url.href) {
+        folderNavigation = undefined;
+        return;
       }
+      void openFolder(to.url, navigation.type === 'popstate' ? navigation.delta : undefined);
       return;
     }
     if (!sending) return;
@@ -358,7 +364,7 @@
   }
 </script>
 
-<svelte:window onclickcapture={guardFolder} ononline={() => { folderOffline = false; }} />
+<svelte:window ononline={checkFolderConnection} />
 
 <svelte:head>
   <title>{data.appName ? `${listing ? title + ' · ' : ''}${data.appName}` : title}</title>
@@ -507,8 +513,8 @@
       {/if}
 
       {@render uploadNotice()}
-      <div role="status">{#if folderOffline}<p class="notice">Reconnect to open this folder.</p>{/if}</div>
       <div role="status">{#if uploadStatus || status}<p class="notice">{uploadStatus || status}</p>{/if}</div>
+      <div role="status">{#if blockedFolder}<p class="notice">Reconnect to open this folder.</p>{/if}</div>
       <div role="status">
         {#if form && form.action !== 'signIn' && !form.requestId && !changeError}<p class="notice">{form.message}</p>{/if}
       </div>

@@ -126,8 +126,9 @@ def prove(temp, resources):
         resources.append((f"{worker}?force=true", f"{worker}/settings"))
         deploy(temp, role, config, secrets)
 
-    deploy_worker("s3", mock, {"MOCK_ACCESS_ID": access})
-    deploy_worker("api", api, {"KOFRA_ACCESS_KEY_ID": access, "KOFRA_SECRET_ACCESS_KEY": uuid.uuid4().hex})
+    storage_secret = uuid.uuid4().hex
+    deploy_worker("s3", mock, {"MOCK_ACCESS_ID": access, "MOCK_SECRET_KEY": storage_secret})
+    deploy_worker("api", api, {"KOFRA_ACCESS_KEY_ID": access, "KOFRA_SECRET_ACCESS_KEY": storage_secret})
     web_config = write_json(temp / "database.json", web)
     run("npx", "--no-install", "wrangler", "d1", "migrations", "apply", "DRIVE_LIBRARY", "--remote",
         "--config", web_config)

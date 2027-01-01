@@ -35,7 +35,8 @@ def deploy_drive(site, core, sha):
     mock["main"] = str(MOCK / mock["main"])
     mock["vars"] = {"MOCK_LANE": site.lane}
     access_id = secrets.token_hex(16)
-    site.deploy("s3", mock, {"MOCK_ACCESS_ID": access_id})
+    storage_secret = secrets.token_hex(32)
+    site.deploy("s3", mock, {"MOCK_ACCESS_ID": access_id, "MOCK_SECRET_KEY": storage_secret})
 
     api_base = config(API / "wrangler.toml")
     api = api_base["env"]["transfers"]
@@ -43,7 +44,7 @@ def deploy_drive(site, core, sha):
     api.update(main=str(API / api_base["main"]), compatibility_date=api_base["compatibility_date"])
     api["vars"].update(GIT_SHA=sha, KOFRA_S3_PREFIX=f"lanes/{site.lane}",
                        KOFRA_BUCKET="drive-fixtures", KOFRA_REGION="test", KOFRA_ENDPOINT=site.origin("s3"))
-    site.deploy("api", api, {"KOFRA_ACCESS_KEY_ID": access_id, "KOFRA_SECRET_ACCESS_KEY": secrets.token_hex(32)},
+    site.deploy("api", api, {"KOFRA_ACCESS_KEY_ID": access_id, "KOFRA_SECRET_ACCESS_KEY": storage_secret},
                 wasm=True, public=False)
 
     web_base = config(WEB / "wrangler.toml")
