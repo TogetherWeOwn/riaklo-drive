@@ -13,7 +13,7 @@ try {
 
   async function open() {
     const context = await browser.newContext();
-    await context.route('https://static.cloudflareinsights.com/**', (route) => route.abort());
+    await context.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(origin);
@@ -249,6 +249,61 @@ try {
     await trash.click();
     await page.getByRole('heading', { name: 'Trash', exact: true }).waitFor();
     assert.equal(asked.length, 2);
+    await context.close();
+  }
+
+  // Issue #120: a failed folder load must not replace the page that holds the chosen file.
+  for (const phase of ['sending', 'waiting to retry']) {
+    const { context, page } = await open();
+    const folderName = `Offline folder (${phase})`;
+    await page.getByRole('button', { name: 'New folder' }).click();
+    await page.getByLabel('Name', { exact: true }).fill(folderName);
+    await page.getByRole('button', { name: 'Create folder' }).click();
+    const folder = page.getByRole('link', { name: folderName, exact: true });
+    await folder.waitFor();
+
+    const size = 6 * 1024 * 1024;
+    const name = `Offline upload (${phase}).txt`;
+    const failPart = Promise.withResolvers();
+    const partUrl = '**/api/upload/*/2';
+    await page.route(partUrl, async (route) => {
+      await failPart.promise;
+      await route.abort();
+    }, { times: 1 });
+    const lastPart = page.waitForRequest(partUrl);
+    await upload(page, name, size);
+    await lastPart;
+
+    await context.setOffline(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    const retry = page.getByRole('button', { name: 'Retry upload' });
+    if (phase === 'waiting to retry') {
+      failPart.resolve();
+      await retry.waitFor();
+    } else {
+      await page.getByRole('progressbar', { name: `Uploading ${name}` }).waitFor();
+    }
+
+    const notice = page.getByRole('status').filter({ hasText: 'Reconnect to open this folder.' });
+    const outcome = Promise.race([
+      notice.waitFor().then(() => 'stayed on My files'),
+      page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame()).then((frame) => `navigated to ${frame.url()}`)
+    ]);
+    try {
+      const [result] = await Promise.all([outcome, folder.click()]);
+      assert.equal(result, 'stayed on My files', `Offline folder click while ${phase}`);
+      await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
+    } finally {
+      failPart.resolve();
+    }
+    await retry.waitFor();
+
+    await context.setOffline(false);
+    await notice.waitFor({ state: 'hidden' });
+    await retry.click();
+    await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
+    const { results } = await db.prepare('SELECT size, pending_size AS pending FROM drive_entries WHERE name = ?').bind(name).all();
+    assert.deepEqual(results, [{ size, pending: null }]);
     await context.close();
   }
 } finally {

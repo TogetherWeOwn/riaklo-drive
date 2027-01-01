@@ -35,6 +35,7 @@
   let handledDialogErrorId = $state<string>();
   let dialogError = $state<{ message: string; requestId: string; local?: boolean }>();
   let changeError = $state<ReturnType<typeof lostReply>>();
+  let folderOffline = $state(false);
   let uploadProblem = $state<{ message: string; requestId: string; local: boolean; retryFiles: boolean }>();
   const sending = $derived(transfer === 'uploading' || transfer === 'retrying');
   const listing = $derived(data.workspace?.listing);
@@ -119,9 +120,16 @@
 
   afterNavigate(() => { changeError = undefined; });
 
-  // An upload shows its progress and errors only on this page. Opening another folder keeps the page.
+  // Loading a folder offline can replace this page and lose the selected file.
   beforeNavigate(({ type, to, willUnload, cancel }) => {
-    if (!sending || (!willUnload && to?.route.id === '/')) return;
+    if (!willUnload && to?.route.id === '/') {
+      if (attempt && !navigator.onLine) {
+        cancel();
+        folderOffline = true;
+      }
+      return;
+    }
+    if (!sending) return;
     // On 'leave' the browser asks with its own words.
     if (type === 'leave' || !confirm(`${attempt?.file.name} is still uploading. If you leave this page, Drive cannot tell you if the upload fails. Leave this page?`)) {
       cancel();
@@ -306,6 +314,8 @@
   }
 </script>
 
+<svelte:window ononline={() => { folderOffline = false; }} />
+
 <svelte:head>
   <title>{data.appName ? `${listing ? title + ' · ' : ''}${data.appName}` : title}</title>
 </svelte:head>
@@ -453,7 +463,10 @@
       {/if}
 
       {@render uploadNotice()}
-      <div role="status">{#if uploadStatus || status}<p class="notice">{uploadStatus || status}</p>{/if}</div>
+      <div role="status">
+        {#if uploadStatus || status}<p class="notice">{uploadStatus || status}</p>{/if}
+        {#if folderOffline}<p class="notice">Reconnect to open this folder.</p>{/if}
+      </div>
       <div role="status">
         {#if form && form.action !== 'signIn' && !form.requestId && !changeError}<p class="notice">{form.message}</p>{/if}
       </div>
