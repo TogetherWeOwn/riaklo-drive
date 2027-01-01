@@ -35,6 +35,7 @@
   let handledDialogErrorId = $state<string>();
   let dialogError = $state<{ message: string; requestId: string; local?: boolean }>();
   let changeError = $state<ReturnType<typeof lostReply>>();
+  let blockedDeparture = $state(false);
   let blockedFolder = $state.raw<URL>();
   let folderNavigation: { href: string; resume?: 'goto' | 'popstate' } | undefined;
   let uploadProblem = $state<{ message: string; requestId: string; local: boolean; retryFiles: boolean }>();
@@ -128,15 +129,26 @@
   afterNavigate(() => {
     changeError = undefined;
     blockedFolder = undefined;
+    blockedDeparture = false;
     folderNavigation = undefined;
   });
 
-  async function folderReady(url: URL) {
+  async function folderReady(url: URL): Promise<boolean | 'redirect'> {
     const result = await preloadData(url.href).catch(() => undefined);
+    if (result?.type === 'redirect') return 'redirect';
     return result?.type === 'loaded' && result.status < 400;
   }
 
-  async function openFolder(url: URL, delta?: number) {
+  async function rejectRedirect() {
+    folderNavigation = undefined;
+    blockedFolder = undefined;
+    changeError = { message: 'Could not open this folder. Try again.', requestId: crypto.randomUUID(), local: true };
+    // Replace the cached redirect so another click requests the listing again.
+    await preloadData(page.url.href).catch(() => undefined);
+  }
+
+  async function openFolder(url: URL, delta?: number, leaving = false) {
+    const initialAttempt = attempt;
     const navigation: NonNullable<typeof folderNavigation> = { href: url.href };
     folderNavigation = navigation;
     // Let SvelteKit undo a canceled back/forward traversal before replaying it.
@@ -146,9 +158,16 @@
     // A preload failure stays on this page. On success the router uses the preloaded data.
     const ready = await folderReady(url);
     if (folderNavigation !== navigation) return;
+    if (ready === 'redirect' && attempt) return rejectRedirect();
     if (!ready) {
       folderNavigation = undefined;
-      blockedFolder = url;
+      if (leaving) blockedDeparture = true;
+      else blockedFolder = url;
+      return;
+    }
+    // A file chosen after a link click takes precedence over leaving My files.
+    if (leaving && !delta && attempt && attempt !== initialAttempt) {
+      folderNavigation = undefined;
       return;
     }
     if (restored) await restored;
@@ -163,14 +182,23 @@
   }
 
   async function checkFolderConnection() {
+    blockedDeparture = false;
     const url = blockedFolder;
-    if (url && await folderReady(url) && blockedFolder === url) blockedFolder = undefined;
+    if (!url) return;
+    const ready = await folderReady(url);
+    if (blockedFolder !== url || folderNavigation) return;
+    if (ready === 'redirect') await rejectRedirect();
+    else if (ready) blockedFolder = undefined;
   }
 
   beforeNavigate((navigation) => {
     const { type, to, willUnload, shallow, cancel } = navigation;
     if (!willUnload && to?.route.id === '/') {
-      if (!attempt || shallow || (folderNavigation?.href === to.url.href && folderNavigation.resume === type)) return;
+      // A file can be selected while a folder link or history traversal is loading.
+      const canSelectDuringLoad = (type === 'link' || type === 'popstate')
+        && writable && uploads && to.url.search !== page.url.search;
+      if (!attempt && !canSelectDuringLoad && !(type === 'link' && folderNavigation)) return;
+      if (shallow || (folderNavigation?.href === to.url.href && folderNavigation.resume === type)) return;
       cancel();
       if (type === 'link' && to.url.href === page.url.href) {
         folderNavigation = undefined;
@@ -178,6 +206,31 @@
       }
       void openFolder(to.url, navigation.type === 'popstate' ? navigation.delta : undefined);
       return;
+    }
+    // A link or history traversal can leave My files while the picker is available.
+    const canSelectBeforeLeaving = !willUnload && to && !shallow && writable && uploads;
+    if (type === 'link' && to && canSelectBeforeLeaving && !sending) {
+      cancel();
+      void openFolder(to.url, undefined, true);
+      return;
+    }
+    if (navigation.type === 'popstate' && (canSelectBeforeLeaving || (attempt && (sending || canRetry)))) {
+      if (!navigator.onLine) {
+        cancel();
+        folderNavigation = undefined;
+        blockedDeparture = true;
+        return;
+      }
+      if (!willUnload && to && !(folderNavigation?.href === to.url.href && folderNavigation.resume === 'popstate')) {
+        cancel();
+        void openFolder(to.url, navigation.delta, true);
+        return;
+      }
+      if (attempt && canRetry && !sending && !confirm('Leaving this page will require selecting the file again to retry. Leave this page?')) {
+        cancel();
+        folderNavigation = undefined;
+        return;
+      }
     }
     if (!sending) return;
     // On 'leave' the browser asks with its own words.
@@ -514,7 +567,7 @@
 
       {@render uploadNotice()}
       <div role="status">{#if uploadStatus || status}<p class="notice">{uploadStatus || status}</p>{/if}</div>
-      <div role="status">{#if blockedFolder}<p class="notice">Reconnect to open this folder.</p>{/if}</div>
+      <div role="status">{#if blockedDeparture}<p class="notice">Reconnect to leave My files.</p>{:else if blockedFolder}<p class="notice">Reconnect to open this folder.</p>{/if}</div>
       <div role="status">
         {#if form && form.action !== 'signIn' && !form.requestId && !changeError}<p class="notice">{form.message}</p>{/if}
       </div>
