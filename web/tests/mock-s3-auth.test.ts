@@ -18,6 +18,8 @@ test('fixture storage verifies the signature and the signed no-store header', as
   let uploadId = '';
   const multipart = () => `?uploadId=${encodeURIComponent(uploadId)}`;
   const cases = [
+    { method: 'PUT', status: 400, empty: true, body: 'non-empty', payload: '<Code>XAmzContentSHA256Mismatch</Code>' },
+    { method: 'HEAD', status: 404 },
     { method: 'PUT', status: 200, empty: true },
     { method: 'HEAD', status: 200, length: '0' },
     { method: 'DELETE', status: 204 },
@@ -71,7 +73,7 @@ test('fixture storage verifies the signature and the signed no-store header', as
       uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(text)?.[1] ?? '';
       assert.ok(uploadId);
     }
-    if (payload && status === 404) assert.ok(text.includes(payload), text);
+    if (payload && (status === 404 || status === 400)) assert.ok(text.includes(payload), text);
     else if (payload) assert.equal(text, payload);
     if (length) assert.equal(response.headers.get('content-length'), length);
     if (contentRange) assert.equal(response.headers.get('content-range'), contentRange);
