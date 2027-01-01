@@ -153,7 +153,7 @@ class ProductionTarget(FakeTarget):
             raise AssertionError(f"Unexpected Cloudflare call: {method} {url}")
         return 200, {"success": True, "result": {"name": "riaklo-drive-library"}}
 
-    def deploy_production(self, changes=(), live="true"):
+    def deploy_production(self, changes=(), live="true", **workflow_env):
         bundle = self.prepare(changes)
         workflow = "synthetic/drive/.github/workflows/deploy-production.yml@refs/heads/main"
         env = {"CLOUDFLARE_ACCOUNT_ID": "synthetic", "CLOUDFLARE_API_TOKEN": "synthetic",
@@ -162,6 +162,7 @@ class ProductionTarget(FakeTarget):
                "GITHUB_REPOSITORY": "synthetic/drive", "GITHUB_WORKFLOW_REF": workflow}
         if live is not None:
             env["DRIVE_CORE_PROD_LIVE"] = live
+        env.update(workflow_env)
         with (mock.patch.dict("os.environ", env, clear=True),
               mock.patch.multiple(D, ROOT=self.root, http=self.http),
               mock.patch.object(D.subprocess, "check_output", return_value=SHA),
@@ -172,10 +173,10 @@ class ProductionTarget(FakeTarget):
 
 
 class ProductionActivation(unittest.TestCase):
-    def production(self, *changes, live="true"):
+    def production(self, *changes, live="true", **workflow_env):
         with tempfile.TemporaryDirectory() as directory:
             self.target = ProductionTarget(Path(directory))
-            self.target.deploy_production(changes, live)
+            self.target.deploy_production(changes, live, **workflow_env)
 
     def test_production_deploys_with_every_flag_off(self):
         self.production()
@@ -201,4 +202,33 @@ class ProductionActivation(unittest.TestCase):
             with self.subTest(live=live):
                 with self.assertRaisesRegex(RuntimeError, "live core"):
                     self.production(live=live)
+                self.assertEqual(self.target.calls, [])
+
+    def test_production_stops_before_the_first_call_for_a_public_worker(self):
+        exposures = (
+            ("routes", "[]", '[{ pattern = "drive.example.test", custom_domain = true }]'),
+            ("workers_dev", "false", "true"),
+            ("preview_urls", "false", "true"),
+        )
+        for role, worker in D.WORKERS.items():
+            for setting, dormant, public in exposures:
+                with self.subTest(role=role, setting=setting):
+                    with self.assertRaisesRegex(RuntimeError, rf"no public routes \({role}\)"):
+                        self.production((worker, f"{setting} = {dormant}", f"{setting} = {public}"))
+                    self.assertEqual(self.target.calls, [])
+
+    def test_production_stops_before_the_first_call_for_another_workflow_or_revision(self):
+        workflow = "synthetic/drive/.github/workflows/deploy-production.yml"
+        branch = "refs/heads/synthetic"
+        cases = {
+            "another branch": {"GITHUB_REF": branch, "GITHUB_WORKFLOW_REF": f"{workflow}@{branch}"},
+            "another revision": {"GITHUB_SHA": "b" * 40},
+            "another workflow": {
+                "GITHUB_WORKFLOW_REF": "synthetic/drive/.github/workflows/ci.yml@refs/heads/main",
+            },
+        }
+        for name, workflow_env in cases.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(RuntimeError, "requires the deploy-production workflow and live core"):
+                    self.production(**workflow_env)
                 self.assertEqual(self.target.calls, [])

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
+import { AwsV4Signer } from 'aws4fetch';
 
 const endpoint = 'https://fixtures.invalid';
 const prefix = '/drive-fixtures/lanes/drivebetareplay/';
@@ -15,7 +16,46 @@ function error(response, status, code) {
   xml(response, status, `<Error><Code>${code}</Code><Message>Fixture response</Message></Error>`);
 }
 
-export function s3Fixture(access) {
+async function verifySignedNoStore(request, url, access, secret) {
+  assert.equal(request.headers['cache-control'], 'no-store', 'Missing Cache-Control: no-store');
+  const query = request.method === 'GET';
+  const authorization = request.headers.authorization;
+  const header = /^AWS4-HMAC-SHA256 Credential=([^,]+), SignedHeaders=([^,]+), Signature=([a-f0-9]{64})$/.exec(authorization ?? '');
+  const credential = query ? url.searchParams.get('X-Amz-Credential') : header?.[1];
+  const signedHeaders = query ? url.searchParams.get('X-Amz-SignedHeaders') : header?.[2];
+  const signature = query ? url.searchParams.get('X-Amz-Signature') : header?.[3];
+  const datetime = query ? url.searchParams.get('X-Amz-Date') : request.headers['x-amz-date'];
+  assert.ok(datetime && /^\d{8}T\d{6}Z$/.test(datetime), 'Missing or invalid SigV4 date');
+  assert.equal(credential, `${access}/${datetime.slice(0, 8)}/test/s3/aws4_request`, 'Unexpected SigV4 credential');
+  assert.ok(signedHeaders && /^[a-z0-9-]+(?:;[a-z0-9-]+)*$/.test(signedHeaders), 'Missing SigV4 signed headers');
+  assert.match(signature ?? '', /^[a-f0-9]{64}$/, 'Missing SigV4 signature');
+  if (query) {
+    assert.ok(!authorization, 'GET presigned request must not carry Authorization header');
+    assert.equal(url.searchParams.get('X-Amz-Algorithm'), 'AWS4-HMAC-SHA256');
+    assert.equal(url.searchParams.get('X-Amz-Expires'), '60');
+  }
+  const names = signedHeaders.split(';');
+  assert.ok(names.includes('cache-control') && names.includes('host'), 'cache-control and host must be signed');
+  const headers = new Headers();
+  for (const name of names) {
+    if (name === 'host') continue;
+    const raw = request.headers[name];
+    const value = Array.isArray(raw) ? raw.join(', ') : raw;
+    assert.ok(value !== undefined, `Missing signed header ${name}`);
+    headers.set(name, value);
+  }
+  const canonicalUrl = new URL(url.toString());
+  canonicalUrl.searchParams.delete('X-Amz-Signature');
+  const signer = new AwsV4Signer({
+    url: canonicalUrl, method: request.method, headers, datetime, service: 's3', region: 'test',
+    accessKeyId: access, secretAccessKey: secret, signQuery: query, allHeaders: true
+  });
+  assert.equal(signer.signedHeaders, signedHeaders, 'SignedHeaders mismatch');
+  assert.equal(await signer.signature(), signature, 'Invalid SigV4 signature');
+}
+
+export function s3Fixture(access, secret) {
+  assert.ok(secret, 's3Fixture requires signing secret');
   const uploads = new Map();
   const objects = new Map();
   const faults = new Map();
@@ -28,19 +68,13 @@ export function s3Fixture(access) {
   };
 
   async function handle(request, response) {
-    const { pathname, searchParams: query } = new URL(request.url, endpoint);
+    const url = new URL(request.url, endpoint);
+    const { pathname, searchParams: query } = url;
     const key = pathname.slice(prefix.length);
     const method = request.method;
     const id = query.get('uploadId');
     assert.ok(pathname.startsWith(prefix) && /^[a-f0-9-]{36}$/.test(key), 'Unexpected S3 key');
-    if (method === 'GET') {
-      assert.equal(query.get('X-Amz-Credential')?.split('/')[0], access);
-      assert.equal(query.get('X-Amz-Expires'), '60');
-      assert.match(query.get('X-Amz-Signature') ?? '', /^[a-f0-9]{64}$/);
-    } else {
-      assert.ok(request.headers.authorization?.startsWith('AWS4-HMAC-SHA256 Credential=' + access + '/'),
-        'Missing signed storage request');
-    }
+    await verifySignedNoStore(request, url, access, secret);
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const bytes = Buffer.concat(chunks);
