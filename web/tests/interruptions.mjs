@@ -416,6 +416,9 @@ try {
           await heading('My files');
         }
         const root = page.url();
+        // Removing the last page route can release a held folder response in Playwright.
+        const firstPart = '**/api/upload/*/1';
+        await page.route(firstPart, (route) => route.abort());
         const release = Promise.withResolvers();
         if (redirect) {
           await page.route('**/__data.json*', async (route) => {
@@ -428,7 +431,6 @@ try {
             await started;
           }
         }
-        await page.route('**/api/upload/*/1', (route) => route.abort(), { times: 1 });
         await upload(page, name, 12);
         const retry = page.getByRole('button', { name: 'Retry upload' });
         await retry.waitFor();
@@ -462,6 +464,7 @@ try {
           await link('Plans 2027').click();
           await heading('Plans 2027');
         }
+        await page.unroute(firstPart);
         await retry.click();
         await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
         if (!redirect) {
