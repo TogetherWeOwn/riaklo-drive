@@ -679,6 +679,34 @@ try {
     await context.close();
   }
 
+  for (const action of ['Back', 'Forward', 'Redirect']) {
+    const { context, page, link, opened, interrupt, finish, retry } = await retryPage('Interrupted ' + action + '.txt');
+    await link('Beta').click();
+    await opened('Beta');
+    if (action === 'Forward') await page.goBack();
+    else await page.getByRole('navigation', { name: 'Folder path' }).getByRole('link', { name: 'My files' }).click();
+    await opened('My files');
+    const root = page.url();
+    await interrupt();
+    const waiting = page.waitForRequest('**/__data.json*');
+    const release = Promise.withResolvers();
+    await page.route('**/__data.json*', async (route) => {
+      await release.promise;
+      if (action === 'Redirect') return route.fulfill({ json: { type: 'redirect', status: 303, location: '/data' } });
+      await route.abort();
+    }, { times: 1 });
+    await page.evaluate((delta) => history.go(delta), action === 'Forward' ? 1 : -1);
+    await waiting;
+    await context.setOffline(true);
+    release.resolve();
+    await page.getByRole('alert').filter({ hasText: 'Could not open this folder.' }).waitFor();
+    assert.equal(page.url(), root);
+    assert.equal(await retry.isEnabled(), true);
+    await context.setOffline(false);
+    await finish();
+    await context.close();
+  }
+
   // The folder lookup begins before selection and redirects after the upload is interrupted.
   {
     const { context, page, link, interrupt, finish, retry } = await retryPage('Late redirect.txt');

@@ -143,3 +143,28 @@ test('reconnect retries errors and redirects until it can show a fresh workspace
   assert.equal(requests.length, 4);
   assert.equal(new Set(requests).size, 4);
 });
+
+test('history can supersede a stalled folder without allowing a late response to navigate', async () => {
+  const started = Promise.withResolvers<void>();
+  const stalled = Promise.withResolvers<ReturnType<typeof loaded>>();
+  const visits: string[] = [];
+  const navigation = listingNavigation({
+    current: () => ({ url: root.href, data: loaded('My files').data }),
+    async preload(url) {
+      if (url === folder) {
+        started.resolve();
+        return stalled.promise;
+      }
+      return loaded('Previous');
+    },
+    show: () => assert.fail('Unexpected refresh'),
+    goto: async () => assert.fail('Superseded folder opened'),
+    folderError: assert.fail
+  });
+  const pending = navigation.openFolder(folder);
+  await started.promise;
+  await navigation.openFolder(new URL('/?folder=previous', root), async () => { visits.push('Previous'); });
+  stalled.resolve(loaded('Plans'));
+  await pending;
+  assert.deepEqual(visits, ['Previous']);
+});

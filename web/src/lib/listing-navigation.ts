@@ -14,6 +14,7 @@ export function listingNavigation<Data extends { workspace?: unknown }>({
 }) {
   let queue = Promise.resolve();
   let folderRequest = 0;
+  let interruptLoad: (() => void) | undefined;
   let refreshNeeded = false;
   let disposed = false;
 
@@ -30,15 +31,19 @@ export function listingNavigation<Data extends { workspace?: unknown }>({
   }
 
   return {
-    openFolder(url: URL) {
+    openFolder(url: URL, traverse?: () => Promise<void>) {
+      // History supersedes a pending link even when that link's response is stalled.
+      if (traverse) interruptLoad?.();
       const source = current().url;
       const request = ++folderRequest;
       const stillOpening = () => !disposed && request === folderRequest && current().url === source;
       return enqueue(async () => {
         if (!stillOpening()) return;
-        const result = await load(url);
-        if (!stillOpening()) return;
-        if (listing(result)) await goto(url);
+        const interrupted = new Promise<void>((resolve) => { interruptLoad = resolve; });
+        const result = await Promise.race([load(url), interrupted]);
+        interruptLoad = undefined;
+        if (!result || !stillOpening()) return;
+        if (listing(result)) await (traverse ? traverse() : goto(url));
         else folderError(result.type === 'error' ? result.error?.requestId : undefined);
       });
     },

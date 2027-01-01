@@ -157,7 +157,10 @@
     };
   };
 
+  let replay: { index: number; done: () => void } | undefined;
   afterNavigate(() => {
+    replay?.done();
+    replay = undefined;
     folders.cancelFolder();
     changeError = undefined;
     folderOffline = false;
@@ -171,6 +174,7 @@
     const index = history.state?.['sveltekit:metadata']?.historyIndex;
     folderHistory.guard = (event) => {
       const target = event.state?.['sveltekit:metadata']?.historyIndex;
+      if (replay && replay.index === target) return;
       if (typeof index !== 'number' || typeof target !== 'number' || target === index) return;
       const hashChange = url.pathname === location.pathname && url.search === location.search && url.hash !== location.hash;
       if (keepUpload && !navigator.onLine && !hashChange) {
@@ -178,6 +182,19 @@
         event.stopImmediatePropagation();
         folderOffline = true;
         history.go(index - target);
+      } else if (keepUpload && location.pathname === '/' && url.search !== location.search) {
+        // Restore the visible entry while loading. Replay the traversal only for a valid listing.
+        event.stopImmediatePropagation();
+        const destination = new URL(location.href);
+        const delta = target - index;
+        window.addEventListener('popstate', () => {
+          if (location.href !== url.href) return;
+          void folders.openFolder(destination, () => new Promise<void>((done) => {
+            replay = { index: target, done };
+            history.go(delta);
+          }));
+        }, { once: true });
+        history.go(-delta);
       } else if (location.pathname === '/') {
         folders.cancelFolder();
       }
