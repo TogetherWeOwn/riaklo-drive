@@ -6,6 +6,7 @@
   import type { Entry, Quota, UploadInput } from '#lib/drive.ts';
   import { cancelUpload, uploadFile, UploadError, type UploadAttempt, type UploadStep } from '#lib/upload.ts';
   import { lostReply, refreshIfReachable } from '#lib/lost-reply.ts';
+  import { getFolderHistory } from '#lib/folder-history.ts';
   import { listingNavigation } from '#lib/listing-navigation.ts';
   import RequestReference from '#lib/RequestReference.svelte';
   import { bytes } from '#lib/format.ts';
@@ -44,6 +45,7 @@
   const transfers = $derived(data.workspace?.mode === 'transfers' ? data.workspace.listing : null);
   const library = $derived(data.workspace?.mode === 'library' ? data.workspace : null);
   const uploads = $derived(transfers ?? library?.uploads);
+  let pendingUploads = $derived(uploads?.pendingUploads ?? []);
   let startQuota = $state.raw<Quota>();
   // A start reply and a page refresh can arrive in either order. Show the one the database read last.
   const quota = $derived(library?.quota && startQuota && startQuota.readAt > library.quota.readAt ? startQuota : library?.quota);
@@ -53,7 +55,7 @@
   const folder = $derived(listing?.path.at(-1)?.id ?? null);
   const title = $derived(listing?.path.at(-1)?.name ?? 'My files');
   const firstUpload = $derived(!!uploads && writable && !folder && !moving && !listing?.entries.length &&
-    !uploads.pendingUploads.some((pending) => pending.id !== attempt?.id) &&
+    !pendingUploads.some((pending) => pending.id !== attempt?.id) &&
     !library?.listing.previous && !library?.listing.next);
   function folderUrl(id: string | null, moveId: string | null | undefined = moving?.id, page?: { key: 'before' | 'after'; value: string }) {
     const params = new URLSearchParams();
@@ -135,7 +137,7 @@
     };
   };
 
-  const submitChange: SubmitFunction = ({ submitter }) => {
+  const submitChange: SubmitFunction = ({ formData, submitter }) => {
     changeError = undefined;
     return async ({ result, update }) => {
       const hadFocus = document.activeElement === submitter;
@@ -144,6 +146,9 @@
         await refreshIfReachable();
       } else {
         const options = offlineOptions(result.type);
+        if (options && result.type === 'success' && result.data?.action === 'discard') {
+          pendingUploads = pendingUploads.filter((pending) => pending.id !== formData.get('id'));
+        }
         if (!options || result.type !== 'redirect') await update(options);
       }
       if ((result.type === 'success' || result.type === 'error') && hadFocus && !submitter?.isConnected && document.activeElement === document.body) {
@@ -158,25 +163,53 @@
     folderOffline = false;
   });
 
-  // An upload shows its progress and errors only on this page. Opening another folder keeps the page.
+  const folderHistory = getFolderHistory();
+  $effect(() => {
+    // Track the entry for the rendered page, including shallow URL and state changes.
+    const url = page.url;
+    page.state;
+    const index = history.state?.['sveltekit:metadata']?.historyIndex;
+    folderHistory.guard = (event) => {
+      const target = event.state?.['sveltekit:metadata']?.historyIndex;
+      if (typeof index !== 'number' || typeof target !== 'number' || target === index) return;
+      const hashChange = url.pathname === location.pathname && url.search === location.search && url.hash !== location.hash;
+      if (keepUpload && !navigator.onLine && !hashChange) {
+        // The browser has already traversed. Restore the entry before SvelteKit reads the destination.
+        event.stopImmediatePropagation();
+        folderOffline = true;
+        history.go(index - target);
+      } else if (location.pathname === '/') {
+        folders.cancelFolder();
+      }
+    };
+    return () => { delete folderHistory.guard; };
+  });
+
   beforeNavigate(({ type, to, willUnload, cancel }) => {
     if (!willUnload && to?.route.id === '/') {
-      if (type === 'link' && keepUpload && to.url.href !== page.url.href) {
+      // A file can be selected while a folder request is outstanding. Check the listing before committing.
+      if (type === 'link' && (keepUpload || (writable && uploads)) && to.url.search !== page.url.search) {
         cancel();
         if (navigator.onLine) void folders.openFolder(to.url);
-        else {
-          folders.cancelFolder();
-          folderOffline = true;
-        }
+        else folderOffline = true;
       }
       return;
     }
     // On 'leave' the browser asks with its own words.
-    if (sending && (type === 'leave' || !confirm(`${attempt?.file.name} is still uploading. If you leave this page, Drive cannot tell you if the upload fails. Leave this page?`))) {
+    if (type === 'leave' && sending) {
       cancel();
-    } else {
-      folders.cancelFolder();
+      return;
     }
+    if (sending || (keepUpload && type === 'popstate')) {
+      const message = sending
+        ? `${attempt?.file.name} is still uploading. If you leave this page, Drive cannot tell you if the upload fails. Leave this page?`
+        : `If you leave this page, you will need to select ${attempt?.file.name} again to retry the upload. Leave this page?`;
+      if (!confirm(message)) {
+        cancel();
+        return;
+      }
+    }
+    folders.cancelFolder();
   });
 
   const submitSignIn: SubmitFunction = ({ cancel, controller }) => {
@@ -518,7 +551,7 @@
           <p class="notice error">{form.message} <small><RequestReference requestId={form.requestId} /></small></p>
         {/if}
       </div>
-      {#each (writable ? uploads?.pendingUploads ?? [] : []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
+      {#each (writable ? pendingUploads : []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
         <form class="transfer pending" method="POST" action={actionUrl('discard')} use:enhance={submitChange}>
           <div><strong>{pending.name}</strong><p>Upload pending · {bytes(pending.size)} reserved</p></div>
           <input type="hidden" name="id" value={pending.id} />
@@ -599,7 +632,7 @@
             {:else if firstUpload}
               No files yet
             {:else}
-              {uploads?.pendingUploads.length ? 'No completed files' : 'This folder is empty'}
+              {pendingUploads.length ? 'No completed files' : 'This folder is empty'}
             {/if}
           </h2>
           {#if firstUpload}

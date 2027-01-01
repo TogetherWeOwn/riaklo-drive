@@ -238,6 +238,30 @@ try {
     await context.close();
   }
 
+  // Back must preserve a retry even when there is no folder request in flight.
+  {
+    const { context, page, link, opened, interrupt, finish, retry } = await retryPage('Offline Back at rest.txt');
+    await link('Plans 2027').click();
+    await opened('Plans 2027');
+    await page.getByRole('navigation', { name: 'Folder path' }).getByRole('link', { name: 'My files' }).click();
+    await opened('My files');
+    const root = page.url();
+    await interrupt();
+    await context.setOffline(true);
+    await page.goBack();
+    await page.getByText('Reconnect to open this folder.').waitFor();
+    await page.waitForURL(root);
+    assert.equal(await retry.isEnabled(), true);
+
+    await context.setOffline(false);
+    await page.goBack();
+    await opened('Plans 2027');
+    await page.goForward();
+    await opened('My files');
+    await finish();
+    await context.close();
+  }
+
   async function holdReply(page, pattern) {
     const waiting = Promise.withResolvers();
     const release = Promise.withResolvers();
@@ -623,6 +647,53 @@ try {
     assert.equal(page.url(), root);
     await page.goForward();
     await page.waitForURL(root + '#workspace-files');
+    await finish();
+    await context.close();
+  }
+
+  for (const direction of ['Back', 'Forward']) {
+    const { context, page, link, opened, interrupt, finish, retry } =
+      await retryPage(`Offline ${direction} to Trash.txt`, direction === 'Back');
+    await link('Trash and export').click();
+    await opened('Trash');
+    if (direction === 'Back') await link('My files').click();
+    else await page.goBack();
+    await opened('My files');
+    const root = page.url();
+    await interrupt();
+    await context.setOffline(true);
+    await page.evaluate((direction) => history.go(direction === 'Back' ? -1 : 1), direction);
+    await page.getByText('Reconnect to open this folder.').waitFor();
+    await page.waitForURL(root);
+    assert.equal(await retry.isEnabled(), true);
+    await context.setOffline(false);
+    await finish();
+    if (direction === 'Back') await page.goBack();
+    else await page.goForward();
+    await opened('Trash');
+    await context.close();
+  }
+
+  // The folder lookup begins before selection and redirects after the upload is interrupted.
+  {
+    const { context, page, link, interrupt, finish, retry } = await retryPage('Late redirect.txt');
+    const root = page.url();
+    const waiting = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route('**/__data.json*', async (route) => {
+      waiting.resolve();
+      await release.promise;
+      await route.fulfill({ json: { type: 'redirect', status: 303, location: '/data' } });
+    }, { times: 1 });
+    await link('Alpha').click();
+    await waiting.promise;
+    await interrupt();
+    await context.setOffline(true);
+    release.resolve();
+    await page.getByRole('alert').filter({ hasText: 'Could not open this folder.' }).waitFor();
+    assert.equal(page.url(), root);
+    assert.equal(await retry.isEnabled(), true);
+    await context.setOffline(false);
     await finish();
     await context.close();
   }
