@@ -208,6 +208,43 @@ try {
     await context.close();
   }
 
+  // A discard can succeed before a different file is selected, but reply after the connection drops.
+  {
+    const { context, page } = await open();
+    const retry = page.getByRole('button', { name: 'Retry upload' });
+    await context.route('**/api/upload/*/1', (route) => route.abort(), { times: 2 });
+    await upload(page, 'Abandoned.txt', 10);
+    await retry.waitFor();
+    await page.reload({ waitUntil: 'networkidle' });
+    const held = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route('**/?/discard*', async (route) => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      held.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    const old = page.getByRole('button', { name: 'Discard upload Abandoned.txt' });
+    await old.click();
+    await held.promise;
+    const name = 'Keep selected.txt';
+    await upload(page, name, 12);
+    await retry.waitFor();
+    await context.setOffline(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    release.resolve();
+    await page.getByText('Upload discarded.', { exact: true }).waitFor();
+    await old.waitFor({ state: 'detached' });
+    assert.equal(await retry.isEnabled(), true);
+    await context.setOffline(false);
+    await retry.press('Enter');
+    await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
+    await page.getByRole('link', { name: `Download ${name}` }).waitFor();
+    await old.waitFor({ state: 'detached' });
+    await context.close();
+  }
+
   // Another page would not show that the upload failed, so the member is asked before leaving. Downloads and folders do not ask.
   {
     const { context, page } = await open();
