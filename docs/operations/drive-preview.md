@@ -130,7 +130,7 @@ Members choose 1 hour, 24 hours, 7 days or 30 days when creating a link. The def
 
 Moderators use the [abuse inbox and operator endpoint](drive-abuse-runbook.md) for both file and folder links. One `POST /api/operator/abuse` with `{"target":"share","reportId":"<request-id>","disabled":true}` disables the reported link. Use `"target":"file"` for reports about a file to disable it across public shares, private downloads and exports. For reports about a folder itself, disable its share link. The response includes the request ID and the per-member count of distinct items with a disable in the retained moderation history or repeat-infringer records. Reports, repeated requests and re-enabling an item do not increase that count. Requests recheck the grant before opening an attachment and after S3 responds. Copies already delivered or downloads already streaming can remain with recipients.
 
-For both current links and older file links, the browser keeps the link cookie for one hour past the scheduled expiry. Expiry, revocation and moving the shared item to Trash all block new page loads and downloads immediately. A visitor can still send a report from an already-open page. Opening the full URL of an expired or revoked link again neither restores access nor clears an existing cookie. A new visitor gets no cookie or report form from that link.
+For both current links and older file links, the browser keeps the link cookie for one hour past the scheduled expiry. Expiry, revocation and moving the shared item to Trash all block new page loads and downloads immediately. A visitor can still send a report from an already-open page. Opening the full URL of an expired or revoked link again neither restores access nor clears an existing cookie. A new visitor gets no cookie or report form when Drive confirms the link has ended. If the lookup fails, Drive preserves the existing cookie and its expiry. On a first visit it sets a one-hour retry cookie. Every request still checks the link.
 
 A successful report from an ended link returns HTTP 404 with **Report received. This shared item is no longer available.** and a request ID. The report names a file only if the link covered it. Child safety reports have a separate per-link hourly allowance.
 
@@ -145,7 +145,7 @@ npx --no-install wrangler deploy --config wrangler.toml --env shares --dry-run -
 node tests/transfers_local.mjs --shares
 ```
 
-The local smoke checks a backdated one-hour link, then opens a three-second link of each format with a cookie jar. After five seconds it checks that pages and downloads return 404 and matches each report receipt to its stored D1 row by request ID.
+The local smoke checks a backdated one-hour link, then opens a short-lived link of each format with a cookie jar. After expiry it simulates a failed lookup in another tab, checks that the original cookie is unchanged, verifies that pages and downloads return 404 and matches each report receipt to its stored D1 row by request ID.
 
 On workers.dev, use `python3 tests/share_smoke.py prepare` with the transfer smoke environment and the moderator secret. The smoke writes an isolated expiry fixture to the ignored `.svelte-kit/` directory. Backdate that synthetic link's `created_at` and `expires_at` in the lane D1, then run `python3 tests/share_smoke.py expired` with the same environment. Remove the local fixture files with the test site.
 

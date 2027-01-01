@@ -86,18 +86,23 @@ if sys.argv[1:] == ["natural-expiry"]:
     assert urllib.parse.urlsplit(base).hostname == "127.0.0.1"
     _, guest, report = browser(base)
     downloads = {}
-    for link in json.load(sys.stdin):
+    fixture = json.load(sys.stdin)
+    for link in fixture["links"]:
         path = open_link(guest, link["url"])
         download = path + link["download"]
         assert b'action="?/report#report"' in view(guest, path)
         guest(download)
-        downloads[path] = download
+        downloads[path] = (download, link["url"])
 
     # Keep both forms open and let the cookie jar apply Max-Age on its own.
     assert len(downloads) == 2
-    time.sleep(5)
+    time.sleep(max(0, fixture["expiresAt"] / 1000 + 1 - time.time()))
     receipts = {}
-    for path, download in downloads.items():
+    for path, (download, url) in downloads.items():
+        # A failed reopen in another tab must not reset the original cookie's lifetime.
+        _, headers = guest(url + "&fixtureLibraryUnavailable", 303)
+        assert headers["Location"] == path
+        assert not any(value.startswith("drive_share=") for value in headers.get_all("Set-Cookie", []))
         view(guest, path, 404)
         guest(download, 404)
         page, headers = report(path + "?/report", 404, reason="child-safety")
@@ -170,7 +175,8 @@ if local_read_only:
     guest(folder_path + "/download/" + shared + "?fixtureBetaSharesOff", 404)
     # A database error while a link opens must not make a good link look withdrawn.
     _, unlucky, _ = browser(base)
-    unlucky(direct + "&fixtureLibraryUnavailable", 303, html=True)
+    _, retry_headers = unlucky(direct + "&fixtureLibraryUnavailable", 303, html=True)
+    assert "Max-Age=3600" in retry_headers["Set-Cookie"].split("; ")
     assert b"This shared item is unavailable." not in view(unlucky, direct_path + "?fixtureLibraryUnavailable", 500)
     view(unlucky, direct_path)
 assert f"Private parent {suffix}".encode() not in view(guest, folder_path)

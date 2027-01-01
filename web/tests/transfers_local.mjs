@@ -313,8 +313,9 @@ try {
       .bind(reportId).first();
     assert.deepEqual(storedReport, { share_id: shareId, reason: 'child-safety' });
 
-    // Give each format a fresh three-second link to the same synthetic file.
+    // Allow time for Python startup and both downloads before the shared deadline.
     const now = Date.now();
+    const expiresAt = now + 15_000;
     const links = [];
     for (const legacy of [false, true]) {
       const id = crypto.randomUUID();
@@ -323,14 +324,14 @@ try {
       const inserted = await db.prepare(`
         INSERT INTO drive_shares (id, key_hash, account_id, file_id, created_at, expires_at)
         SELECT ?, ?, account_id, file_id, ?, ? FROM drive_shares WHERE id = ?
-      `).bind(id, hash, legacy ? null : now, now + 3000, shareId).run();
+      `).bind(id, hash, legacy ? null : now, expiresAt, shareId).run();
       assert.equal(inserted.meta.changes, 1);
       links.push({ id, url: `/share/${id}?key=${secret}`, download: legacy ? '/download' : '/download/' + item });
     }
     const check = promisify(execFile)('python3', ['tests/share_smoke.py', 'natural-expiry'], {
       env: { ...process.env, TRANSFER_TEST_URL: url.origin }
     });
-    check.child.stdin.end(JSON.stringify(links));
+    check.child.stdin.end(JSON.stringify({ expiresAt, links }));
     const receipts = JSON.parse((await check).stdout);
     for (const { id } of links) {
       const row = await db.prepare(`

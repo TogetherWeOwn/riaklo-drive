@@ -44,12 +44,14 @@ export async function openShare(event: RequestEvent<{ id: string }>) {
     console.error({ event: 'drive_share_open_failed', requestId: event.locals.requestId });
     return null;
   });
-  // After a failed lookup, keep the key until the browser closes so a reload can try again. Every request checks it.
+  // Keep the issued key and its lifetime if the lookup could not validate the incoming key.
+  if (expiresAt === null && event.cookies.get(shareCookie) !== undefined) redirect(303, path);
+  // A first visit can still retry after a failed lookup. Every request checks its key.
   if (expiresAt === null || expiresAt > now) {
     event.cookies.set(shareCookie, key, {
       path, httpOnly: true, secure: event.url.protocol === 'https:', sameSite: 'lax',
       // The reporting key can outlive the link. File and download requests still check expiry.
-      maxAge: expiresAt === null ? undefined : Math.ceil((expiresAt - now) / 1000) + REPORT_GRACE_SECONDS
+      maxAge: REPORT_GRACE_SECONDS + (expiresAt === null ? 0 : Math.ceil((expiresAt - now) / 1000))
     });
   }
   redirect(303, path);
