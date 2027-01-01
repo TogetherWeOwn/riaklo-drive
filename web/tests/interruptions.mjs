@@ -254,11 +254,11 @@ try {
   }
   console.log('An interrupted upload keeps its page and Retry finishes it. A lost reply keeps the page and shows what was saved. Leaving asks first.');
 
-  for (const phase of ['sending while online', 'waiting to retry while online', 'online event during an outage']) {
+  for (const phase of ['sending while online', 'waiting to retry while online', 'online event during an outage', 'going offline while sending']) {
     await test(`folder navigation preserves the selected file: ${phase}`, async () => {
       const { context, page } = await open();
-      const sending = phase === 'sending while online';
-      const offlineEvent = phase === 'online event during an outage';
+      const sending = phase === 'sending while online' || phase === 'going offline while sending';
+      const offlineEvent = phase === 'online event during an outage' || phase === 'going offline while sending';
       const part = Promise.withResolvers();
       const release = Promise.withResolvers();
       let unreachable = true;
@@ -298,9 +298,14 @@ try {
         assert.equal(await (sending ? progress : retry).isVisible(), true);
 
         if (offlineEvent) {
-          await context.setOffline(false);
-          await page.waitForFunction(() => navigator.onLine);
+          const historyLength = await page.evaluate(() => history.length);
+          await page.getByRole('link', { name: 'My files', exact: true }).first().click();
           await page.waitForLoadState('networkidle');
+          assert.equal(await page.evaluate(() => history.length), historyLength);
+          assert.equal(await notice.isVisible(), true);
+          const failedProbe = page.waitForEvent('requestfailed', (request) => new URL(request.url()).pathname === '/__data.json');
+          await context.setOffline(false);
+          await failedProbe;
           assert.equal(await notice.isVisible(), true, 'an online event must keep the notice while Drive is unreachable');
           await context.setOffline(true);
           unreachable = false;

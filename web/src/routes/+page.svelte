@@ -125,6 +125,11 @@
     folderNavigation = undefined;
   });
 
+  async function folderReady(url: URL) {
+    const result = await preloadData(url.href).catch(() => undefined);
+    return result?.type === 'loaded' && result.status < 400;
+  }
+
   async function openFolder(url: URL, delta?: number) {
     const navigation: NonNullable<typeof folderNavigation> = { href: url.href };
     folderNavigation = navigation;
@@ -133,9 +138,9 @@
       window.addEventListener('popstate', () => resolve(), { once: true });
     }) : undefined;
     // A preload failure stays on this page. On success the router uses the preloaded data.
-    const result = await preloadData(url.href).catch(() => undefined);
+    const ready = await folderReady(url);
     if (folderNavigation !== navigation) return;
-    if (result?.type !== 'loaded' || result.status >= 400) {
+    if (!ready) {
       folderNavigation = undefined;
       blockedFolder = url;
       return;
@@ -153,11 +158,7 @@
 
   async function checkFolderConnection() {
     const url = blockedFolder;
-    if (!url) return;
-    const reachable = await fetch(url, {
-      method: 'HEAD', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10_000)
-    }).then(({ ok }) => ok, () => false);
-    if (reachable && blockedFolder === url) blockedFolder = undefined;
+    if (url && await folderReady(url) && blockedFolder === url) blockedFolder = undefined;
   }
 
   beforeNavigate((navigation) => {
@@ -165,6 +166,7 @@
     if (!willUnload && to?.route.id === '/') {
       if (!attempt || shallow || (folderNavigation?.href === to.url.href && folderNavigation.resume === type)) return;
       cancel();
+      if (type === 'link' && to.url.href === page.url.href) return;
       void openFolder(to.url, navigation.type === 'popstate' ? navigation.delta : undefined);
       return;
     }
