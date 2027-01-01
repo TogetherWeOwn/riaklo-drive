@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 import urllib.parse
 import uuid
 
@@ -12,8 +13,8 @@ from smoke import browser
 
 
 base = os.environ["TRANSFER_TEST_URL"].rstrip("/")
-admin_key = "Bearer " + os.environ["DRIVE_ABUSE_OPERATOR_KEY"]
 expiry_fixture = Path(".svelte-kit/share-expiry-fixture")
+withdrawn_receipt = b"Report received. This shared item is no longer available."
 
 
 def member(key):
@@ -60,7 +61,8 @@ def open_link(client, url, max_age=None):
     if base.startswith("https:"):
         assert "Secure" in cookie
     if max_age:
-        assert max_age - 10 <= int(re.search(r"Max-Age=(\d+)", cookie)[1]) <= max_age
+        cookie_age = int(re.search(r"Max-Age=(\d+)", cookie)[1])
+        assert max_age + 3600 - 10 <= cookie_age <= max_age + 3600
     return path
 
 
@@ -80,6 +82,43 @@ def view(client, path, status=200):
     return body
 
 
+if sys.argv[1:] == ["natural-expiry"]:
+    assert urllib.parse.urlsplit(base).hostname == "127.0.0.1"
+    _, guest, report = browser(base)
+    downloads = {}
+    fixture = json.load(sys.stdin)
+    for link in fixture["links"]:
+        path = open_link(guest, link["url"])
+        _, late_guest, _ = browser(base)
+        _, headers = late_guest(link["url"] + "&fixtureExpiryDuringLookup", 303)
+        assert headers["Location"] == path
+        assert not any(value.startswith("drive_share=") for value in headers.get_all("Set-Cookie", []))
+        download = path + link["download"]
+        assert b'action="?/report#report"' in view(guest, path)
+        guest(download)
+        downloads[path] = (download, link["url"])
+
+    # Keep both forms open and let the cookie jar apply Max-Age on its own.
+    assert len(downloads) == 2
+    time.sleep(max(0, fixture["expiresAt"] / 1000 + 1 - time.time()))
+    receipts = {}
+    for path, (download, url) in downloads.items():
+        # A failed reopen in another tab must not reset the original cookie's lifetime.
+        _, headers = guest(url + "&fixtureLibraryUnavailable", 303)
+        assert headers["Location"] == path
+        assert not any(value.startswith("drive_share=") for value in headers.get_all("Set-Cookie", []))
+        view(guest, path, 404)
+        guest(download, 404)
+        page, headers = report(path + "?/report", 404, reason="child-safety")
+        assert withdrawn_receipt in page, path
+        receipts[path.rsplit("/", 1)[1]] = headers["x-request-id"]
+    print(json.dumps(receipts))
+    sys.exit(0)
+
+
+admin_key = "Bearer " + os.environ["DRIVE_ABUSE_OPERATOR_KEY"]
+
+
 def admin(send, body=None, status=200, auth=admin_key):
     payload, headers = send("/api/operator/abuse", status, authorization=auth,
                             method="POST" if body else "GET",
@@ -96,6 +135,11 @@ if sys.argv[1:] == ["expired"]:
     _, headers = guest(path, 404, cookie="drive_share=" + key, html=True)
     assert headers["X-Robots-Tag"] == "noindex, nofollow"
     guest(path + "/download/" + item, 404, cookie="drive_share=" + key)
+    page, headers = guest(path + "?/report", 404, method="POST", body=b"reason=child-safety",
+                          content="application/x-www-form-urlencoded", html=True, origin="null",
+                          extra_headers={"Sec-Fetch-Site": "same-origin"}, cookie="drive_share=" + key)
+    assert withdrawn_receipt in page
+    expiry_fixture.with_suffix(".report").write_text(headers["x-request-id"] + "\n")
     print("Server expiry denied an already-issued share cookie for both page and download.")
     sys.exit(0)
 
@@ -135,7 +179,8 @@ if local_read_only:
     guest(folder_path + "/download/" + shared + "?fixtureBetaSharesOff", 404)
     # A database error while a link opens must not make a good link look withdrawn.
     _, unlucky, _ = browser(base)
-    unlucky(direct + "&fixtureLibraryUnavailable", 303, html=True)
+    _, retry_headers = unlucky(direct + "&fixtureLibraryUnavailable", 303, html=True)
+    assert "Max-Age=3600" in retry_headers["Set-Cookie"].split("; ")
     assert b"This shared item is unavailable." not in view(unlucky, direct_path + "?fixtureLibraryUnavailable", 500)
     view(unlucky, direct_path)
 assert f"Private parent {suffix}".encode() not in view(guest, folder_path)
@@ -159,7 +204,8 @@ guest(folder_path + "/download/" + shared, 404)
 assert guest(direct_path + "/download/" + shared)[0] == bytes_
 manage("/?/move", 303, id=shared, folder=nested)
 
-revoked = open_link(guest, create(manage, outside))
+revoked_url = create(manage, outside)
+revoked = open_link(guest, revoked_url)
 other_manage("/links?/revoke", 404, id=revoked.rsplit("/", 1)[1])
 view(guest, revoked)
 revoke_action = "/links?/revoke"
@@ -172,6 +218,7 @@ if local_read_only:
     view(guest, revoked + "?fixtureReadOnly")
     revoke_action += "&fixtureReadOnly"
 manage(revoke_action, id=revoked.rsplit("/", 1)[1])
+guest(revoked_url, 303)
 view(guest, revoked, 404)
 guest(revoked + "/download/" + outside, 404)
 # A visitor who still has the page open can report it. The queue names only an item the link covered.

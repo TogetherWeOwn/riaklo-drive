@@ -7,6 +7,8 @@ import { unwrap } from './http';
 import { findShare, shareCookie } from './share-access';
 import { Shares } from './shares';
 
+const REPORT_GRACE_SECONDS = 60 * 60;
+
 export function shareStore(event: RequestEvent) {
   const config = shareConfig(event);
   if (!config) return unwrap(problem('shareMissing'), event);
@@ -36,20 +38,21 @@ export async function openShare(event: RequestEvent<{ id: string }>) {
   const { id } = event.params;
   if (!validId(id)) return unwrap(problem('shareMissing'), event);
   const path = `/share/${id}`;
-  const now = Date.now();
   // Exchange either share format's bearer before rendering HTML or starting Web Analytics.
   const expiresAt = await linkExpiry(event, key).catch(() => {
     console.error({ event: 'drive_share_open_failed', requestId: event.locals.requestId });
     return null;
   });
-  // After a failed lookup, keep the key until the browser closes so a reload can try again. Every request checks it.
+  const now = Date.now();
+  // Keep the issued key and its lifetime if the lookup could not validate the incoming key.
+  if (expiresAt === null && event.cookies.get(shareCookie) !== undefined) redirect(303, path);
+  // A first visit can still retry after a failed lookup. Every request checks its key.
   if (expiresAt === null || expiresAt > now) {
     event.cookies.set(shareCookie, key, {
       path, httpOnly: true, secure: event.url.protocol === 'https:', sameSite: 'lax',
-      maxAge: expiresAt === null ? undefined : Math.ceil((expiresAt - now) / 1000)
+      // The reporting key can outlive the link. File and download requests still check expiry.
+      maxAge: REPORT_GRACE_SECONDS + (expiresAt === null ? 0 : Math.ceil((expiresAt - now) / 1000))
     });
-  } else {
-    event.cookies.delete(shareCookie, { path });
   }
   redirect(303, path);
 }
