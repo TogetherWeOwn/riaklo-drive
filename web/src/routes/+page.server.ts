@@ -24,8 +24,6 @@ export const load: PageServerLoad = async (event) => {
   });
   const billing = session?.paid ? { plan: session.paid.plan } : null;
   const readOnly = driveReadOnly(event, session?.paid);
-  // Reconnect preloads need a fresh listing even when the folder stays the same.
-  event.url.searchParams.get('refresh');
   const folder = event.url.searchParams.get('folder') || null;
   if (!session || session.mode === 'billing') return { preview, acceptsInvites: !preview && coreSignInEnabled(event), readOnly, billing, workspace: null };
   if (folder && !validId(folder)) unwrap(problem('missing'), event);
