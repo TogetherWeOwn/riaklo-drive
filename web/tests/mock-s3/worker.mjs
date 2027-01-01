@@ -146,6 +146,7 @@ export class Fixture extends DurableObject {
     }
     if (request.method === 'PUT' && request.headers.get('x-amz-content-sha256') ===
       'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855') {
+      if ((await request.arrayBuffer()).byteLength !== 0) return s3error(400, 'XAmzContentSHA256Mismatch');
       await this.ctx.storage.put('object', []);
       return new Response(null);
     }
