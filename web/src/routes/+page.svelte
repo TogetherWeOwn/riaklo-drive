@@ -43,6 +43,7 @@
   const transfers = $derived(data.workspace?.mode === 'transfers' ? data.workspace.listing : null);
   const library = $derived(data.workspace?.mode === 'library' ? data.workspace : null);
   const uploads = $derived(transfers ?? library?.uploads);
+  let pendingUploads = $derived(uploads?.pendingUploads ?? []);
   let startQuota = $state.raw<Quota>();
   // A start reply and a page refresh can arrive in either order. Show the one the database read last.
   const quota = $derived(library?.quota && startQuota && startQuota.readAt > library.quota.readAt ? startQuota : library?.quota);
@@ -52,7 +53,7 @@
   const folder = $derived(listing?.path.at(-1)?.id ?? null);
   const title = $derived(listing?.path.at(-1)?.name ?? 'My files');
   const firstUpload = $derived(!!uploads && writable && !folder && !moving && !listing?.entries.length &&
-    !uploads.pendingUploads.some((pending) => pending.id !== attempt?.id) &&
+    !pendingUploads.some((pending) => pending.id !== attempt?.id) &&
     !library?.listing.previous && !library?.listing.next);
   function folderUrl(id: string | null, moveId: string | null | undefined = moving?.id, page?: { key: 'before' | 'after'; value: string }) {
     const params = new URLSearchParams();
@@ -103,13 +104,18 @@
     };
   };
 
-  const submitChange: SubmitFunction = ({ submitter }) => {
+  const submitChange: SubmitFunction = ({ submitter, formData }) => {
     changeError = undefined;
     return async ({ result, update }) => {
       const hadFocus = document.activeElement === submitter;
       if (result.type === 'error') {
         changeError = lostReply(result.error);
         await refreshIfReachable();
+      } else if (result.type === 'success' && result.data?.action === 'discard' &&
+        attempt && (sending || canRetry) && !navigator.onLine) {
+        // Refreshing offline would unload the file selected while the discard was pending.
+        pendingUploads = pendingUploads.filter((pending) => pending.id !== formData.get('id'));
+        await update({ refreshAll: false, navigate: false });
       } else {
         await update();
       }
@@ -519,7 +525,7 @@
           <p class="notice error">{form.message} <small><RequestReference requestId={form.requestId} /></small></p>
         {/if}
       </div>
-      {#each (writable ? uploads?.pendingUploads ?? [] : []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
+      {#each (writable ? pendingUploads : []).filter((pending) => pending.id !== attempt?.id) as pending (pending.id)}
         <form class="transfer pending" method="POST" action={actionUrl('discard')} use:enhance={submitChange}>
           <div><strong>{pending.name}</strong><p>Upload pending · {bytes(pending.size)} reserved</p></div>
           <input type="hidden" name="id" value={pending.id} />
@@ -600,7 +606,7 @@
             {:else if firstUpload}
               No files yet
             {:else}
-              {uploads?.pendingUploads.length ? 'No completed files' : 'This folder is empty'}
+              {pendingUploads.length ? 'No completed files' : 'This folder is empty'}
             {/if}
           </h2>
           {#if firstUpload}
