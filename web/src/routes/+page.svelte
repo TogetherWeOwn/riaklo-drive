@@ -166,7 +166,10 @@
     if (!willUnload && to?.route.id === '/') {
       if (!attempt || shallow || (folderNavigation?.href === to.url.href && folderNavigation.resume === type)) return;
       cancel();
-      if (type === 'link' && to.url.href === page.url.href) return;
+      if (type === 'link' && to.url.href === page.url.href) {
+        folderNavigation = undefined;
+        return;
+      }
       void openFolder(to.url, navigation.type === 'popstate' ? navigation.delta : undefined);
       return;
     }

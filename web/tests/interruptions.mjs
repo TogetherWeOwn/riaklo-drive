@@ -314,6 +314,25 @@ try {
           assert.equal(page.url(), startUrl, 'reconnecting does not open the folder automatically');
         } else {
           unreachable = false;
+          // A newer choice of My files must win over the delayed folder response.
+          const delayed = Promise.withResolvers();
+          const request = page.waitForRequest('**/__data.json*');
+          await page.route('**/__data.json*', async (route) => {
+            await delayed.promise;
+            await route.continue();
+          }, { times: 1 });
+          await folder.click();
+          const lookup = await request;
+          const home = page.getByRole('link', { name: 'My files', exact: true }).first();
+          await home.click();
+          await home.click();
+          const finished = page.waitForEvent('requestfinished', (request) => request === lookup);
+          delayed.resolve();
+          await finished;
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(page.url(), startUrl);
+          assert.equal(await heading.isVisible(), true);
+          assert.equal(await (sending ? progress : retry).isVisible(), true);
         }
 
         await folder.click();
