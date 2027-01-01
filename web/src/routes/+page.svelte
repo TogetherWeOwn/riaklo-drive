@@ -201,7 +201,9 @@
       void openFolder(to.url, navigation.type === 'popstate' ? navigation.delta : undefined);
       return;
     }
-    if (navigation.type === 'popstate' && attempt && (sending || canRetry)) {
+    // History can also leave My files while the file picker is still available.
+    const canSelectBeforeLeaving = !willUnload && to && !shallow && writable && uploads;
+    if (navigation.type === 'popstate' && (canSelectBeforeLeaving || (attempt && (sending || canRetry)))) {
       if (!navigator.onLine) {
         cancel();
         folderNavigation = undefined;
@@ -213,7 +215,7 @@
         void openFolder(to.url, navigation.delta, true);
         return;
       }
-      if (!sending && !confirm('Leaving this page will require selecting the file again to retry. Leave this page?')) {
+      if (attempt && canRetry && !sending && !confirm('Leaving this page will require selecting the file again to retry. Leave this page?')) {
         cancel();
         folderNavigation = undefined;
         return;

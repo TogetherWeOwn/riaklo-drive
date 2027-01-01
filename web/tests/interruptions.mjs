@@ -399,23 +399,30 @@ try {
     });
   }
 
-  for (const direction of ['Back', 'Forward']) {
-    await test(`Retry survives a file selected after folder ${direction} starts`, async () => {
+  for (const { destination, direction } of [
+    { destination: 'folder', direction: 'Back' },
+    { destination: 'folder', direction: 'Forward' },
+    { destination: 'Trash', direction: 'Back' },
+    { destination: 'Trash', direction: 'Forward' }
+  ]) {
+    const trash = destination === 'Trash';
+    await test(`Retry survives a file selected after ${destination} ${direction} starts`, async () => {
       const { context, page } = await open();
       const release = Promise.withResolvers();
-      const name = `Late selection ${direction}.txt`;
+      const name = `Late selection ${destination} ${direction}.txt`;
       const size = 6 * 1024 * 1024;
       try {
         const root = page.url();
-        await page.getByRole('link', { name: 'Plans 2027', exact: true }).click();
-        await page.getByRole('heading', { name: 'Plans 2027', exact: true }).waitFor();
+        await page.getByRole('link', { name: trash ? 'Trash and export' : 'Plans 2027', exact: true }).click();
+        await page.getByRole('heading', { name: trash ? 'Trash' : 'Plans 2027', exact: true }).waitFor();
         if (direction === 'Back') await page.getByRole('link', { name: 'My files', exact: true }).first().click();
         else await page.goBack();
         await page.waitForURL(root);
         await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
 
-        const started = page.waitForRequest('**/__data.json*');
-        await page.route('**/__data.json*', async (route) => {
+        const dataRoute = trash ? '**/data/__data.json*' : '**/__data.json*';
+        const started = page.waitForRequest(dataRoute);
+        await page.route(dataRoute, async (route) => {
           await release.promise;
           await route.abort();
         }, { times: 1 });
@@ -427,7 +434,7 @@ try {
         const retry = page.getByRole('button', { name: 'Retry upload' });
         await retry.waitFor();
         release.resolve();
-        await page.getByText('Reconnect to open this folder.').waitFor();
+        await page.getByText(trash ? 'Reconnect to leave My files.' : 'Reconnect to open this folder.').waitFor();
         await page.waitForURL(root);
         assert.equal(await retry.isEnabled(), true);
         await page.unroute(part);
