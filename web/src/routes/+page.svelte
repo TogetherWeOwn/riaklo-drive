@@ -188,8 +188,10 @@
   beforeNavigate((navigation) => {
     const { type, to, willUnload, shallow, cancel } = navigation;
     if (!willUnload && to?.route.id === '/') {
-      // A file can be selected while an ordinary folder click is still loading.
-      if (!attempt && !(type === 'link' && writable && uploads && to.url.search !== page.url.search)) return;
+      // A file can be selected while a folder link or history traversal is loading.
+      const canSelectDuringLoad = (type === 'link' || type === 'popstate')
+        && writable && uploads && to.url.search !== page.url.search;
+      if (!attempt && !canSelectDuringLoad) return;
       if (shallow || (folderNavigation?.href === to.url.href && folderNavigation.resume === type)) return;
       cancel();
       if (type === 'link' && to.url.href === page.url.href) {

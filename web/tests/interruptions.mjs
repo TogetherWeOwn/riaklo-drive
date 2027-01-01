@@ -399,6 +399,49 @@ try {
     });
   }
 
+  for (const direction of ['Back', 'Forward']) {
+    await test(`Retry survives a file selected after folder ${direction} starts`, async () => {
+      const { context, page } = await open();
+      const release = Promise.withResolvers();
+      const name = `Late selection ${direction}.txt`;
+      const size = 6 * 1024 * 1024;
+      try {
+        const root = page.url();
+        await page.getByRole('link', { name: 'Plans 2027', exact: true }).click();
+        await page.getByRole('heading', { name: 'Plans 2027', exact: true }).waitFor();
+        if (direction === 'Back') await page.getByRole('link', { name: 'My files', exact: true }).first().click();
+        else await page.goBack();
+        await page.waitForURL(root);
+        await page.getByRole('heading', { name: 'My files', exact: true }).waitFor();
+
+        const started = page.waitForRequest('**/__data.json*');
+        await page.route('**/__data.json*', async (route) => {
+          await release.promise;
+          await route.abort();
+        }, { times: 1 });
+        const part = '**/api/upload/*/2';
+        await page.route(part, (route) => route.abort());
+        await page.evaluate((delta) => history.go(delta), direction === 'Back' ? -1 : 1);
+        await started;
+        await upload(page, name, size);
+        const retry = page.getByRole('button', { name: 'Retry upload' });
+        await retry.waitFor();
+        release.resolve();
+        await page.getByText('Reconnect to open this folder.').waitFor();
+        await page.waitForURL(root);
+        assert.equal(await retry.isEnabled(), true);
+        await page.unroute(part);
+        await retry.click();
+        await page.getByRole('status').filter({ hasText: `Uploaded ${name}.` }).waitFor();
+        const { results } = await db.prepare('SELECT size, pending_size FROM drive_entries WHERE name = ?').bind(name).all();
+        assert.deepEqual(results, [{ size, pending_size: null }]);
+      } finally {
+        release.resolve();
+        await context.close();
+      }
+    });
+  }
+
   for (const action of ['Back', 'Forward', 'Redirect', 'Early redirect', 'Delayed Back', 'Delayed Forward']) {
     const redirect = action.toLowerCase().includes('redirect');
     const back = action.endsWith('Back');
