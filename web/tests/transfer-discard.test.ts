@@ -150,6 +150,8 @@ test('a discarded upload stays discarded for a day, whatever failed before or du
     }
     return {
       start: (...fail: string[]) => call('begin', [accountId, { id, parent: null, name: id + '.bin', size: 1 }], fail),
+      putPart: () => call('put', [owner, 1, [0]]),
+      complete: () => call('complete', [owner]),
       discard: (...fail: string[]) => call('abort', [owner], fail),
       evict: () => local.unsafeEvictDurableObject('fixture', 'Upload', { name: id }),
       alarm: (skip = MINUTE, ...fail: string[]) => call('deliver', [], fail, skip),
@@ -240,6 +242,25 @@ test('a discarded upload stays discarded for a day, whatever failed before or du
     async 'reading the discard marker failed'(file) {
       assert.equal((await file.start()).ok, true);
       assert.deepEqual(await file.discard('DO discarded GET'), unavailable);
+    },
+    async 'a released start could not write the discard marker'(file) {
+      assert.deepEqual(await file.start('S3 POST'), unavailable);
+      await file.assertReleased();
+      await file.evict();
+      assert.deepEqual(await file.discard('DO discarded PUT'), unavailable);
+    },
+    async 'expiry finished and discard could not write the discard marker'(file) {
+      assert.equal((await file.start()).ok, true);
+      await file.alarm(24 * HOUR);
+      await file.assertReleased();
+      await file.evict();
+      assert.deepEqual(await file.discard('DO discarded PUT'), unavailable);
+    },
+    async 'a second discard could not write the renewed marker just before the old marker expired'(file) {
+      assert.equal((await file.start()).ok, true);
+      assert.deepEqual(await file.discard(), done);
+      assert.deepEqual(await file.retry(24 * HOUR - MINUTE), expired);
+      assert.deepEqual(await file.discard('DO discarded PUT'), unavailable);
     }
   };
   for (const fault of ['S3 DELETE', 'lost D1 DELETE']) {
@@ -325,5 +346,25 @@ test('a discarded upload stays discarded for a day, whatever failed before or du
     await other.alarm();
     assert.equal((await other.retry()).ok, true);
     assert.deepEqual(await file.retry(), expired);
+  });
+
+  await t.test('an existing ticket cannot upload a part or complete after discard persisted the marker', async () => {
+    const beforePart = upload();
+    assert.equal((await beforePart.start()).ok, true);
+    assert.deepEqual(await beforePart.discard('DO upload PUT'), unavailable);
+    await beforePart.evict();
+    assert.deepEqual(await beforePart.putPart(), expired);
+    assert.deepEqual(await beforePart.complete(), expired);
+    await beforePart.alarm();
+    await beforePart.assertReleased();
+
+    const beforeComplete = upload();
+    assert.equal((await beforeComplete.start()).ok, true);
+    assert.deepEqual(await beforeComplete.putPart(), done);
+    assert.deepEqual(await beforeComplete.discard('DO upload PUT'), unavailable);
+    await beforeComplete.evict();
+    assert.deepEqual(await beforeComplete.complete(), expired);
+    await beforeComplete.alarm();
+    await beforeComplete.assertReleased();
   });
 });

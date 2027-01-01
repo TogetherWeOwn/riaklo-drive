@@ -115,12 +115,15 @@ export class TransferUpload extends DurableObject<Binding> {
   put(owner: Owner, number: number, bytes: ArrayBuffer, allowance?: number) {
     return this.run(async () => {
       const library = this.library(owner);
-      const row = await library.transfer(owner.id);
+      const [row, discarded, state] = await Promise.all([
+        library.transfer(owner.id),
+        this.ctx.storage.get('discarded'),
+        this.ctx.storage.get<UploadState>('upload')
+      ]);
       if (!row || row.pendingSize === null) return problem('missing');
-      if (row.addedAt + UPLOAD_LIFETIME <= Date.now()) return problem('expired');
+      if (row.addedAt + UPLOAD_LIFETIME <= Date.now() || discarded || state?.discarding) return problem('expired');
       if (allowance !== undefined && await this.overAllowance(library, allowance)) return problem('quota');
-      const state = await this.ctx.storage.get<UploadState>('upload');
-      if (!state?.uploadId || state.discarding) return problem('incomplete');
+      if (!state?.uploadId) return problem('incomplete');
       const size = Math.min(row.pendingSize - (number - 1) * PART_BYTES, PART_BYTES);
       if (size <= 0 || bytes.byteLength !== size) return problem('invalid');
       if (number > state.parts.length + 1 || (number > 1 && !state.parts[number - 2]?.etag)) {
@@ -149,17 +152,19 @@ export class TransferUpload extends DurableObject<Binding> {
   complete(owner: Owner, allowance?: number) {
     return this.run(async () => {
       const library = this.library(owner);
-      const row = await library.transfer(owner.id);
+      const [row, discarded, state] = await Promise.all([
+        library.transfer(owner.id),
+        this.ctx.storage.get('discarded'),
+        this.ctx.storage.get<UploadState>('upload')
+      ]);
       if (!row) return problem('missing');
       if (row.pendingSize === null) {
-        const saved = await this.ctx.storage.get<UploadState>('upload');
-        if (saved?.stagingKey) await this.finishPublished(saved, row.objectKey);
+        if (state?.stagingKey) await this.finishPublished(state, row.objectKey);
         return library.find(owner.id);
       }
-      if (row.addedAt + UPLOAD_LIFETIME <= Date.now()) return problem('expired');
+      if (row.addedAt + UPLOAD_LIFETIME <= Date.now() || discarded || state?.discarding) return problem('expired');
       if (allowance !== undefined && await this.overAllowance(library, allowance)) return problem('quota');
-      const state = await this.ctx.storage.get<UploadState>('upload');
-      if (!state || state.discarding) return problem('incomplete');
+      if (!state) return problem('incomplete');
       const size = row.pendingSize;
       let completion: { uploadId: string; body: string } | undefined;
       if (size > 0) {
@@ -225,16 +230,20 @@ export class TransferUpload extends DurableObject<Binding> {
     }
   }
 
-  private async discardMarker(state: UploadState | undefined, outcome: DiscardOutcome) {
+  private async discardMarker(owner: Owner, state: UploadState | undefined, outcome: DiscardOutcome) {
     const storage = this.ctx.storage;
     if (outcome === 'cancelled' && (state || await storage.get('releasedAt') || await storage.get('discarded'))) {
       const cancelledAt = Date.now();
+      let marked = false;
       try {
         // A member's discard gets a full day, even if saving the upload fails.
         await storage.put('discarded', cancelledAt);
+        marked = true;
       } finally {
         // If the marker failed instead, the alarm can recover from the upload.
-        if (state) await this.save({ ...state, discarding: true, discardOutcome: outcome, cancelledAt });
+        if (state || !marked) {
+          await this.save({ ...(state ?? { owner, parts: [] }), discarding: true, discardOutcome: outcome, cancelledAt });
+        }
       }
     }
     const marker = await storage.get<true | number>('discarded');
@@ -249,7 +258,7 @@ export class TransferUpload extends DurableObject<Binding> {
 
   private async discard(owner: Owner, outcome: DiscardOutcome) {
     const saved = await this.ctx.storage.get<UploadState>('upload');
-    const marker = await this.discardMarker(saved, outcome);
+    const marker = await this.discardMarker(owner, saved, outcome);
     const library = this.library(owner);
     const row = await library.transfer(owner.id);
     if (!row && saved?.startFailed) {
@@ -257,7 +266,10 @@ export class TransferUpload extends DurableObject<Binding> {
       await this.ctx.storage.delete('upload');
       return ok(null);
     }
-    if (!row) return marker ? ok(null) : problem('missing');
+    if (!row) {
+      if (saved && marker) await this.ctx.storage.delete('upload');
+      return marker ? ok(null) : problem('missing');
+    }
     if (row.pendingSize === null) return problem('missing');
     const state: UploadState = saved ?? { owner, parts: [] };
     if (typeof marker === 'number') {
