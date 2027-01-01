@@ -12,10 +12,11 @@ const compatibilityDate = '2026-12-04';
 const webBundle = '.svelte-kit/transfer-worker';
 const keys = { PREVIEW_KEY: randomUUID(), PREVIEW_SECOND_KEY: randomUUID() };
 const access = randomUUID();
+const secret = randomUUID();
 const readLatency = process.argv.includes('--read-latency');
 const betaCatalog = readLatency ? await readFile('tests/fixtures/beta-catalog.json', 'utf8') : undefined;
 
-const fake = s3Fixture(access);
+const fake = s3Fixture(access, secret);
 let runtime;
 try {
   runtime = new Miniflare(convertV4MiniflareOptions({
@@ -52,7 +53,7 @@ try {
         bindings: {
           KOFRA_TENANT_ENABLED: 'true', KOFRA_ENDPOINT: fake.endpoint, KOFRA_REGION: 'test',
           KOFRA_BUCKET: 'drive-fixtures', KOFRA_S3_PREFIX: 'lanes/drivebetareplay',
-          KOFRA_ACCESS_KEY_ID: access, KOFRA_SECRET_ACCESS_KEY: randomUUID(),
+          KOFRA_ACCESS_KEY_ID: access, KOFRA_SECRET_ACCESS_KEY: secret,
           ...(betaCatalog && { BETA_LIMITS_ENABLED: 'true', BETA_BILLING_CATALOG: betaCatalog })
         },
         outboundService: fake.outboundService

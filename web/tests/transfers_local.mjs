@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
 import { proveLifecycle } from './lifecycle_local.mjs';
 import { proveStaffAccess, realSite } from './staff_access_local.mjs';
+import { mockS3Modules } from './fixtures/mock-s3.ts';
 
 const compatibilityDate = '2026-12-04';
 const previewKey = crypto.randomUUID();
 const secondKey = crypto.randomUUID();
 const access = crypto.randomUUID();
+const storageSecret = crypto.randomUUID();
 const abuse = process.argv.includes('--abuse');
 const lifecycle = abuse || process.argv.includes('--lifecycle');
 const operatorKey = randomBytes(32).toString('hex');
@@ -45,6 +48,21 @@ if (lifecycle || beta || shares) {
         const url = new URL(request.url);
         if (url.searchParams.has('fixtureLibraryUnavailable')) {
           env = { ...env, DRIVE_LIBRARY: { prepare() { throw new Error('Library unavailable'); } } };
+        }
+        if (url.searchParams.has('fixtureExpiryDuringLookup')) {
+          const db = env.DRIVE_LIBRARY;
+          const prepare = (sql) => ({
+            bind: (...args) => ({
+              async first(column) {
+                const value = await db.prepare(sql).bind(...args).first(column);
+                if (value == null) return value;
+                // Deliver a valid lookup result exactly as its link expires.
+                await new Promise(resolve => setTimeout(resolve, 10));
+                return column === 'expiresAt' ? Date.now() : { ...value, expiresAt: Date.now() };
+              }
+            })
+          });
+          env = { ...env, DRIVE_LIBRARY: { prepare } };
         }
         if (url.searchParams.has('fixtureLifecycleOff')) env = { ...env, DRIVE_LIFECYCLE_ENABLED: 'false' };
         if (url.searchParams.has('fixtureEnrollmentPaused')) env = { ...env, DRIVE_ENROLLMENT_PAUSED: 'true' };
@@ -143,7 +161,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       bindings: {
         KOFRA_TENANT_ENABLED: 'true', KOFRA_ENDPOINT: 'https://fixtures.invalid', KOFRA_REGION: 'test',
         KOFRA_BUCKET: 'drive-fixtures', KOFRA_S3_PREFIX: 'lanes/drivetransfers',
-        KOFRA_ACCESS_KEY_ID: access, KOFRA_SECRET_ACCESS_KEY: crypto.randomUUID(),
+        KOFRA_ACCESS_KEY_ID: access, KOFRA_SECRET_ACCESS_KEY: storageSecret,
         BETA_LIMITS_ENABLED: String(beta), BETA_BILLING_CATALOG: catalog
       },
       outboundService: 'mock'
@@ -166,9 +184,10 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       bindings: { KOFRA_TENANT_ENABLED: 'false', BETA_LIMITS_ENABLED: 'true' }
     }] : []),
     {
-      name: 'mock', compatibilityDate, modules: true, scriptPath: 'tests/mock-s3/worker.mjs',
+      name: 'mock', compatibilityDate, modules: await mockS3Modules(),
       bindings: {
-        MOCK_ACCESS_ID: access, MOCK_BETA_FAILURES: String(beta), MOCK_ABUSE_NOTIFY_KEY: alertKey, MOCK_GATE: String(mailCases),
+        MOCK_ACCESS_ID: access, MOCK_SECRET_KEY: storageSecret, MOCK_BETA_FAILURES: String(beta),
+        MOCK_ABUSE_NOTIFY_KEY: alertKey, MOCK_GATE: String(mailCases),
         // The view smoke stores files of several sizes; the double keeps sizes, never bytes.
         ...(viewBrowser ? { FIXTURE_PROFILE: 'stored' } : view ? { FIXTURE_PROFILE: 'baseline' } : {})
       },
@@ -251,7 +270,7 @@ try {
     console.log('Audit transitions, operator notification and link expiry passed.');
   } else if (lifecycle) {
     await smoke('tests/abuse_smoke.py', 'off');
-    await proveLifecycle({ db, runtime, url, access, smoke, secondKey });
+    await proveLifecycle({ db, runtime, url, access, storageSecret, smoke, secondKey });
   } else if (beta) {
     async function signInWhilePaused(key) {
       const response = await fetch(new URL('/?/signIn&fixtureEnrollmentPaused', url), {
@@ -283,7 +302,7 @@ try {
     assert.equal(await undelivered.first('count'), 6);
     assert.equal((await runtime.dispatchFetch(url.origin + '/__scheduled')).status, 204);
     assert.equal(await undelivered.first('count'), 0, 'Folder share reports must reach the operator notification path');
-    const [sharePath, , key] = (await readFile('.svelte-kit/share-expiry-fixture.cookie', 'utf8')).trim().split('\n');
+    const [sharePath, item, key] = (await readFile('.svelte-kit/share-expiry-fixture.cookie', 'utf8')).trim().split('\n');
     const shareId = sharePath.split('/').at(-1);
     await db.prepare(`
       WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 30)
@@ -304,6 +323,39 @@ try {
       (await readFile('.svelte-kit/share-expiry-fixture', 'utf8')).trim()).run();
     assert.equal(changed.meta.changes, 1, 'Expected one member-selected one-hour link');
     await smoke('tests/share_smoke.py', 'expired');
+    const reportId = (await readFile('.svelte-kit/share-expiry-fixture.report', 'utf8')).trim();
+    const storedReport = await db.prepare('SELECT share_id, reason FROM drive_abuse_reports WHERE request_id = ?')
+      .bind(reportId).first();
+    assert.deepEqual(storedReport, { share_id: shareId, reason: 'child-safety' });
+
+    // Allow time for Python startup and both downloads before the shared deadline.
+    const now = Date.now();
+    const expiresAt = now + 15_000;
+    const links = [];
+    for (const legacy of [false, true]) {
+      const id = crypto.randomUUID();
+      const secret = randomBytes(32).toString('hex');
+      const hash = createHash('sha256').update(secret).digest('hex');
+      const inserted = await db.prepare(`
+        INSERT INTO drive_shares (id, key_hash, account_id, file_id, created_at, expires_at)
+        SELECT ?, ?, account_id, file_id, ?, ? FROM drive_shares WHERE id = ?
+      `).bind(id, hash, legacy ? null : now, expiresAt, shareId).run();
+      assert.equal(inserted.meta.changes, 1);
+      links.push({ id, url: `/share/${id}?key=${secret}`, download: legacy ? '/download' : '/download/' + item });
+    }
+    const check = promisify(execFile)('python3', ['tests/share_smoke.py', 'natural-expiry'], {
+      env: { ...process.env, TRANSFER_TEST_URL: url.origin }
+    });
+    check.child.stdin.end(JSON.stringify({ expiresAt, links }));
+    const receipts = JSON.parse((await check).stdout);
+    for (const { id } of links) {
+      const row = await db.prepare(`
+        SELECT r.share_id, r.reason FROM drive_abuse_reports r JOIN drive_shares s ON s.id = r.share_id
+        WHERE r.request_id = ? AND r.created_at >= s.expires_at
+      `).bind(receipts[id]).first();
+      assert.deepEqual(row, { share_id: id, reason: 'child-safety' });
+    }
+    console.log('Both expired link formats denied access and stored reports from already-open pages.');
   } else {
     await smoke('tests/transfers_smoke.py');
     const client = (worker) => runtime.getWorker(worker).then((mail) => async (method, ...args) => (await mail.fetch('https://mail.internal/', {
