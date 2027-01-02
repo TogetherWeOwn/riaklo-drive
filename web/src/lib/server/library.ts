@@ -14,7 +14,7 @@ const storageUsage = `
   WHERE account_id = ?1 AND pending_size IS NOT NULL
 `;
 
-type Row = Omit<Entry, 'kind' | 'stored'> & { kind: 'folder' | 'file'; size: number; addedAt: number; stored: 0 | 1 };
+type Row = Omit<Entry, 'kind' | 'stored' | 'moderated'> & { kind: 'folder' | 'file'; size: number; addedAt: number; stored: 0 | 1; moderated?: 0 | 1 };
 type TransferRow = Row & { objectKey: string; pendingSize: number | null };
 type PendingUpload = Pick<UploadInput, 'id' | 'name' | 'size'>;
 export type StorageUsage = { used: number; reserved: number; readAt: number };
@@ -36,9 +36,13 @@ function cursor(row: Position) {
   return `${row.addedAt}.${row.id}`;
 }
 
-function entry({ id, name, parent, modifiedAt, kind, size, stored }: Row): Entry {
+function entry({ id, name, parent, modifiedAt, kind, size, stored, moderated }: Row): Entry {
   const base = { id, name, parent, modifiedAt };
-  return kind === 'file' ? { ...base, kind, size, ...(stored ? { stored: true as const } : {}) } : { ...base, kind };
+  return kind === 'file' ? {
+    ...base, kind, size,
+    ...(stored ? { stored: true as const } : {}),
+    ...(moderated ? { moderated: true as const } : {})
+  } : { ...base, kind };
 }
 
 function writeProblem(error: unknown): Result<never> {
@@ -118,7 +122,9 @@ export class Library {
     const direction = backwards ? 'ASC' : 'DESC';
     const boundary = page ? `AND (added_at, id) ${backwards ? '>' : '<'} (?, ?)` : '';
     const list = this.db.prepare(`
-      SELECT ${columns} FROM drive_entries
+      SELECT ${columns},
+        EXISTS (SELECT 1 FROM drive_disabled d WHERE d.target = 'file' AND d.account_id = drive_entries.account_id AND d.target_id = drive_entries.id) AS moderated
+      FROM drive_entries
       WHERE account_id = ? AND parent_id IS ? AND pending_size IS NULL AND trash_root IS NULL ${foldersOnly ? "AND kind = 'folder'" : ''} ${boundary}
       ORDER BY added_at ${direction}, id ${direction} LIMIT ?
     `).bind(this.accountId, folder, ...(page ? [page.addedAt, page.id] : []), PAGE_SIZE + 1);

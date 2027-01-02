@@ -607,20 +607,24 @@
                     <div class="file-meta">
                       <span>Modified <time datetime={modified}>{date.format(entry.modifiedAt)}</time></span>
                       {#if entry.kind === 'file'}<span>Size {bytes(entry.size)}</span>{/if}
+                      {#if entry.kind === 'file' && entry.moderated}<span>Disabled by moderation</span>{/if}
                     </div>
                   </th>
                   <td class="file-detail"><time datetime={modified}>{date.format(entry.modifiedAt)}</time></td>
                   <td class="file-detail">{entry.kind === 'file' ? bytes(entry.size) : '—'}</td>
                   {#if !moving}<td>
                     <div class="row-actions">
-                      {#if entry.kind === 'file' && library?.uploads && entry.stored && canView(entry.name)}
+                      {#if entry.kind === 'file' && library?.uploads && entry.stored && !entry.moderated && canView(entry.name)}
                         <a class="plain" aria-label={'Open ' + entry.name} href={viewPath(entry.id)}>Open</a>
                       {/if}
-                      {#if entry.kind === 'file' && (transfers || (library?.uploads && entry.stored))}
+                      {#if entry.kind === 'file' && (transfers || (library?.uploads && entry.stored && !entry.moderated))}
                         <!-- The router would wait for this page to unload and skip beforeNavigate from then on, so keep the click from it.
                           During an upload, `download` also keeps a failed download from replacing the page. -->
                         <a class="plain" aria-label={'Download ' + entry.name} href={'/api/download/' + entry.id}
                           download={sending ? '' : undefined} onclickcapture={(event) => event.stopPropagation()}>Download</a>
+                      {/if}
+                      {#if entry.kind === 'file' && entry.moderated}
+                        <span class="notice">Disabled by moderation</span>
                       {/if}
                       {#if library?.shares && writable && (entry.kind === 'folder' || entry.stored)}
                         <a class="plain" aria-label={'Share ' + entry.name} href={'/links?item=' + entry.id}>Share</a>

@@ -8,7 +8,7 @@ export async function purgeSupportRecords(db: D1Database, now: number) {
 
 export async function purgeModerationAndInvitations(db: D1Database, now: number) {
   const cutoff = now - MAX_RECORD_AGE_MS;
-  const [reports, actions, shares, invitations, infringements, staffAccess] = await db.batch([
+  const [reports, actions, shares, invitations, infringements, staffAccess, memberNotices, inviteAudit] = await db.batch([
     db.prepare(`DELETE FROM drive_abuse_reports WHERE created_at <= ?1`).bind(cutoff),
     db.prepare(`DELETE FROM drive_abuse_actions WHERE created_at <= ?1`).bind(cutoff),
     db.prepare(`DELETE FROM drive_shares AS s
@@ -22,7 +22,9 @@ export async function purgeModerationAndInvitations(db: D1Database, now: number)
       WHERE account_id IS NULL AND (expires_at <= ?1 / 1000 OR revoked_at IS NOT NULL OR redeemed_at IS NOT NULL)`).bind(now),
     db.prepare(`DELETE FROM drive_repeat_infringements
       WHERE unixepoch(account_closed_at, 'unixepoch', '+3 years') * 1000 <= ?1`).bind(now),
-    db.prepare(`DELETE FROM drive_staff_access WHERE created_at <= ?1`).bind(cutoff)
+    db.prepare(`DELETE FROM drive_staff_access WHERE created_at <= ?1`).bind(cutoff),
+    db.prepare(`DELETE FROM drive_member_notices WHERE created_at <= ?1`).bind(cutoff),
+    db.prepare(`DELETE FROM drive_invite_audit WHERE created_at <= ?1`).bind(cutoff)
   ]);
   return {
     moderationReportsDeleted: reports.meta.changes,
@@ -30,6 +32,8 @@ export async function purgeModerationAndInvitations(db: D1Database, now: number)
     obsoleteSharesDeleted: shares.meta.changes,
     obsoleteInvitationsDeleted: invitations.meta.changes,
     repeatInfringementsDeleted: infringements.meta.changes,
-    staffAccessDeleted: staffAccess.meta.changes
+    staffAccessDeleted: staffAccess.meta.changes,
+    memberNoticesDeleted: memberNotices.meta.changes,
+    inviteAuditDeleted: inviteAudit.meta.changes
   };
 }

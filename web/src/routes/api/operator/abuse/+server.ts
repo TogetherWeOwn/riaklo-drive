@@ -38,6 +38,12 @@ export const POST: RequestHandler = async (event) => {
   if (!input || !['share', 'file', 'account'].includes(input.target) || typeof input.disabled !== 'boolean') {
     return reply(problem('invalid'), event);
   }
+  if (input.notifyMember !== undefined && typeof input.notifyMember !== 'boolean') {
+    return reply(problem('invalid'), event);
+  }
+  if (input.preserve !== undefined && (typeof input.preserve !== 'boolean' || input.target !== 'file')) {
+    return reply(problem('invalid'), event);
+  }
   let { accountId, id } = input;
   let reason: ReportReason | undefined;
   if (input.reportId !== undefined) {
@@ -50,9 +56,20 @@ export const POST: RequestHandler = async (event) => {
     if (!isCoreAccountId(accountId) && !isSyntheticMember(accountId)) return reply(problem('invalid'), event);
     id = input.target === 'share' ? report.shareId : input.target === 'file' ? report.fileId : accountId;
     if (input.target !== 'account' && !validId(id)) return reply(problem('invalid'), event);
-  } else if (typeof accountId !== 'string' || !isSyntheticMember(accountId) || typeof id !== 'string' || !validId(id)) {
-    return reply(problem('invalid'), event);
+  } else {
+    if (typeof accountId !== 'string' || (!isCoreAccountId(accountId) && !isSyntheticMember(accountId)) ||
+        typeof id !== 'string' || (input.target === 'account' ? id !== accountId : !validId(id))) {
+      return reply(problem('invalid'), event);
+    }
+    await abuse.recordStaffAccess(staff, 'moderate', null);
   }
-  const result = await abuse.moderate(input.target, accountId, id, input.disabled, staff, reason);
-  return result ? json({ ...result, requestId: event.locals.requestId }) : reply(problem('missing'), event);
+  const notifyMember = input.notifyMember ?? reason !== 'child-safety';
+  const result = await abuse.moderate(input.target, accountId, id, input.disabled, staff, reason, notifyMember);
+  if (!result) return reply(problem('missing'), event);
+  if (input.preserve !== undefined) {
+    const hold = await abuse.setHold(accountId, id, input.preserve, staff);
+    if (!hold) return reply(problem('missing'), event);
+    return json({ ...result, ...hold, requestId: event.locals.requestId });
+  }
+  return json({ ...result, requestId: event.locals.requestId });
 };

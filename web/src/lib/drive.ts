@@ -5,7 +5,7 @@ export type Entry = {
   parent: FolderId;
   name: string;
   modifiedAt: number;
-} & ({ kind: 'folder' } | { kind: 'file'; size: number; stored?: true });
+} & ({ kind: 'folder' } | { kind: 'file'; size: number; stored?: true; moderated?: true });
 
 export type Listing = {
   entries: Entry[];

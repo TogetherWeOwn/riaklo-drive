@@ -45,7 +45,15 @@ async function notifyAbuse(env: WorkerEnv, now: number) {
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
     throw new Error('Invalid abuse notification destination');
   }
-  await new Abuse(env.DRIVE_LIBRARY).notify(url, notifyKey, now);
+  const abuse = new Abuse(env.DRIVE_LIBRARY);
+  await abuse.notify(url, notifyKey, now);
+  if (env.DRIVE_MEMBER_NOTICE_URL && env.DRIVE_MEMBER_NOTICE_KEY) {
+    const noticeUrl = new URL(env.DRIVE_MEMBER_NOTICE_URL);
+    if (noticeUrl.protocol !== 'https:' || noticeUrl.username || noticeUrl.password || noticeUrl.search || noticeUrl.hash) {
+      throw new Error('Invalid member notice destination');
+    }
+    await abuse.notifyMembers(noticeUrl, env.DRIVE_MEMBER_NOTICE_KEY, now);
+  }
 }
 
 async function purgeRecords(env: WorkerEnv, scheduledTime: number) {
