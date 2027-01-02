@@ -61,6 +61,8 @@ export interface WorkerEnv {
   DRIVE_ABUSE_OPERATOR_KEY?: string;
   DRIVE_ABUSE_NOTIFY_URL?: string;
   DRIVE_ABUSE_NOTIFY_KEY?: string;
+  DRIVE_MEMBER_NOTICE_URL?: string;
+  DRIVE_MEMBER_NOTICE_KEY?: string;
   DRIVE_STAFF_ACCESS_ISSUER?: string;
   DRIVE_STAFF_ACCESS_AUD?: string;
   DRIVE_UPLOADS?: DurableObjectNamespace<TransferUpload>;

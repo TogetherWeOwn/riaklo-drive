@@ -176,8 +176,13 @@ cron schedules to `* * * * *` for the rehearsal.
 ### Drive invitations
 
 Bind an independent `DRIVE_INVITE_OPERATOR_KEY` Worker secret with at least
-32 random bytes, encoded as base64url. Use the operator bearer key with
-`POST /api/operator/invites` and a JSON body containing `expiresInSeconds`
+32 random bytes, encoded as base64url. Put `/api/operator/invites` behind the
+staff-only Cloudflare Access application (`DRIVE_STAFF_ACCESS_ISSUER` and
+`DRIVE_STAFF_ACCESS_AUD`) so every issue and revoke requires a personal staff
+sign-in and records the actor in `drive_invite_audit` (purged at 1,095 days,
+with no code, email or member account ID). Use the operator bearer key and
+Access token with `POST /api/operator/invites` and a JSON body containing
+`expiresInSeconds`
 (an integer from 1 to 2,592,000). The 201 response includes the invitation
 `id`, its one-time `code`, an `expiresAt` Unix timestamp in seconds, and a
 request ID. Share the code privately with the intended participant. Keep

@@ -47,6 +47,11 @@ wait timer. Before the first live deploy it needs:
 - variables `DRIVE_PRODUCTION_D1_ID` (the existing database named in the web
   Wrangler configuration) and `DRIVE_CORE_PROD_LIVE=true`.
 
+Before public launch with live member data, also replace the three legal
+variables in `TogetherWeOwn/riaklo` (`src/lib/server/legal/config.json`):
+`LEGAL_EFFECTIVE_DATE`, `ABUSE_EMAIL`, and `DMCA_AGENT` (see
+[drive-abuse-runbook.md](./drive-abuse-runbook.md#pre-launch-legal-values-and-provider-checks)).
+
 Every merge to `main` then runs `scripts/release-deploy.sh`. That builds the
 bundle and runs `deploy_drive.py production`. The script checks that it runs
 from `deploy-production.yml` on `main` at the commit it checked out, that

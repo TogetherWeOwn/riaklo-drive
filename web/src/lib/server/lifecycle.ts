@@ -182,16 +182,20 @@ async function purgeBatch(
   // Alternate fresh work and retries so either group can make progress under load.
   const { results, meta } = await db.prepare(`
     WITH eligible AS (
-      SELECT account_id, id, purge_attempt_at FROM drive_entries WHERE purge_attempt_at < ?1
+      SELECT e.account_id, e.id, e.purge_attempt_at FROM drive_entries e
+        WHERE e.purge_attempt_at < ?1
+          AND NOT EXISTS (SELECT 1 FROM drive_preservation_holds h WHERE h.account_id = e.account_id AND h.file_id = e.id)
       UNION ALL
       SELECT e.account_id, e.id, NULL FROM drive_closures c
         JOIN drive_entries e ON e.account_id = c.account_id
         WHERE c.delete_after <= ?1 AND e.purge_attempt_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM drive_preservation_holds h WHERE h.account_id = e.account_id AND h.file_id = e.id)
       UNION ALL
       SELECT e.account_id, e.id, NULL FROM drive_entries e
         LEFT JOIN drive_closures c ON c.account_id = e.account_id
         WHERE e.trashed_at <= ?2 AND e.purge_attempt_at IS NULL
           AND (c.delete_after IS NULL OR (c.delete_after > ?1 AND e.trashed_at <= c.delete_after - ?4))
+          AND NOT EXISTS (SELECT 1 FROM drive_preservation_holds h WHERE h.account_id = e.account_id AND h.file_id = e.id)
     ), candidates AS MATERIALIZED (
       SELECT e.account_id, e.id FROM eligible e
       WHERE NOT EXISTS (SELECT 1 FROM drive_entries child WHERE child.account_id = e.account_id
@@ -218,7 +222,8 @@ async function purgeBatch(
         continue;
       }
       const claimed = `account_id = ?1 AND id = ?2 AND object_key IS ?3
-        AND pending_size IS NULL AND purge_attempt_at IS NOT NULL`;
+        AND pending_size IS NULL AND purge_attempt_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM drive_preservation_holds h WHERE h.account_id = ?1 AND h.file_id = ?2)`;
       const remove = `DELETE FROM drive_entries WHERE ${claimed}`;
       // Release a shared reference atomically. Keep the last reference claimed
       // until S3 deletion succeeds, so publishes cannot attach to that key.

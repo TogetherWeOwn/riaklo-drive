@@ -680,10 +680,10 @@ test('deadline crossing between action and record statements never splits a copy
     const via = {
       prepare: (sql: string) => db.prepare(sql),
       async batch(statements: D1PreparedStatement[]) {
-        assert.equal(statements.length, 2);
+        assert.equal(statements.length, 3);
         const cross = db.prepare('UPDATE drive_closures SET delete_after = unixepoch() * 1000 WHERE account_id = ?').bind(owner);
-        const [action, , record] = await db.batch([statements[0], cross, statements[1]]);
-        return [action, record];
+        const [action, , record, notice] = await db.batch([statements[0], cross, statements[1], statements[2]]);
+        return [action, record, notice];
       }
     } as unknown as D1Database;
 

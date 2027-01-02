@@ -125,8 +125,35 @@ export class Abuse {
     return results;
   }
 
+  async recordStaffAccess({ actor, requestId }: Staff, operation: 'read' | 'moderate', reportId: string | null = null) {
+    await this.db.prepare(`
+      INSERT INTO drive_staff_access (actor, operation, request_id, report_id, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind(actor, operation, requestId, reportId, Date.now()).run();
+  }
+
+  async setHold(accountId: string, fileId: string, preserve: boolean, { actor, requestId }: Staff) {
+    if (preserve) {
+      const inserted = await this.db.prepare(`
+        INSERT INTO drive_preservation_holds (account_id, file_id, actor, request_id, created_at)
+        SELECT account_id, id, ?3, ?4, ?5 FROM drive_entries
+        WHERE account_id = ?1 AND id = ?2 AND kind = 'file'
+        ON CONFLICT (account_id, file_id) DO NOTHING
+      `).bind(accountId, fileId, actor, requestId, Date.now()).run();
+      if (inserted.meta.changes) return { preserved: true };
+      const exists = await this.db.prepare(
+        "SELECT 1 FROM drive_entries WHERE account_id = ?1 AND id = ?2 AND kind = 'file'"
+      ).bind(accountId, fileId).first();
+      return exists ? { preserved: true } : null;
+    }
+    await this.db.prepare('DELETE FROM drive_preservation_holds WHERE account_id = ?1 AND file_id = ?2')
+      .bind(accountId, fileId).run();
+    return { preserved: false };
+  }
+
   async moderate(
-    target: AbuseTarget, accountId: string, id: string, disabled: boolean, { actor, requestId }: Staff, reason?: ReportReason
+    target: AbuseTarget, accountId: string, id: string, disabled: boolean, { actor, requestId }: Staff,
+    reason?: ReportReason, notifyMember = reason !== 'child-safety'
   ) {
     const now = Date.now();
     const recordCopyright = disabled && reason === 'copyright' && target !== 'account';
@@ -162,6 +189,16 @@ export class Abuse {
             OR NOT EXISTS (SELECT 1 FROM drive_closures WHERE account_id = ?1 AND delete_after <= max(?3, unixepoch() * 1000))
           )
       `).bind(accountId, id, now, requestId, target));
+    }
+    if (notifyMember) {
+      statements.push(this.db.prepare(`
+        INSERT OR IGNORE INTO drive_member_notices (request_id, account_id, target, target_id, disabled, created_at)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6
+        WHERE EXISTS (
+          SELECT 1 FROM drive_abuse_actions
+          WHERE request_id = ?1 AND target = ?3 AND account_id = ?2 AND target_id = ?4 AND disabled = ?5 AND created_at = ?6
+        )
+      `).bind(requestId, accountId, target, id, Number(disabled), now));
     }
     const [action] = await this.db.batch(statements);
     const changed = action.meta.changes !== 0;
@@ -204,6 +241,36 @@ export class Abuse {
           .bind(Date.now(), requestId).run();
       } catch (error) {
         console.error({ event: 'drive_abuse_notification_failed', requestId, status, error: error instanceof Error ? error.name : 'unknown' });
+      } finally {
+        clearTimeout(timeout);
+      }
+    }));
+  }
+
+  async notifyMembers(url: URL, secret: string, now: number) {
+    const { results } = await this.db.prepare(`UPDATE drive_member_notices SET retry_at = ?2
+      WHERE request_id IN (SELECT request_id FROM drive_member_notices WHERE notified_at IS NULL AND retry_at <= ?1 AND created_at > ?3
+        ORDER BY retry_at, created_at LIMIT 20)
+      RETURNING request_id AS requestId, account_id AS accountId, target, target_id AS targetId, disabled`)
+      .bind(now, now + 60_000, now - MAX_RECORD_AGE_MS)
+      .all<{ requestId: string; accountId: string; target: AbuseTarget; targetId: string; disabled: 0 | 1 }>();
+    await Promise.all(results.map(async ({ requestId, accountId, target, targetId, disabled }) => {
+      let status: number | undefined;
+      const abort = new AbortController();
+      const timeout = setTimeout(() => abort.abort(), 5000);
+      try {
+        const response = await fetch(url, {
+          method: 'POST', redirect: 'manual', signal: abort.signal,
+          headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json', 'idempotency-key': requestId },
+          body: JSON.stringify({ event: 'drive_member_notice', requestId, accountId, target, targetId, disabled: disabled === 1 })
+        });
+        status = response.status;
+        await response.body?.cancel();
+        if (!response.ok) throw new Error('Member notice rejected');
+        await this.db.prepare('UPDATE drive_member_notices SET notified_at = ? WHERE request_id = ?')
+          .bind(Date.now(), requestId).run();
+      } catch (error) {
+        console.error({ event: 'drive_member_notice_failed', requestId, status, error: error instanceof Error ? error.name : 'unknown' });
       } finally {
         clearTimeout(timeout);
       }
