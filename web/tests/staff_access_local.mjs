@@ -88,6 +88,14 @@ export async function proveStaffAccess({ db, runtime, operatorKey }) {
   assert.deepEqual([lift.status, lift.body.preserved], [200, false]);
   assert.equal(await db.prepare('SELECT count(*) FROM drive_preservation_holds').first('count(*)'), 0);
 
+  // Direct account-level escalation on a real 64-hex Core account ID (and mismatched id rejection).
+  const mismatch = await send(two, { target: 'account', accountId: account, id: 'b'.repeat(64), disabled: true, notifyMember: false });
+  assert.equal(mismatch.status, 400);
+  const disableAccount = await send(two, { target: 'account', accountId: account, id: account, disabled: true, notifyMember: false });
+  assert.deepEqual([disableAccount.status, disableAccount.body.changed], [200, true]);
+  const enableAccount = await send(one, { target: 'account', accountId: account, id: account, disabled: false, notifyMember: false });
+  assert.deepEqual([enableAccount.status, enableAccount.body.changed], [200, true]);
+
   // Invite operator route requires personal staff sign-in and records every issue/revoke.
   const callInvite = async (method, jwt, body) => {
     const response = await site.fetch(`${origin}/api/operator/invites`, {

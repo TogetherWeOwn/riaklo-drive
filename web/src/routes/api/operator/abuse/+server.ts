@@ -58,7 +58,7 @@ export const POST: RequestHandler = async (event) => {
     if (input.target !== 'account' && !validId(id)) return reply(problem('invalid'), event);
   } else {
     if (typeof accountId !== 'string' || (!isCoreAccountId(accountId) && !isSyntheticMember(accountId)) ||
-        typeof id !== 'string' || !validId(id)) {
+        typeof id !== 'string' || (input.target === 'account' ? id !== accountId : !validId(id))) {
       return reply(problem('invalid'), event);
     }
     await abuse.recordStaffAccess(staff, 'moderate', null);
